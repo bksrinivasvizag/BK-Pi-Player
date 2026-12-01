@@ -1,0 +1,4 @@
+# BK Video Player: pendrives / USB disks are mounted by themselves at /media/bk/<label> (and unmounted when pulled out).
+# systemd-run hands the work to the system manager, so the mount is visible to every program (udev runs in its own space).
+ACTION=="add", SUBSYSTEMS=="usb", SUBSYSTEM=="block", ENV{ID_FS_USAGE}=="filesystem", RUN+="/usr/bin/systemd-run --no-block --collect --quiet /usr/lib/bk-video-player/bk-helper usb-add /dev/%k"
+ACTION=="remove", SUBSYSTEMS=="usb", SUBSYSTEM=="block", ENV{ID_FS_USAGE}=="filesystem", RUN+="/usr/bin/systemd-run --no-block --collect --quiet /usr/lib/bk-video-player/bk-helper usb-remove /dev/%k"

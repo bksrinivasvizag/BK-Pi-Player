@@ -1,0 +1,31 @@
+[Unit]
+Description=BK Video Player (PI) (controlled from a browser; optional picture on the HDMI TV)
+Documentation=file:///opt/bk-video-player/current/README.md
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bkplayer
+Group=bkplayer
+# video: the TV screen (Settings › TV screen) draws its picture on the HDMI port (/dev/dri/card*)
+SupplementaryGroups=audio video
+Environment=BKP_DATA=/var/lib/bk-video-player
+Environment=BKP_MUSIC=/srv/pi-video
+Environment=BKP_PORT=8081
+# more threads for file reads: a NAS that hangs (switched off, or its connection broke when the Pi's address
+# changed) then can't hold up everything else
+Environment=UV_THREADPOOL_SIZE=64
+EnvironmentFile=-/etc/default/bk-video-player
+ExecStart=/opt/bk-video-player/node/bin/node /opt/bk-video-player/current/server/index.js --port ${BKP_PORT}
+# the player saves the queue and position when it is stopped
+TimeoutStopSec=15
+Restart=always
+RestartSec=2
+# sound first: a little more CPU priority than ordinary programs (Companion keeps its own)
+Nice=-5
+RuntimeDirectory=bk-video-player
+WorkingDirectory=/var/lib/bk-video-player
+
+[Install]
+WantedBy=multi-user.target

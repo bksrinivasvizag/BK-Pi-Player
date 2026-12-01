@@ -1,0 +1,11 @@
+* text=auto
+# scripts and system files for the Pi: always Unix line endings
+*.sh text eol=lf
+deploy/bk-helper text eol=lf
+deploy/bk-player text eol=lf
+*.service text eol=lf
+*.rules text eol=lf
+deploy/sudoers-* text eol=lf
+*.conf text eol=lf
+*.png binary
+*.tgz binary

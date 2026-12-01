@@ -1,0 +1,23 @@
+#!/bin/bash
+# BK Video Player on the Pi — small helper command.
+#   bk-player link      the phone link + QR code
+#   bk-player status    is it running?
+#   bk-player logs      what it is doing (Ctrl+C to stop watching)
+#   bk-player restart   restart the player
+#   bk-player cards     the sound cards the Pi sees
+#   bk-player version
+APP=/opt/bk-video-player
+DATA=/var/lib/bk-video-player
+PORT=$(sed -n 's/^BKP_PORT=//p' /etc/default/bk-video-player 2>/dev/null); PORT=${PORT:-8081}
+run_node() { BKP_DATA="$DATA" "$APP/node/bin/node" "$@"; }
+case "${1:-link}" in
+  link)
+    L=$(run_node "$APP/current/server/index.js" --print-link --port "$PORT")
+    echo "$L"; command -v qrencode >/dev/null && qrencode -t ANSIUTF8 "$L" ;;
+  status)  systemctl status bk-video-player --no-pager ;;
+  logs)    journalctl -u bk-video-player -f -n 50 ;;
+  restart) sudo systemctl restart bk-video-player && echo "Restarted." ;;
+  cards)   aplay -l ;;
+  version) "$APP/node/bin/node" -p "require('$APP/current/package.json').version" ;;
+  *) sed -n '2,9p' "$0" ;;
+esac

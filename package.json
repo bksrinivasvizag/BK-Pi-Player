@@ -1,0 +1,19 @@
+{
+  "name": "bk-video-player-pi",
+  "productName": "BK Video Player (PI)",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BK Video Player without a screen of its own: runs on a Raspberry Pi, plays videos and pictures on the TV on the HDMI port (mpv), controlled from any browser on the network",
+  "main": "server/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node server/index.js --engine mock --data ./.dev-data --port 8081",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}

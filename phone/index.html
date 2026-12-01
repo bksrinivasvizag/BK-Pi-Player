@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://i.ytimg.com; connect-src 'self'; base-uri 'none'; form-action 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="color-scheme" content="dark light">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BK Video Player (PI)">
+<title>BK Video Player (PI)</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/phone/app.css">
+</head>
+<body class="theme-midnight">
+<!-- BK Video Player (PI) on the Raspberry Pi — phone / tablet remote (served at /phone/). Everything here is driven by app.js;
+     the Pi pushes its state live. The full page (desktop design) is at /. -->
+<header class="top">
+  <img src="/icon.png" alt="" class="logo" width="26" height="26">
+  <span class="brand">BK Video Player (PI)</span>
+  <span id="conn" class="conn" role="img" aria-label="Connected" title="Connected"></span>
+</header>
+<div id="banner" class="banner" role="status" hidden>Connection lost — reconnecting…</div>
+<!-- no internet time: the Pi doesn't know today's date — set its clock from this phone -->
+<div id="clockBanner" class="banner clock" hidden>
+  <div><b>The Pi doesn’t know today’s date</b> (no internet). This phone: <b id="clockNow"></b></div>
+  <div class="clock-btns"><button id="clockSet" class="btn small primary" type="button">Set the Pi’s clock to this</button><button id="clockLater" class="btn small" type="button">Later</button></div>
+</div>
+
+<!-- the TV screen is off · the TV is in another mode (dismissible) · something is on the TV and this screen only looks -->
+<div class="strip off-strip" id="offBar" role="status" hidden><span><b>TV screen is off</b> — nothing shows on the HDMI port.</span><button type="button" class="btn small primary" id="offBtn">Turn on</button></div>
+<div class="strip ext-strip" id="extBar" role="status" hidden><span id="extText"></span><div class="strip-btns"><button type="button" class="btn small primary" id="extSwitch"></button><button type="button" class="btn small" id="extOpen"></button><button type="button" class="iconbtn plain" id="extX" aria-label="Dismiss"></button></div></div>
+<div class="strip browse-strip" id="browseBar" role="status" hidden><span id="browseText"></span><button type="button" class="btn small" id="browseBack">Back to it</button></div>
+<nav class="mode-bar" id="modeBar" aria-label="Mode" hidden></nav>
+
+<!-- HOME: choose how the TV screen works -->
+<main class="page" id="homeView">
+  <section class="card" aria-labelledby="hHome">
+    <h1 id="hHome" class="home-h">Choose how the TV screen works</h1>
+    <p class="muted">Pick a mode first. You can change the mode at any time.</p>
+    <div id="homeTiles"></div>
+  </section>
+</main>
+
+<!-- THE FIVE MODE SCREENS: Player (below), then Pictures, Videos (loop), YouTube link, Slideshow -->
+<main class="page" id="playerView" hidden>
+
+  <!-- 1. NOW -->
+  <section class="card" id="now" aria-labelledby="hNow">
+    <h2 id="hNow" class="sr">Now playing</h2>
+    <div class="np-top">
+      <span class="np-pic" id="npPic" aria-hidden="true"></span>
+      <div class="np-text">
+        <div class="np-state" id="npState"></div>
+        <div class="np-title" id="npTitle">Connecting…</div>
+        <div class="np-sub" id="npSub"></div>
+      </div>
+    </div>
+    <div class="tv-err" id="npErr" role="alert" hidden></div>
+
+    <input type="range" id="seek" class="seek" min="0" max="1000" value="0" aria-label="Position in the video" disabled>
+    <div class="times"><span id="tCur">0:00</span><span id="tLeft"></span></div>
+
+    <div class="transport">
+      <button type="button" data-cmd="jump" data-arg="-10" class="t-sm" id="bBack" aria-label="Back 10 seconds"></button>
+      <button type="button" data-cmd="prev" class="t-md" id="bPrev" aria-label="Previous"></button>
+      <button type="button" data-cmd="playpause" class="t-lg" id="bPlay" aria-label="Play"></button>
+      <button type="button" data-cmd="next" class="t-md" id="bNext" aria-label="Next"></button>
+      <button type="button" data-cmd="jump" data-arg="10" class="t-sm" id="bFwd" aria-label="Forward 10 seconds"></button>
+    </div>
+    <div class="chips">
+      <button type="button" class="chip" data-cmd="stop" id="bStop"><span class="ico"></span>Stop</button>
+      <button type="button" class="chip" data-cmd="black" id="bBlack" aria-pressed="false"><span class="ico"></span>Black</button>
+      <button type="button" class="chip" id="bLoop" aria-label="Loop: off"><span class="ico"></span><span id="bLoopT">Loop off</span></button>
+      <button type="button" class="chip" id="bShuffle" aria-pressed="false"><span class="ico"></span>Shuffle</button>
+      <button type="button" class="chip" id="bStopAfter" aria-pressed="false" title="Play one item, then stop"><span class="ico"></span>Stop after</button>
+    </div>
+    <div class="volrow">
+      <button type="button" id="bMute" class="iconbtn" aria-label="Mute" aria-pressed="false"></button>
+      <input type="range" id="vol" min="0" max="100" value="100" aria-label="TV volume">
+      <span id="volNum" class="volnum"></span>
+    </div>
+    <div class="muted small" id="soundNote" hidden></div>
+    <label class="field inline"><span>Speed</span>
+      <select id="speed" aria-label="Playing speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+    </label>
+  </section>
+
+  <!-- 2. UP NEXT -->
+  <section class="card" id="upnext" aria-labelledby="hQueue">
+    <div class="head"><h2 id="hQueue">Up next</h2><span id="qCount" class="muted"></span><span class="grow"></span>
+      <button type="button" id="qClear" class="btn small danger">Clear queue</button></div>
+    <div id="qList" class="list"></div>
+    <button type="button" id="qMore" class="btn wide" hidden></button>
+  </section>
+
+  <!-- 3. ADD -->
+  <section class="card" id="add" aria-labelledby="hAdd">
+    <div class="head"><h2 id="hAdd">Add</h2></div>
+    <div class="seg" id="addTabs" role="tablist" aria-label="Where to add from">
+      <button type="button" role="tab" data-tab="lib" class="on" aria-selected="true">Library</button>
+      <button type="button" role="tab" data-tab="yt" aria-selected="false">YouTube</button>
+    </div>
+
+    <!-- 3b. Library -->
+    <div id="tabLib" role="tabpanel">
+      <div class="search"><input id="libQ" type="search" placeholder="Search videos and pictures" aria-label="Search the library" autocomplete="off" enterkeyhint="search"><button type="button" id="libX" class="iconbtn plain" aria-label="Clear the search" hidden></button></div>
+      <div class="seg" id="libKind" aria-label="Show">
+        <button type="button" data-k="all" class="on" aria-pressed="true">All</button><button type="button" data-k="video" aria-pressed="false">Videos</button><button type="button" data-k="picture" aria-pressed="false">Pictures</button>
+      </div>
+      <div id="libCrumbs" class="crumbs"></div>
+      <div id="libActions" class="row-actions"></div>
+      <div id="libFolders" class="list"></div>
+      <div id="libGrid" class="grid"></div>
+      <div id="libEmpty" class="empty" hidden></div>
+      <button type="button" id="libMore" class="btn wide" hidden></button>
+    </div>
+
+    <!-- 3a. YouTube -->
+    <div id="tabYt" role="tabpanel" hidden>
+      <label class="sr" for="ytText">YouTube links</label>
+      <textarea id="ytText" rows="3" placeholder="Paste YouTube links here — videos, Shorts, live streams or whole playlists (one or many)" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+      <button type="button" id="ytFind" class="btn primary wide">Find the videos</button>
+      <div class="tv-err" id="ytErr" role="alert" hidden></div>
+      <p class="hint" id="ytHint">In the YouTube app tap <b>Share → Copy link</b>, then paste it here.</p>
+      <div id="ytResult" hidden>
+        <div class="head mt"><b id="ytPlaylist"></b><span class="grow"></span><button type="button" id="ytAll" class="btn small">Select none</button></div>
+        <div class="row-actions ytmode">
+          <span class="muted small">All videos:</span>
+          <div class="seg inline" id="ytAllMode"><button type="button" data-m="stream">Stream</button><button type="button" data-m="download">Download</button></div>
+          <label class="field inline q" id="ytQWrap"><span>Quality</span>
+            <select id="ytQuality" aria-label="Download quality"><option value="">Usual</option><option value="2160">2160p</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option><option value="best">Best</option></select></label>
+        </div>
+        <div id="ytList" class="list"></div>
+        <div class="two">
+          <button type="button" id="ytAddEnd" class="btn primary">Add at the end</button>
+          <button type="button" id="ytAddNext" class="btn primary">Add after the current</button>
+        </div>
+        <p class="hint">Stream plays the link on the TV and needs internet all the time. Download saves it as an MP4 on the Pi first (it shows in the queue while it is saved).</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<!-- Pictures · Videos (loop) · YouTube link · Slideshow: each its own screen -->
+<main class="page" id="modeView" hidden>
+
+  <section class="mode-panel" data-mode="pictures" hidden aria-label="Pictures">
+    <div class="card">
+      <div class="head"><h2>Pictures</h2><span class="live-badge" data-r="live" hidden>On the TV</span></div>
+      <div class="tv-now"><span class="tv-pic" data-r="pic" aria-hidden="true"></span>
+        <div class="t"><div class="np-title small" data-r="title"></div><div class="muted small" data-r="sub"></div><div class="tv-err" data-r="err" role="alert" hidden></div></div></div>
+      <div class="tv-btns">
+        <button type="button" class="chip" data-tv="auto">Picture of the day</button>
+        <button type="button" class="chip" data-tv="default">Default picture</button>
+        <button type="button" class="chip" data-tv="blanktoggle">Black ⇄ picture</button>
+        <button type="button" class="chip" data-tv="start">Start screen</button>
+        <button type="button" class="chip" data-tv="mute" data-r="mute">Mute</button>
+      </div>
+      <p class="hint">A choice lasts until midnight; then the picture of the day shows again.</p>
+      <details class="links" data-r="listbox"><summary>Choose a picture to show <span class="muted" data-r="listn"></span></summary><div class="grid" data-r="list"></div><div class="empty" data-r="listempty" hidden>No pictures on the Pi yet.</div></details>
+    </div>
+  </section>
+
+  <section class="mode-panel" data-mode="videos" hidden aria-label="Videos (loop)">
+    <div class="card">
+      <div class="head"><h2>Videos (loop)</h2><span class="live-badge" data-r="live" hidden>On the TV</span></div>
+      <div class="tv-now"><span class="tv-pic" data-r="pic" aria-hidden="true"></span>
+        <div class="t"><div class="np-title small" data-r="title"></div><div class="muted small" data-r="sub"></div><div class="tv-err" data-r="err" role="alert" hidden></div></div></div>
+      <div class="tv-btns">
+        <button type="button" class="chip" data-tv="auto">Video of the day</button>
+        <button type="button" class="chip" data-tv="default">Default video</button>
+        <button type="button" class="chip" data-tv="blank">Black screen</button>
+        <button type="button" class="chip" data-tv="mute" data-r="mute">Mute</button>
+      </div>
+      <p class="hint">A choice lasts until midnight; then the video of the day plays again (in a loop).</p>
+      <details class="links" data-r="listbox"><summary>Choose a video to play <span class="muted" data-r="listn"></span></summary><div class="grid" data-r="list"></div><div class="empty" data-r="listempty" hidden>No videos on the Pi yet.</div></details>
+    </div>
+  </section>
+
+  <section class="mode-panel" data-mode="youtube" hidden aria-label="YouTube link">
+    <div class="card">
+      <div class="head"><h2>YouTube link</h2><span class="live-badge" data-r="live" hidden>On the TV</span></div>
+      <div class="tv-now"><span class="tv-pic" data-r="pic" aria-hidden="true"></span>
+        <div class="t"><div class="np-title small" data-r="title"></div><div class="muted small" data-r="sub"></div><div class="tv-err" data-r="err" role="alert" hidden></div></div></div>
+      <form class="yt-set" id="ytSetForm">
+        <label class="sr" for="ytSetLink">YouTube link for the TV</label>
+        <input type="url" id="ytSetLink" placeholder="Paste a YouTube link" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+        <button type="submit" class="btn primary">Play</button>
+      </form>
+      <div class="tv-btns">
+        <button type="button" class="chip" data-tv="auto">Play the link again</button>
+        <button type="button" class="chip" data-tv="blank">Black screen</button>
+        <button type="button" class="chip" data-tv="mute" data-r="mute">Mute</button>
+      </div>
+      <details class="links" data-r="listbox"><summary>Links played before <span class="muted" data-r="listn"></span></summary><div class="list" data-r="list"></div><div class="empty" data-r="listempty" hidden>No links yet. Paste one above.</div></details>
+    </div>
+  </section>
+
+  <section class="mode-panel" data-mode="slideshow" hidden aria-label="Slideshow">
+    <div class="card">
+      <div class="head"><h2>Slideshow</h2><span class="live-badge" data-r="live" hidden>On the TV</span></div>
+      <div class="tv-now"><span class="tv-pic" data-r="pic" aria-hidden="true"></span>
+        <div class="t"><div class="np-title small" data-r="title"></div><div class="muted small" data-r="sub"></div><div class="tv-err" data-r="err" role="alert" hidden></div></div></div>
+      <div class="tv-btns">
+        <button type="button" class="chip" data-tv="auto">Slideshow</button>
+        <button type="button" class="chip" data-tv="next">Next picture</button>
+        <button type="button" class="chip" data-tv="blank">Black screen</button>
+        <button type="button" class="chip" data-tv="mute" data-r="mute">Mute</button>
+      </div>
+      <p class="hint" data-r="info"></p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <div class="foot-line"><span id="piAddr"></span><span id="piVer"></span></div>
+  <div class="foot-line">
+    <a id="fullLink" class="full-a" href="/">Open the full page</a>
+    <label class="theme-pick"><span>Look</span>
+      <select id="theme" aria-label="Colours">
+        <option value="midnight">Midnight (dark)</option><option value="studio">Studio (dark)</option><option value="serene">Serene (light)</option><option value="serene-dark">Serene dark</option>
+      </select></label>
+  </div>
+  <details class="diag" id="diag"><summary>Diagnostics (for support)</summary>
+    <p class="hint">What this page did, newest last. If a screen jumps back by itself, open this right after and send a photo of it.</p>
+    <pre id="navLog" class="navlog"></pre>
+  </details>
+</footer>
+
+<div id="sheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetTitle"><div class="sheet-box"><div class="sheet-title" id="sheetTitle"></div><div id="sheetBody" class="sheet-body"></div><button type="button" class="sheet-cancel" data-close>Cancel</button></div></div>
+<!-- never take the TV from what it shows without asking -->
+<div id="guard" class="sheet" hidden><div class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="guardTitle">
+  <div class="guard-hdr"><span class="sheet-title" id="guardTitle">The TV is playing now</span><button type="button" class="iconbtn plain" id="guardX" aria-label="Cancel"></button></div>
+  <div class="guard-what" id="guardWhat"></div>
+  <p class="guard-q" id="guardQ"></p>
+  <div class="guard-btns">
+    <button type="button" class="btn primary" id="guardSwitch">Switch and stop it</button>
+    <button type="button" class="btn" id="guardLook">Just look — keep playing</button>
+    <button type="button" class="btn" id="guardCancel">Cancel</button>
+  </div></div></div>
+<div id="gone" class="gone" hidden><div><h3>Type the remote key</h3><p>The link has no remote key, or the key was changed. Type the key, or scan the QR code on the TV screen.</p>
+  <form class="key-form" id="keyForm"><input id="keyIn" type="text" placeholder="Remote key" aria-label="Remote key" maxlength="20" spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="go"><button class="btn primary" type="submit">Open</button></form>
+  <p class="key-bad" id="keyBad" role="alert" hidden>That key is not right</p></div></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/phone/app.js"></script>
+</body>
+</html>

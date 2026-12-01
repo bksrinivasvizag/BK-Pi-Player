@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+// BK Audio Player for Raspberry Pi — start the player.
+//   node server/index.js [--port 8081] [--data DIR] [--videos DIR] [--engine mpv|mock] [--print-link]
+// On the Pi it runs as the systemd service "bk-video-player" (see deploy/). On a PC, `--engine mock` runs it
+// without a real screen for trying the pages.
+const { createApp } = require('./app');
+
+function args(argv) {
+  const o = {};
+  for (let i = 2; i < argv.length; i++) {
+    const a = argv[i];
+    const m = /^--([\w-]+)(?:=(.*))?$/.exec(a);
+    if (!m) continue;
+    const v = m[2] !== undefined ? m[2] : (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : true);
+    o[m[1]] = v;
+  }
+  return o;
+}
+
+(async () => {
+  const a = args(process.argv);
+  if (a['print-link']) {
+    // the phone link (used by the installer and `bk-player link`)
+    const { Config, defaultDataDir } = require('./config');
+    const { lanNets } = require('./system');
+    const c = new Config(a.data || defaultDataDir()); c.load();
+    const r = c.get('remote', {}); const port = a.port || r.port || 8081;
+    const ip = (lanNets()[0] || {}).ip;
+    console.log(!r.key ? '(start the player once to make its key)' : ip ? `http://${ip}:${port}/?k=${r.key}` : '(the Pi has no network address yet — connect the cable or Wi-Fi, then run: bk-player link)');
+    return;
+  }
+  const app = await createApp({ port: a.port, dataDir: a.data, videoDir: a.videos, engine: a.engine });
+  let stopping = false;
+  const bye = async (sig) => {
+    if (stopping) return; stopping = true;
+    app.ctx.player.log?.(`${sig}: saving and stopping`);
+    try { await app.stop(); } catch {}
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => bye('SIGTERM'));
+  process.on('SIGINT', () => bye('SIGINT'));
+  process.on('uncaughtException', (e) => { console.error('uncaught:', e); });
+  process.on('unhandledRejection', (e) => { console.error('unhandled:', e); });
+  try { await app.start(); }
+  catch (e) {
+    console.error(e.code === 'EADDRINUSE' ? `Port ${app.port} is already in use — is the player already running?` : `Could not start: ${e.stack || e}`);
+    process.exit(1);
+  }
+})();

@@ -1,0 +1,657 @@
+#!/bin/bash
+# BK Video Player — the only thing the player may run as root (see /etc/sudoers.d/bk-video-player).
+# Every argument is checked here again; anything unexpected is refused.
+#
+#   usb-add /dev/sdXN              mount a pendrive at /media/bk/<label>        (udev, when it is plugged in)
+#   usb-remove /dev/sdXN           unmount it                                   (udev, when it is pulled out)
+#   usb-eject /media/bk/<label>    "Safely remove" from the page
+#   nas-add ID smb|nfs HOST SHARE /mnt/bk-nas/NAME USER|guest    (password on stdin)
+#   nas-remove ID /mnt/bk-nas/NAME
+#   nas-retry ID /mnt/bk-nas/NAME
+#   update /var/lib/bk-video-player/updates/bk-video-player-pi-X.Y.Z.tar.gz X.Y.Z
+#   net-set UUID auto                                   the Pi's address from the router (DHCP)
+#   net-set UUID manual ADDR/PREFIX GATEWAY DNS[,DNS]   a fixed (static) address
+#       (a NetworkManager cable / Wi-Fi connection; changed 3 s later, so the page gets its answer first;
+#        it goes back to the settings before by itself after 3 minutes, unless net-keep is run from the page
+#        at the new address — so a wrong address can't lock the Pi out)
+#   net-keep                                            keep the new settings
+#   net-apply | net-undo                                (run by the two timers above)
+#   image-start /mnt/bk-nas/NAME/…/images KEEP           a full, bootable image of the SD card on the NAS
+#       (in the background as the unit bk-image; progress in /run/bk-image/status; the newest KEEP are kept).
+#       The running system is copied file by file (rsync) into a new image file — the SD card is only read.
+#   image-stop                                          stop it (the half-made image is deleted)
+#   image-run DIR KEEP                                  (the unit itself)
+#   time-sync                                           set the clock from internet time now (Settings › This Pi)
+#   set-time SECONDS                                    no internet: the clock from the page's phone / computer
+#   nas-reconnect                                      let go of NAS connections that hang; they connect again
+#   wifi-scan                                           look for Wi-Fi networks (nmcli's list on stdout)
+#   wifi-connect SSID open|wpa|sae hidden|visible       join a Wi-Fi network (password on stdin; it goes into a
+#       NetworkManager file only root can read — never onto a command line); a wrong password: nothing is kept
+#   wifi-forget UUID                                    forget a saved Wi-Fi network
+#   wifi-up UUID                                        join a saved Wi-Fi network now
+#   wifi-radio on|off                                   Wi-Fi on / off
+#   wifi-country CC                                     the country (region) for Wi-Fi — Raspberry Pi OS keeps
+#       Wi-Fi off until it is set (raspi-config)
+#   set-timezone ZONE                                   the Pi's time zone, e.g. Asia/Kolkata (Settings › This Pi)
+#   bt-unblock [hciN]                                   turn Bluetooth on the first time (Raspberry Pi OS blocks it)
+#   reboot | poweroff
+set -u
+umask 022
+PLAYER_USER=bkplayer
+MEDIA=/media/bk
+CREDDIR=/etc/bk-video-player/nas
+NETDIR=/etc/bk-video-player/net
+SELF=/usr/lib/bk-video-player/bk-helper
+APP=/opt/bk-video-player
+UPDATES=/var/lib/bk-video-player/updates
+
+die() { echo "bk-helper: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "must run as root"
+RE_ID='^n[a-z0-9]{4,20}$'
+RE_HOST='^[A-Za-z0-9][A-Za-z0-9-]{0,62}(\.[A-Za-z0-9-]{1,63})*$'
+RE_USER='^[A-Za-z0-9_.@-]{1,64}$'
+RE_NASMP='^/mnt/bk-nas/[a-z0-9-]{1,48}$'
+RE_USBMP='^/media/bk/[A-Za-z0-9_. -]{1,64}$'
+RE_DEV='^/dev/(sd[a-z]+[0-9]*|mmcblk[1-9]p?[0-9]*|nvme[0-9]+n[0-9]+(p[0-9]+)?)$'
+RE_VER='^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}$'
+RE_UPD="^${UPDATES}/bk-video-player-pi-[0-9A-Za-z.-]+\\.tar\\.gz\$"
+RE_UUID='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+RE_IP4='^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'
+has_bad()  { case "$1" in *\\*|*\"*|*\'*|*\`*|*\$*|*\;*|*\|*|*\&*|*\<*|*\>*|*\**|*\?*) return 0 ;; esac; [[ "$1" =~ [[:cntrl:]] ]]; }
+ok_id()    { [[ "$1" =~ $RE_ID ]]; }
+ok_host()  { [[ "$1" =~ $RE_HOST ]] && [ ${#1} -le 253 ]; }
+ok_smb()   { [ ${#1} -ge 1 ] && [ ${#1} -le 280 ] && ! has_bad "$1" && case "$1" in /*|*/|*//*) false ;; *) true ;; esac; }
+ok_nfs()   { [ ${#1} -le 250 ] && ! has_bad "$1" && case "$1" in /*) true ;; *) false ;; esac; }
+ok_user()  { [[ "$1" =~ $RE_USER ]]; }
+ok_nasmp() { [[ "$1" =~ $RE_NASMP ]]; }
+ok_usbmp() { [[ "$1" =~ $RE_USBMP ]] && [[ "$1" != *..* ]]; }
+uid_opts() { echo "uid=$(id -u $PLAYER_USER),gid=$(id -g $PLAYER_USER)"; }
+unit_of()  { systemd-escape -p --suffix="$2" "$1"; }
+
+# ---------------- pendrives ----------------
+usb_add() {
+  local dev="$1"
+  [[ "$dev" =~ $RE_DEV ]] || die "not a USB disk: $dev"
+  [ -b "$dev" ] || die "no such disk"
+  findmnt -rn -S "$dev" >/dev/null && exit 0                 # already mounted somewhere
+  local fstype label uuid name dir opts
+  fstype=$(blkid -o value -s TYPE "$dev" 2>/dev/null)
+  label=$(blkid -o value -s LABEL "$dev" 2>/dev/null)
+  uuid=$(blkid -o value -s UUID "$dev" 2>/dev/null)
+  case "$fstype" in vfat|exfat|ntfs|ext2|ext3|ext4|btrfs|xfs|hfsplus) ;; *) exit 0 ;; esac
+  name=$(printf '%s' "${label:-USB-${uuid:0:8}}" | tr -c 'A-Za-z0-9_. -' '_' | sed 's/^[ .]*//; s/[ .]*$//' | cut -c1-48)
+  [ -n "$name" ] || name="USB"
+  dir="$MEDIA/$name"; local n=2
+  while mountpoint -q "$dir" 2>/dev/null; do dir="$MEDIA/$name-$n"; n=$((n+1)); done
+  mkdir -p "$dir"
+  case "$fstype" in
+    vfat)  opts="$(uid_opts),umask=002,utf8,flush,noatime,nodev,nosuid,noexec" ;;
+    exfat) opts="$(uid_opts),umask=002,noatime,nodev,nosuid,noexec" ;;
+    ntfs)  opts="$(uid_opts),umask=002,noatime,nodev,nosuid,noexec" ;;
+    *)     opts="noatime,nodev,nosuid,noexec" ;;
+  esac
+  if [ "$fstype" = ntfs ]; then
+    mount -t ntfs3 -o "$opts" "$dev" "$dir" 2>/dev/null || mount -t ntfs-3g -o "$opts" "$dev" "$dir" || { rmdir "$dir"; die "could not mount $dev"; }
+  else
+    mount -t "$fstype" -o "$opts" "$dev" "$dir" || { rmdir "$dir"; die "could not mount $dev"; }
+  fi
+}
+usb_remove() {
+  local dev="$1"
+  [[ "$dev" =~ $RE_DEV ]] || die "bad device"
+  local dir
+  for dir in $(findmnt -rn -o TARGET -S "$dev" 2>/dev/null); do
+    dir=$(printf '%b' "$dir")
+    case "$dir" in "$MEDIA"/*) umount -l "$dir"; rmdir "$dir" 2>/dev/null ;; esac
+  done
+  # a pendrive pulled out without "Safely remove": also clean up folders whose disk is gone
+  for dir in "$MEDIA"/*; do [ -d "$dir" ] && ! mountpoint -q "$dir" && rmdir "$dir" 2>/dev/null; done
+  return 0
+}
+usb_eject() {
+  local dir="$1"
+  ok_usbmp "$dir" || die "not a pendrive folder"
+  mountpoint -q "$dir" || die "That pendrive is not connected"
+  local dev m; dev=$(findmnt -rn -o SOURCE --target "$dir")
+  sync
+  umount "$dir" 2>/dev/null || die "It is still in use — stop the song playing from it first"
+  rmdir "$dir" 2>/dev/null
+  # on Raspberry Pi OS with a desktop, the desktop mounts the same stick too (/media/<user>/<label>): release
+  # that as well, or it is not really safe to pull out
+  if [ -n "$dev" ]; then
+    for m in $(findmnt -rn -o TARGET -S "$dev" 2>/dev/null); do
+      m=$(printf '%b' "$m")
+      case "$m" in /media/*|/run/media/*) umount "$m" 2>/dev/null || die "It is still open on the Pi's desktop — close it there, then try again" ;; esac
+    done
+  fi
+  sync
+  # power the stick down when the tool is there (it can then be pulled out at once)
+  if command -v udisksctl >/dev/null && [ -n "$dev" ]; then udisksctl power-off -b "/dev/$(lsblk -no PKNAME "$dev" 2>/dev/null)" >/dev/null 2>&1 || true; fi
+  return 0
+}
+
+# ---------------- NAS ----------------
+nas_add() {
+  local id="$1" type="$2" host="$3" share="$4" where="$5" who="$6" password=""
+  ok_id "$id" || die "bad id"; ok_host "$host" || die "Type the NAS name or its address"; ok_nasmp "$where" || die "bad folder"
+  case "$type" in
+    smb) ok_smb "$share" || die "Type the share name (for example Music)" ;;
+    nfs) ok_nfs "$share" || die "Type the NFS export path (for example /volume1/Music)" ;;
+    *) die "unknown type" ;;
+  esac
+  [ "$who" = guest ] || ok_user "$who" || die "bad user name"
+  IFS= read -r password || true
+  mkdir -p "$CREDDIR"; chmod 700 "$CREDDIR" /etc/bk-video-player 2>/dev/null
+  local what fstype opts cred="$CREDDIR/$id.cred"
+  if [ "$type" = smb ]; then
+    what="//$host/$share"; fstype=cifs
+    if [ "$who" = guest ]; then
+      opts="guest"
+    else
+      ( umask 077; printf 'username=%s\npassword=%s\n' "$who" "$password" > "$cred" )
+      opts="credentials=$cred"
+    fi
+    opts="$opts,$(uid_opts),file_mode=0664,dir_mode=0775,iocharset=utf8,soft,noserverino,nofail,_netdev"
+  else
+    what="$host:$share"; fstype=nfs
+    opts="soft,timeo=100,retrans=2,nofail,_netdev"
+  fi
+  # SMB: sign in once and look at the shares first, so a wrong password, a user that may not use file
+  # sharing, and a share this user can't see are told apart (one sign-in; NAS boxes block an address after
+  # several failed sign-ins)
+  local top="${share%%/*}"
+  if [ "$type" = smb ] && [ "$who" != guest ]; then
+    local out auth; auth=$(mktemp /run/bk-nas-auth.XXXXXX); chmod 600 "$auth"
+    printf 'username = %s\npassword = %s\n' "$who" "$password" > "$auth"
+    out=$(timeout 25 smbclient -L "//$host" -g -t 15 -A "$auth" 2>&1 < /dev/null)
+    rm -f "$auth"
+    case "$out" in
+      *NT_STATUS_LOGON_FAILURE*|*NT_STATUS_WRONG_PASSWORD*|*NT_STATUS_NO_SUCH_USER*)
+        rm -f "$cred"; die "The NAS says the user name or password is not right (NAS answer: LOGON_FAILURE)" ;;
+      *NT_STATUS_ACCOUNT_DISABLED*|*NT_STATUS_ACCOUNT_LOCKED_OUT*|*NT_STATUS_PASSWORD_EXPIRED*|*NT_STATUS_ACCOUNT_EXPIRED*)
+        rm -f "$cred"; die "The NAS says this account is disabled, locked or its password has expired" ;;
+      *NT_STATUS_ACCESS_DENIED*)
+        rm -f "$cred"; die "The NAS accepted the password but does not let \"$who\" use file sharing (SMB). On a Synology: Control Panel › User & Group › $who › Edit › Applications › SMB › Allow" ;;
+      *NT_STATUS_IO_TIMEOUT*|*NT_STATUS_HOST_UNREACHABLE*|*NT_STATUS_CONNECTION_REFUSED*|*NT_STATUS_UNSUCCESSFUL*)
+        rm -f "$cred"; die "The NAS did not answer — is it switched on, and is the name or address right?" ;;
+    esac
+    if printf '%s\n' "$out" | grep -q '^Disk|'; then
+      if ! printf '%s\n' "$out" | awk -F'|' -v s="$top" '$1=="Disk" && tolower($2)==tolower(s){f=1} END{exit !f}'; then
+        local list; list=$(printf '%s\n' "$out" | awk -F'|' '$1=="Disk" && $2 !~ /\$$/ {printf "%s%s", (n++ ? ", " : ""), $2}')
+        rm -f "$cred"; die "Signed in, but there is no share \"$top\" for this user. Shares it can see: ${list:-none}"
+      fi
+    fi
+  fi
+  # try the mount once now, so problems are reported at once; if the NAS answers "access denied" after the
+  # sign-in worked, it may require SMB encryption: try once more with encryption (seal)
+  local tmp err e sealed=0; tmp=$(mktemp -d /run/bk-nas-test.XXXXXX); err=$(mktemp)
+  if ! timeout 30 mount -t "$fstype" -o "$opts" "$what" "$tmp" 2>"$err"; then
+    e=$(cat "$err")
+    if [ "$type" = smb ] && [[ "$e" == *"error(13)"* || "$e" == *"Permission denied"* ]]; then
+      timeout 30 mount -t "$fstype" -o "$opts,seal" "$what" "$tmp" 2>/dev/null && sealed=1
+    fi
+    if [ "$sealed" = 1 ]; then
+      opts="$opts,seal"
+    else
+      rmdir "$tmp"; rm -f "$err" "$cred"
+      case "$e" in
+        *"error(13)"*|*"Permission denied"*)
+          if [ "$type" = smb ] && [ "$who" != guest ]; then die "Signed in, but \"$who\" may not open the share \"$top\". On a Synology: Control Panel › Shared Folder › $top › Edit › Permissions › give $who Read/Write (mount error 13)"; fi
+          die "The NAS refused the connection — check the user name, password and the share's permissions (mount error 13)" ;;
+        *"error(2)"*|*"No such file"*|*"No such device"*) die "The share was not found — check its name (mount error 2)" ;;
+        *"error(112)"*|*"error(113)"*|*"error(115)"*|*"Host is down"*|*"No route"*|*"timed out"*|*"Unable to find suitable address"*|*"could not resolve"*) die "The NAS did not answer — is it switched on, and is the name or address right?" ;;
+        *) die "Could not connect: $(echo "$e" | grep -v '^Refer to' | tail -n1)" ;;
+      esac
+    fi
+  fi
+  umount "$tmp"; rmdir "$tmp"; rm -f "$err"
+  local mu au; mu=$(unit_of "$where" mount); au=$(unit_of "$where" automount)
+  mkdir -p "$where"
+  cat > "/etc/systemd/system/$mu" <<EOF
+[Unit]
+Description=BK Video Player NAS $what
+After=network-online.target
+Wants=network-online.target
+
+[Mount]
+What=$what
+Where=$where
+Type=$fstype
+Options=$opts
+TimeoutSec=30
+EOF
+  cat > "/etc/systemd/system/$au" <<EOF
+[Unit]
+Description=BK Video Player NAS $what (connects when needed)
+
+[Automount]
+Where=$where
+TimeoutIdleSec=0
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now "$au" >/dev/null 2>&1 || die "could not set up the automatic connection"
+  timeout 20 ls "$where" >/dev/null 2>&1 || true
+  return 0
+}
+nas_remove() {
+  local id="$1" where="$2"
+  ok_id "$id" || die "bad id"; ok_nasmp "$where" || die "bad folder"
+  local mu au; mu=$(unit_of "$where" mount); au=$(unit_of "$where" automount)
+  systemctl disable --now "$au" >/dev/null 2>&1
+  systemctl stop "$mu" >/dev/null 2>&1 || umount -l "$where" 2>/dev/null
+  rm -f "/etc/systemd/system/$mu" "/etc/systemd/system/$au" "$CREDDIR/$id.cred"
+  systemctl daemon-reload
+  rmdir "$where" 2>/dev/null
+  return 0
+}
+nas_retry() {
+  local id="$1" where="$2"
+  ok_id "$id" || die "bad id"; ok_nasmp "$where" || die "bad folder"
+  local mu au; mu=$(unit_of "$where" mount); au=$(unit_of "$where" automount)
+  systemctl reset-failed "$mu" >/dev/null 2>&1
+  systemctl restart "$au" >/dev/null 2>&1
+  timeout 25 ls "$where" >/dev/null 2>&1 || die "Still not reachable — is the NAS switched on?"
+  return 0
+}
+
+# ---------------- updates ----------------
+update() {
+  local file="$1" ver="$2"
+  [[ "$ver" =~ $RE_VER ]] || die "bad version"
+  [[ "$file" =~ $RE_UPD ]] || die "bad file"
+  [ -f "$file" ] || die "the download is missing"
+  local dir="$APP/versions/$ver"
+  rm -rf "$dir.new"; mkdir -p "$dir.new"
+  tar -xzf "$file" -C "$dir.new" --strip-components=1 --no-same-owner || { rm -rf "$dir.new"; die "the download could not be unpacked"; }
+  [ -f "$dir.new/server/index.js" ] || { rm -rf "$dir.new"; die "the download is not a BK Video Player (PI) release"; }
+  rm -rf "$dir"; mv "$dir.new" "$dir"
+  chown -R root:root "$dir"; chmod -R go-w "$dir"
+  # the helper, the pendrive rule and the service may have changed too
+  install -m 0755 "$dir/deploy/bk-helper" /usr/lib/bk-video-player/bk-helper.new && mv /usr/lib/bk-video-player/bk-helper.new /usr/lib/bk-video-player/bk-helper
+  install -m 0644 "$dir/deploy/99-bk-video-player-usb.rules" /etc/udev/rules.d/99-bk-video-player-usb.rules
+  install -m 0644 "$dir/deploy/bk-video-player.service" /etc/systemd/system/bk-video-player.service
+  install -m 0755 "$dir/deploy/bk-player" /usr/local/bin/bk-player
+  udevadm control --reload 2>/dev/null
+  systemctl daemon-reload
+  ln -sfn "versions/$ver" "$APP/current.new" && mv -T "$APP/current.new" "$APP/current"
+  # keep the three newest versions (an older one can be put back by hand)
+  ls -1dt "$APP"/versions/*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf
+  rm -f "$file"
+  systemd-run --no-block --collect --quiet --on-active=2 systemctl restart bk-video-player.service
+  return 0
+}
+
+# ---------------- network: the Pi's address (Settings › Network) ----------------
+ok_ip4()  { [[ "$1" =~ $RE_IP4 ]]; }
+ok_cidr() { [[ "$1" == */* ]] || return 1; local p="${1#*/}"; ok_ip4 "${1%/*}" && [[ "$p" =~ ^[0-9]{1,2}$ ]] && [ "$p" -ge 8 ] && [ "$p" -le 30 ]; }
+ok_dns()  { local d list; IFS=, read -ra list <<< "$1"; [ ${#list[@]} -ge 1 ] && [ ${#list[@]} -le 3 ] || return 1; for d in "${list[@]}"; do ok_ip4 "$d" || return 1; done; }
+net_conn_ok() {      # a NetworkManager cable or Wi-Fi connection
+  local t; t=$(nmcli -g connection.type con show "$1" 2>/dev/null) || return 1
+  case "$t" in 802-3-ethernet|802-11-wireless) return 0 ;; *) return 1 ;; esac
+}
+# the NAS shares' connections still use the old address and hang: let go of them — the next access connects
+# again by itself (automount), over the new address. (Seen: a 3-minute hang after a change to a fixed address.)
+nas_reconnect() {
+  local m
+  findmnt -rn -t cifs,smb3,nfs,nfs4 -o TARGET | grep -E '^/mnt/bk-nas/[a-z0-9-]+$' | sort -u | while read -r m; do
+    umount -l "$m" 2>/dev/null && echo "nas: reconnecting $m"
+  done
+  return 0
+}
+net_timers_stop() {
+  local u; for u in bk-net-apply bk-net-undo; do systemctl stop "$u.timer" "$u.service" >/dev/null 2>&1; systemctl reset-failed "$u.timer" "$u.service" >/dev/null 2>&1; done
+}
+net_set() {
+  local u="$1" m="$2" a="${3:-}" g="${4:-}" d="${5:-}"
+  [[ "$u" =~ $RE_UUID ]] || die "bad connection"
+  net_conn_ok "$u" || die "That network connection was not found"
+  case "$m" in
+    auto) a=""; g=""; d="" ;;
+    manual)
+      ok_cidr "$a" || die "Type the address like 192.168.1.50 (and the network size, e.g. /24)"
+      ok_ip4 "$g" || die "Type the router (gateway) address"
+      ok_dns "$d" || die "Type one to three DNS addresses" ;;
+    *) die "unknown method" ;;
+  esac
+  mkdir -p "$NETDIR"; chmod 700 "$NETDIR"
+  # what to go back to: the settings before the first change that is still waiting
+  if [ -f "$NETDIR/old" ]; then
+    [ "$(head -n1 "$NETDIR/old")" = "$u" ] || die "Another network change is still waiting — open the page at its new address, or wait 3 minutes"
+  else
+    local now; now=$(nmcli -g ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns con show "$u") || die "could not read the network settings"
+    ( umask 077; printf '%s\n%s\n' "$u" "$now" > "$NETDIR/old" )
+  fi
+  ( umask 077; printf '%s\n' "$u" "$m" "$a" "$g" "$d" > "$NETDIR/new" )
+  net_timers_stop
+  # AccuracySec=1s: a timer's default accuracy is a minute (the change came 12 s late, the going back 40 s late)
+  systemd-run --quiet --collect --unit=bk-net-apply --on-active=3 --timer-property=AccuracySec=1s "$SELF" net-apply || die "could not start the change"
+  systemd-run --quiet --collect --unit=bk-net-undo --on-active=180 --timer-property=AccuracySec=1s "$SELF" net-undo || die "could not start the safety timer"
+  return 0
+}
+net_apply() {
+  [ -f "$NETDIR/new" ] || exit 0
+  local L; mapfile -t L < "$NETDIR/new"
+  local u="${L[0]:-}" m="${L[1]:-}" a="${L[2]:-}" g="${L[3]:-}" d="${L[4]:-}"
+  [[ "$u" =~ $RE_UUID ]] || die "bad saved connection"
+  if [ "$m" = manual ]; then
+    ok_cidr "$a" && ok_ip4 "$g" && ok_dns "$d" || die "bad saved settings"
+    nmcli con mod "$u" ipv4.method manual ipv4.addresses "$a" ipv4.gateway "$g" ipv4.dns "${d//,/ }" ipv4.ignore-auto-dns yes || die "NetworkManager refused the settings"
+  else
+    nmcli con mod "$u" ipv4.method auto ipv4.addresses "" ipv4.gateway "" ipv4.dns "" ipv4.ignore-auto-dns no || die "NetworkManager refused the settings"
+  fi
+  # NetworkManager keeps these in netplan (Raspberry Pi OS): let it read them back before switching over
+  sleep 1
+  nmcli con up "$u" >/dev/null 2>&1
+  local dev; dev=$(nmcli -g GENERAL.DEVICES con show "$u" 2>/dev/null | head -n1)
+  # a fixed address that did not arrive: once more
+  if [ "$m" = manual ] && [ -n "$dev" ] && ! ip -4 -o addr show dev "$dev" | grep -q " ${a%/*}/"; then
+    sleep 2; nmcli con up "$u" >/dev/null 2>&1
+  fi
+  nas_reconnect
+  # for the log (journalctl -u bk-net-apply): what NetworkManager holds now, and the addresses the card got
+  echo "net-apply: wanted $m ${a:-} · NetworkManager: $(nmcli -g ipv4.method,ipv4.addresses con show "$u" | tr '\n' ' ') · ${dev:-?}: $(ip -4 -o addr show dev "${dev:-lo}" | awk '{print $4}' | tr '\n' ' ')"
+  return 0
+}
+net_undo() {
+  [ -f "$NETDIR/old" ] || exit 0
+  local L; mapfile -t L < "$NETDIR/old"
+  local u="${L[0]:-}"
+  [[ "$u" =~ $RE_UUID ]] || die "bad saved connection"
+  nmcli con mod "$u" ipv4.method "${L[1]:-auto}" ipv4.addresses "${L[2]:-}" ipv4.gateway "${L[3]:-}" ipv4.dns "${L[4]:-}" ipv4.ignore-auto-dns "${L[5]:-no}"
+  sleep 1
+  nmcli con up "$u" >/dev/null 2>&1
+  nas_reconnect
+  rm -f "$NETDIR/old" "$NETDIR/new"
+  systemctl stop bk-net-apply.timer >/dev/null 2>&1
+  return 0
+}
+net_keep() {
+  net_timers_stop
+  rm -f "$NETDIR/old" "$NETDIR/new"
+  return 0
+}
+
+# ---------------- a full image of the SD card on the NAS (Settings › Backup) ----------------
+IMGRUN=/run/bk-image
+RE_IMGDIR='^/mnt/bk-nas/[a-z0-9-]{1,48}(/[A-Za-z0-9 _.()-]{1,100}){0,8}$'
+ok_imgdir() {
+  [[ "$1" =~ $RE_IMGDIR ]] && [[ "$1" != *..* ]] && [ -d "$1" ] || return 1
+  # really on the NAS (a share with automount is listed twice: autofs, then cifs / nfs)
+  findmnt -n -o FSTYPE -T "$1" 2>/dev/null | grep -qxE 'cifs|smb3|nfs|nfs4'
+}
+img_status() {   # STATE STEP PCT [FILE SIZE ERROR] — read by the player (no user text in it)
+  mkdir -p "$IMGRUN"; chmod 755 "$IMGRUN"
+  local fin=0; case "$1" in done|error|stopped) fin=$(date +%s) ;; esac
+  printf '{"state":"%s","step":"%s","pct":%s,"file":"%s","size":%s,"error":"%s","started":%s,"finished":%s}\n' \
+    "$1" "$2" "${3:-0}" "${4:-}" "${5:-0}" "${6:-}" "${IMG_STARTED:-0}" "$fin" > "$IMGRUN/status.tmp" && mv "$IMGRUN/status.tmp" "$IMGRUN/status"
+  chmod 644 "$IMGRUN/status"
+}
+image_start() {
+  local dir="$1" keep="$2"
+  ok_imgdir "$dir" || die "The image folder must be on a connected NAS"
+  [[ "$keep" =~ ^([1-9]|10)$ ]] || die "bad number"
+  systemctl is-active --quiet bk-image.service && die "An image is already being made"
+  systemctl reset-failed bk-image.service >/dev/null 2>&1
+  systemd-run --quiet --collect --unit=bk-image -p Nice=10 -p IOSchedulingClass=idle "$SELF" image-run "$dir" "$keep" || die "could not start"
+  return 0
+}
+image_stop() { systemctl stop bk-image.service >/dev/null 2>&1; return 0; }
+# (globals: the clean-up runs when the script ends, after image_run's own variables are gone)
+IMG_FAIL=""; IMG_LOOP=""; IMG_MNT="$IMGRUN/mnt"; IMG_PART=""; IMG_DONE=0
+img_cleanup() {     # whatever happens (also Stop): unmount, free the loop device, delete a half-made image
+  sync
+  mountpoint -q "$IMG_MNT/boot/firmware" && umount "$IMG_MNT/boot/firmware"
+  mountpoint -q "$IMG_MNT" && umount "$IMG_MNT"
+  [ -n "$IMG_LOOP" ] && losetup -d "$IMG_LOOP" 2>/dev/null
+  if [ "$IMG_DONE" != 1 ]; then
+    [ -n "$IMG_PART" ] && rm -f "$IMG_PART"
+    if [ -n "$IMG_FAIL" ]; then img_status error "" 0 "" 0 "$IMG_FAIL"; else img_status stopped "" 0 "" 0 ""; fi
+  fi
+}
+image_run() {
+  local dir="$1" keep="$2"
+  IMG_STARTED=$(date +%s)
+  ok_imgdir "$dir" || { img_status error "" 0 "" 0 "The image folder is not on a connected NAS"; exit 1; }
+  [[ "$keep" =~ ^([1-9]|10)$ ]] || exit 1
+  trap img_cleanup EXIT
+  trap 'exit 1' TERM INT
+  fail() { IMG_FAIL="$1"; exit 1; }
+  local LOOP MNT="$IMG_MNT" part name
+  img_status running "Getting ready" 0
+  # the SD card: Raspberry Pi OS — an MBR disk, partition 1 /boot/firmware (FAT), partition 2 / (ext4)
+  local rootdev bootdev disk
+  rootdev=$(findmnt -n -o SOURCE /); bootdev=$(findmnt -n -o SOURCE /boot/firmware)
+  [[ "$rootdev" =~ ^/dev/(mmcblk[0-9]+p2|nvme[0-9]+n[0-9]+p2|sd[a-z]2)$ ]] || fail "Unexpected system disk ($rootdev)"
+  [[ "$bootdev" =~ ^/dev/(mmcblk[0-9]+p1|nvme[0-9]+n[0-9]+p1|sd[a-z]1)$ ]] || fail "Unexpected boot partition ($bootdev)"
+  disk="/dev/$(lsblk -n -o PKNAME "$rootdev")"
+  [ "$(sfdisk -d "$disk" 2>/dev/null | awk '/^label:/{print $2}')" = dos ] || fail "Only SD cards with an MBR partition table"
+  local id p1s p1n p2s used swap rootn total free
+  id=$(sfdisk --disk-id "$disk")
+  p1s=$(cat "/sys/class/block/${bootdev#/dev/}/start"); p1n=$(cat "/sys/class/block/${bootdev#/dev/}/size")
+  p2s=$(cat "/sys/class/block/${rootdev#/dev/}/start")
+  # the new root partition: what is used now (without the swap file) + a quarter + 1 GiB, whole MiB
+  used=$(df -B1 --output=used / | tail -n1); swap=0; [ -f /var/swap ] && swap=$(stat -c %s /var/swap)
+  rootn=$(( ((used - swap) * 5 / 4 + 1073741824) / 512 )); rootn=$(( (rootn + 2047) / 2048 * 2048 ))
+  total=$(( (p2s + rootn) * 512 ))
+  free=$(df -B1 --output=avail "$dir" | tail -n1)
+  [ "$free" -gt $(( total + 1073741824 )) ] || fail "Not enough free space on the NAS ($(( total / 1073741824 + 2 )) GB needed)"
+  local h; h=$(hostname); h="${h//[^A-Za-z0-9_-]/-}"; h="${h:0:40}"
+  name="${h:-pi}-$(date +%Y-%m-%d_%H%M).img"
+  part="$dir/.$name.part"; IMG_PART="$part"
+  img_status running "Making the image file" 1
+  rm -f "$part"; truncate -s "$total" "$part" || fail "Could not make the image file on the NAS"
+  # the same disk id as the SD card, so the image starts with the same PARTUUIDs (fstab and cmdline.txt fit)
+  printf 'label: dos\nlabel-id: %s\nunit: sectors\n\nstart=%s, size=%s, type=c\nstart=%s, size=%s, type=83\n' "$id" "$p1s" "$p1n" "$p2s" "$rootn" \
+    | sfdisk -q "$part" >/dev/null || fail "Could not write the partition table"
+  LOOP=$(losetup --show -f -P "$part") || fail "No loop device"
+  [[ "$LOOP" =~ ^/dev/loop[0-9]+$ ]] || fail "Unexpected loop device"
+  IMG_LOOP="$LOOP"      # every format / mount below is on this loop device (the image file), never on the SD card
+  udevadm settle; [ -b "${LOOP}p1" ] && [ -b "${LOOP}p2" ] || fail "The image's partitions did not appear"
+  img_status running "Formatting" 2
+  mkfs.vfat -F 32 -n bootfs "${LOOP}p1" >/dev/null || fail "Could not format the boot partition"
+  mkfs.ext4 -q -F -L rootfs "${LOOP}p2" || fail "Could not format the system partition"
+  mkdir -p "$MNT"; mount "${LOOP}p2" "$MNT" || fail "Could not open the image"
+  mkdir -p "$MNT/boot/firmware"; mount "${LOOP}p1" "$MNT/boot/firmware" || fail "Could not open the image's boot partition"
+  img_status running "Copying the system" 3
+  # the running system, file by file; -x: this partition only (not /proc, /sys, /run, pendrives, the NAS…)
+  rsync -aHAXx --numeric-ids --delete --no-inc-recursive --info=progress2 \
+      --exclude=/var/swap --exclude='/tmp/*' --exclude='/var/tmp/*' --exclude='/var/cache/apt/archives/*.deb' \
+      --exclude='/var/lib/bk-video-player/updates/*' --exclude='/lost+found' --exclude='/home/*/.cache/*' \
+      / "$MNT/" 2>"$IMGRUN/rsync.err" | tr '\r' '\n' | {
+        last=""
+        while read -r line; do
+          p=$(sed -n 's/.* \([0-9]\{1,3\}\)% .*/\1/p' <<< "$line")
+          if [ -n "$p" ] && [ "$p" != "$last" ] && [ "$p" -le 100 ]; then last="$p"; img_status running "Copying the system" $(( 3 + p * 92 / 100 )); fi
+        done
+      }
+  local rs="${PIPESTATUS[0]}"      # rsync's own exit code (24 = some files vanished while copying: fine)
+  [ "$rs" -eq 0 ] || [ "$rs" -eq 24 ] || fail "Copying the system failed ($(tail -n1 "$IMGRUN/rsync.err" | cut -c1-120 | tr -d '"\\'))"
+  img_status running "Copying the boot partition" 96
+  rsync -rtx --delete /boot/firmware/ "$MNT/boot/firmware/" || fail "Copying the boot partition failed"
+  img_status running "Finishing" 98
+  sync; umount "$MNT/boot/firmware"; umount "$MNT"; losetup -d "$LOOP"; IMG_LOOP=""
+  mv "$part" "$dir/$name" || fail "Could not finish the image file"
+  IMG_DONE=1
+  # the newest KEEP images of this Pi are kept
+  local host_re; host_re="^${name%-????-??-??_????.img}-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}\\.img\$"
+  find "$dir" -maxdepth 1 -type f -name '*.img' -printf '%f\n' | grep -E "$host_re" | sort -r | tail -n +$(( keep + 1 )) | while read -r old; do rm -f "$dir/$old"; done
+  img_status "done" "" 100 "$name" "$(stat -c %s "$dir/$name")"
+  return 0
+}
+
+# ---------------- the clock: internet time now ----------------
+time_sync() {
+  # chrony keeps the clock instead of systemd-timesyncd (some Raspberry Pi OS desktop systems): ask it at once
+  if systemctl is-active --quiet chrony.service || systemctl is-active --quiet chronyd.service; then
+    chronyc -a 'burst 4/4' >/dev/null 2>&1 || true
+    chronyc -a makestep >/dev/null 2>&1 || die "Could not ask the time service (chrony)"
+    chronyc waitsync 15 0 0 1 >/dev/null 2>&1 || true            # up to 15 s for the answer
+    return 0
+  fi
+  local f=/var/lib/systemd/timesync/clock before
+  before=$(stat -c %Y "$f" 2>/dev/null || echo 0)
+  timedatectl set-ntp true >/dev/null 2>&1                      # internet time on (it normally is)
+  systemctl restart systemd-timesyncd.service || die "Could not restart the time service"
+  for _ in $(seq 1 15); do                                      # the time service asks at once; wait for the answer
+    [ "$(stat -c %Y "$f" 2>/dev/null || echo 0)" -gt "$before" ] && return 0
+    sleep 1
+  done
+  return 0
+}
+# no internet: the time from the phone / computer the page is open on (seconds since 1970). Internet time stays
+# on and takes over when the internet comes. (timedatectl set-time refuses while internet time is on: date does it.)
+set_time() {
+  local s="$1"
+  [[ "$s" =~ ^[0-9]{10}$ ]] && [ "$s" -ge 1704067200 ] && [ "$s" -le 4102444800 ] || die "That time is not right"
+  date -s "@$s" >/dev/null || die "Could not set the clock"
+  # a clock chip (Pi 5 with a battery) keeps it while the Pi is off
+  if [ -e /dev/rtc0 ] && command -v hwclock >/dev/null; then hwclock -w 2>/dev/null || true; fi
+  return 0
+}
+
+# ---------------- Bluetooth (Settings › Bluetooth) ----------------
+# Raspberry Pi OS keeps Bluetooth blocked (rfkill) until it is turned on once; the block is remembered over a
+# restart by systemd. Everything else (power, pairing, connecting) the player does itself through BlueZ.
+bt_unblock() {     # [hciN] — only that adapter (a Pi with a USB dongle has two); none: every Bluetooth adapter
+  local f found=0 only="${1:-}"
+  [ -z "$only" ] || [[ "$only" =~ ^hci[0-9]{1,2}$ ]] || die "unknown adapter"
+  for f in /sys/class/rfkill/rfkill*; do
+    [ "$(cat "$f/type" 2>/dev/null)" = bluetooth ] || continue
+    [ -z "$only" ] || [ "$(cat "$f/name" 2>/dev/null)" = "$only" ] || continue
+    found=1
+    echo 0 > "$f/soft" 2>/dev/null || die "Could not unblock Bluetooth"
+  done
+  [ "$found" = 1 ] || die "This Pi has no Bluetooth"
+  systemctl start bluetooth.service bluealsa.service >/dev/null 2>&1
+  sleep 1
+  return 0
+}
+
+# ---------------- Wi-Fi (Settings › Network) and the region (Settings › This Pi) ----------------
+RE_CC='^[A-Z]{2}$'
+RE_TZ='^[A-Za-z]+(/[A-Za-z0-9_+-]+){0,2}$'
+NMDIR=/etc/NetworkManager/system-connections
+ok_ssid() { [ -n "$1" ] && [ "$(printf '%s' "$1" | wc -c)" -le 32 ] && ! [[ "$1" =~ [[:cntrl:]] ]]; }
+wifi_dev() { nmcli -t -f DEVICE,TYPE dev 2>/dev/null | awk -F: '$2=="wifi"{print $1; exit}'; }
+wifi_on_check() { nmcli radio wifi 2>/dev/null | grep -q enabled || die "Wi-Fi is off — turn it on first"; }
+# a keyfile value: backslashes and spaces written the way NetworkManager reads them back
+esc_kf() { local s="$1"; s="${s//\\/\\\\}"; s="${s// /\\s}"; printf '%s' "$s"; }
+wifi_scan() {
+  local d; d=$(wifi_dev); [ -n "$d" ] || die "This Pi has no Wi-Fi"
+  wifi_on_check
+  nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY,CHAN dev wifi list ifname "$d" --rescan yes 2>/dev/null
+  return 0
+}
+wifi_connect() {
+  local ssid="$1" sec="$2" vis="$3" pw="" d uuid file bytes f old
+  ok_ssid "$ssid" || die "Type the network name (32 characters at most)"
+  case "$sec" in open|wpa|sae) ;; *) die "unknown security" ;; esac
+  case "$vis" in hidden|visible) ;; *) die "usage" ;; esac
+  IFS= read -r pw || true
+  if [ "$sec" != open ]; then
+    { [ ${#pw} -ge 8 ] && [ ${#pw} -le 63 ] && [[ "$pw" =~ ^[[:print:]]+$ ]]; } || [[ "$pw" =~ ^[0-9A-Fa-f]{64}$ ]] || die "A Wi-Fi password has 8 to 63 characters"
+  fi
+  d=$(wifi_dev); [ -n "$d" ] || die "This Pi has no Wi-Fi"
+  wifi_on_check
+  # the network name as a list of bytes: any name (spaces, quotes, other scripts) is written safely
+  bytes=$(printf '%s' "$ssid" | od -An -tu1 -v | tr -s ' \n' ';' | sed 's/^;//; s/;$//')
+  uuid=$(cat /proc/sys/kernel/random/uuid)
+  # an earlier one for the same network, made here: replaced by this one
+  for f in "$NMDIR"/bk-wifi-*.nmconnection; do
+    [ -f "$f" ] || continue
+    grep -qx "ssid=$bytes;" "$f" || continue
+    old=$(sed -n 's/^uuid=//p' "$f" | head -n1)
+    [[ "$old" =~ $RE_UUID ]] && nmcli con delete uuid "$old" >/dev/null 2>&1
+    rm -f "$f"
+  done
+  mkdir -p "$NMDIR"
+  file="$NMDIR/bk-wifi-$uuid.nmconnection"
+  ( umask 077
+    {
+      printf '[connection]\nid=Wi-Fi %s\nuuid=%s\ntype=wifi\ninterface-name=%s\nautoconnect=true\n\n' "$(printf '%s' "$ssid" | tr -c 'A-Za-z0-9 _.-' '_')" "$uuid" "$d"
+      printf '[wifi]\nmode=infrastructure\nssid=%s;\nhidden=%s\n\n' "$bytes" "$([ "$vis" = hidden ] && echo true || echo false)"
+      [ "$sec" = open ] || printf '[wifi-security]\nkey-mgmt=%s\npsk=%s\n\n' "$([ "$sec" = sae ] && echo sae || echo wpa-psk)" "$(esc_kf "$pw")"
+      printf '[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n'
+    } > "$file" )
+  pw=""
+  nmcli con reload || { rm -f "$file"; die "NetworkManager did not read the new network"; }
+  if ! nmcli --wait 45 con up uuid "$uuid" >/dev/null 2>&1; then
+    nmcli con delete uuid "$uuid" >/dev/null 2>&1; rm -f "$file"
+    die "Could not join \"$ssid\" — is the password right, and is the network in reach?"
+  fi
+  return 0
+}
+wifi_forget() {
+  [[ "$1" =~ $RE_UUID ]] || die "bad connection"
+  [ "$(nmcli -g connection.type con show "$1" 2>/dev/null)" = 802-11-wireless ] || die "That Wi-Fi network was not found"
+  nmcli con delete uuid "$1" >/dev/null || die "Could not forget it"
+  return 0
+}
+wifi_up() {           # join a saved network now (its password is saved with it)
+  [[ "$1" =~ $RE_UUID ]] || die "bad connection"
+  [ "$(nmcli -g connection.type con show "$1" 2>/dev/null)" = 802-11-wireless ] || die "That Wi-Fi network was not found"
+  wifi_on_check
+  nmcli --wait 45 con up uuid "$1" >/dev/null 2>&1 || die "Could not join it — is the network in reach, and is its password still the same?"
+  return 0
+}
+wifi_radio() {
+  case "$1" in
+    on)  rfkill unblock wifi 2>/dev/null; nmcli radio wifi on || die "Could not turn Wi-Fi on" ;;
+    off) nmcli radio wifi off || die "Could not turn Wi-Fi off" ;;
+    *) die "usage" ;;
+  esac
+  return 0
+}
+wifi_country() {
+  local cc="$1"
+  [[ "$cc" =~ $RE_CC ]] || die "Choose the country"
+  grep -q "^${cc}	" /usr/share/zoneinfo/iso3166.tab 2>/dev/null || die "Unknown country"
+  if command -v raspi-config >/dev/null; then
+    raspi-config nonint do_wifi_country "$cc" >/dev/null 2>&1 || die "Could not set the country"
+  else
+    command -v iw >/dev/null && iw reg set "$cc" 2>/dev/null
+  fi
+  rfkill unblock wifi 2>/dev/null
+  return 0
+}
+set_timezone() {
+  local z="$1"
+  { [[ "$z" =~ $RE_TZ ]] && [[ "$z" != *..* ]] && [ -f "/usr/share/zoneinfo/$z" ]; } || die "Unknown time zone"
+  timedatectl set-timezone "$z" || die "Could not set the time zone"
+  return 0
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  usb-add)    [ $# -eq 1 ] || die "usage"; usb_add "$1" ;;
+  usb-remove) [ $# -eq 1 ] || die "usage"; usb_remove "$1" ;;
+  usb-eject)  [ $# -eq 1 ] || die "usage"; usb_eject "$1" ;;
+  nas-add)    [ $# -eq 6 ] || die "usage"; nas_add "$@" ;;
+  nas-remove) [ $# -eq 2 ] || die "usage"; nas_remove "$@" ;;
+  nas-retry)  [ $# -eq 2 ] || die "usage"; nas_retry "$@" ;;
+  update)     [ $# -eq 2 ] || die "usage"; update "$@" ;;
+  net-set)    { [ $# -eq 2 ] && [ "$2" = auto ]; } || { [ $# -eq 5 ] && [ "$2" = manual ]; } || die "usage"; net_set "$@" ;;
+  net-keep)   [ $# -eq 0 ] || die "usage"; net_keep ;;
+  net-apply)  [ $# -eq 0 ] || die "usage"; net_apply ;;
+  net-undo)   [ $# -eq 0 ] || die "usage"; net_undo ;;
+  image-start) [ $# -eq 2 ] || die "usage"; image_start "$@" ;;
+  image-stop)  [ $# -eq 0 ] || die "usage"; image_stop ;;
+  image-run)   [ $# -eq 2 ] || die "usage"; image_run "$@" ;;
+  time-sync)   [ $# -eq 0 ] || die "usage"; time_sync ;;
+  set-time)    [ $# -eq 1 ] || die "usage"; set_time "$1" ;;
+  nas-reconnect) [ $# -eq 0 ] || die "usage"; nas_reconnect ;;
+  wifi-scan)    [ $# -eq 0 ] || die "usage"; wifi_scan ;;
+  wifi-connect) [ $# -eq 3 ] || die "usage"; wifi_connect "$@" ;;
+  wifi-forget)  [ $# -eq 1 ] || die "usage"; wifi_forget "$1" ;;
+  wifi-up)      [ $# -eq 1 ] || die "usage"; wifi_up "$1" ;;
+  wifi-radio)   [ $# -eq 1 ] || die "usage"; wifi_radio "$1" ;;
+  wifi-country) [ $# -eq 1 ] || die "usage"; wifi_country "$1" ;;
+  set-timezone) [ $# -eq 1 ] || die "usage"; set_timezone "$1" ;;
+  bt-unblock)   [ $# -le 1 ] || die "usage"; bt_unblock "$@" ;;
+  reboot)     systemctl --no-block reboot ;;
+  poweroff)   systemctl --no-block poweroff ;;
+  *) die "unknown command" ;;
+esac

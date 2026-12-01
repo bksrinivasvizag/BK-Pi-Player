@@ -1,0 +1,24 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    # Linux like the Pi; the shell scripts checked
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: mpv, ffmpeg, shellcheck
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mpv ffmpeg shellcheck
+      - name: Shell scripts
+        run: |
+          bash -n deploy/install.sh deploy/bk-helper deploy/bk-player
+          shellcheck -S warning deploy/install.sh deploy/bk-helper deploy/bk-player
+      - name: Server tests (pretend screen)
+        run: npm ci && npm test
