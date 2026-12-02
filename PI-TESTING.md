@@ -1,8 +1,10 @@
 # What still has to be tried on a real Pi
 
-The automated tests (`npm test`) use a pretend screen: they check the queue rules, the requests, the TV screen's choices
-and the pages' data. **Nothing in this project has run on a Raspberry Pi yet** — the TV screen engine itself is the one the
-BK Audio Player already uses on a Pi (mpv on DRM/KMS), but the queue's controls on top of it are new. Please try:
+The automated tests (`npm test`) use a pretend screen and pretend sound engines: they check the queue rules, the requests, the TV
+screen's choices, the audio player's rules (ported from the BK Audio Player's own tests), the four profiles and the /audio/ mount.
+**Nothing in this merged project has run on a Raspberry Pi yet** — not the video player's queue controls, and not the audio
+player inside this app (it ran on a Pi as the separate BK Audio Player, but the merge — shared TV / System / Storage, the
+`audio.<key>` settings, the /audio/ address prefix, live profile switching — is new). Please try:
 
 ## The queue on the HDMI port
 - [ ] Add 3 videos (H.264 MP4) and a picture, press Play: each plays full screen, the next follows without a long black gap.
@@ -36,7 +38,31 @@ BK Audio Player already uses on a Pi (mpv on DRM/KMS), but the queue's controls 
 - [ ] Wi-Fi and fixed-address settings, the clock from a phone with no internet.
 - [ ] Power cut during playback: after the power-on the queue is still there (it does **not** start playing by itself).
 
+## Audio player and profiles (merged app)
+- [ ] Fresh install: `/srv/pi-audio` exists, `/audio/` opens (key from the installer's link), it talks to its API with no errors, songs
+      copied to `/srv/pi-audio` (or uploaded from the page) show up in its library and play through the right sound card.
+- [ ] The audio page through the prefix: the queue, drag and drop, uploads, the live bar (SSE), the phone remote at `/audio/phone/`,
+      the QR codes in its Settings, the mode bar (Home button) on top, backup download (`/audio/api/backup.json`).
+- [ ] Settings › What this Pi does — each of the four profiles, switched live without a restart:
+  - [ ] **Audio Player**: music plays; nothing on the HDMI port (the TV shows no signal / its own menu); /api video requests answer "switched off".
+  - [ ] **Video player**: no audio engine runs (`ps` shows no mpv for the music), `/audio/` shows "switched off", the queue plays on the TV.
+  - [ ] **Audio Player + Display**: music plays AND the TV shows pictures / videos (loop) / slideshow; the queue and the YouTube-link mode are refused.
+  - [ ] **Video player + Display**: queue, pictures, videos, YouTube link, slideshow on the TV; no audio player.
+  - [ ] **Audio Player + Display**: the slideshow's own music and the audio player's music at the same time — the TV's sound mutes itself while a song plays on the same card.
+- [ ] Switching from Audio Player + Display to Video player while a song plays: the song stops, the sound card is let go, the TV keeps its sound.
+- [ ] Settings of both players survive a restart and a reboot (queue, favourites, schedules, the video queue, the TV settings).
+- [ ] Scheduler (songs at set times; a scheduled YouTube live), sleep timer, fades, pre-listen.
+- [ ] Bluetooth (BlueALSA + the pairing agent from the installer): pair a speaker, play through it; a phone plays through the Pi
+      (the music pauses); the Pi still sits in Settings › Bluetooth after the profile is switched Audio → Video → Audio.
+- [ ] Backup to a NAS (settings, the Scheduled songs, the TV folders from `/srv/pi-video/TV`) and a restore: the audio settings come back and
+      the video player's queue and library settings stay.
+- [ ] The installer run twice, and over an older BK Video Player (PI) install: settings and the remote key are kept (a fresh install's key is `bkpi`).
+- [ ] The TV's YouTube link and the audio player's YouTube music at once: the YouTube tool (yt-dlp) is downloaded once, into
+      `/var/lib/bk-video-player/tools`, and both work.
+
 ## Known limits of this first version
 - Cut only: no cross-fade between items, and the next item is not preloaded (a short black moment between items is possible).
 - A video's place after **Black** is kept by re-opening the file at that second (a stream link restarts).
-- No Bluetooth, scheduler, NAS backup, saved playlists or Companion module (these are in the audio player).
+- The video player has no Bluetooth, scheduler, NAS backup or saved playlists — they are the audio player's. The Companion module is the audio
+  player's (it is not packed into this release).
+- One shared yt-dlp download folder race: both players may fetch the YouTube tool the first time at once (not tried).

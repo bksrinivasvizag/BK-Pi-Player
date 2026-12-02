@@ -1,5 +1,5 @@
 #!/bin/bash
-# BK Video Player (PI) — installer (64-bit Raspberry Pi OS Lite, Pi 4 / Pi 5).
+# BK (Pi) Player — installer (audio player + video player / TV screen) (64-bit Raspberry Pi OS Lite, Pi 4 / Pi 5).
 #
 # One command on the Pi (once the release is published):
 #   curl -fsSL https://github.com/<downloads-repo>/releases/latest/download/install.sh | sudo bash
@@ -9,13 +9,14 @@
 # Running it again updates the player and keeps the settings, queue, playlists and library.
 set -euo pipefail
 
-REPO="${BKP_REPO:-bksrinivasvizag/BK-Video-Player-Pi-Releases}"
+REPO="${BKP_REPO:-bksrinivasvizag/BK-Pi-Player-Releases}"
 PORT=""
 FROM=""
 UNINSTALL=0
 APP=/opt/bk-video-player
 DATA=/var/lib/bk-video-player
-MUSIC=/srv/pi-video
+MUSIC=/srv/pi-video          # the video player's videos and pictures (and the TV screen's folders: /srv/pi-video/TV)
+AUDIO=/srv/pi-audio          # the audio player's music library (used when the profile has the audio player on)
 PLAYER_USER=bkplayer
 
 while [ $# -gt 0 ]; do
@@ -33,10 +34,10 @@ fail() { printf '\n\033[1;31mStopped: %s\033[0m\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || fail "run it with sudo"
 
 if [ "$UNINSTALL" = 1 ]; then
-  say "Removing BK Video Player (PI) (your music, NAS files and pendrives are not touched)"
+  say "Removing BK (Pi) Player (your music, NAS files and pendrives are not touched)"
   systemctl disable --now bk-video-player.service 2>/dev/null || true
   for u in /etc/systemd/system/mnt-bk\\x2dnas-*.automount; do [ -e "$u" ] && systemctl disable --now "$(basename "$u")" 2>/dev/null; done
-  rm -f /etc/systemd/system/bk-video-player.service /etc/systemd/system/mnt-bk\\x2dnas-*.mount /etc/systemd/system/mnt-bk\\x2dnas-*.automount
+  rm -f /etc/systemd/system/bk-video-player.service /etc/systemd/system/bk-bt-agent.service /etc/systemd/system/bluealsa.service.d/bk-codecs.conf /etc/systemd/system/mnt-bk\\x2dnas-*.mount /etc/systemd/system/mnt-bk\\x2dnas-*.automount
   rm -f /etc/udev/rules.d/99-bk-video-player-usb.rules /etc/sudoers.d/bk-video-player /usr/local/bin/bk-player
   rm -rf /usr/lib/bk-video-player "$APP" /etc/bk-video-player
   systemctl daemon-reload; udevadm control --reload || true
@@ -66,8 +67,10 @@ apt-get update -q
 apt-get install -y -q --no-install-recommends mpv ffmpeg alsa-utils ca-certificates curl xz-utils tar \
   avahi-daemon avahi-utils cifs-utils nfs-common smbclient exfatprogs ntfs-3g qrencode \
   rsync fdisk dosfstools e2fsprogs util-linux \
-  fonts-dejavu-core fonts-lohit-deva fonts-lohit-telu
-# (fonts: the TV start screen's text in English, Hindi, Telugu)
+  fonts-dejavu-core fonts-lohit-deva fonts-lohit-telu \
+  bluez bluez-alsa-utils libasound2-plugin-bluez bluez-tools
+# (fonts: the TV start screen's text in English, Hindi, Telugu; bluez*: Bluetooth speakers, and phones playing
+#  through the Pi — Settings › Bluetooth, audio player)
 
 # ---------------- Node.js (its own copy: Companion's Node is never touched) ----------------
 NODE_DIR="$APP/node"
@@ -88,7 +91,7 @@ fi
 echo "Node.js $("$NODE_DIR/bin/node" --version)"
 
 # ---------------- the player ----------------
-say "Installing BK Video Player (PI)"
+say "Installing BK (Pi) Player"
 TMP=$(mktemp -d)
 if [ -z "$FROM" ]; then
   # the release file and its checksum from the public downloads repository
@@ -102,7 +105,7 @@ fi
 [ -f "$FROM" ] || fail "file not found: $FROM"
 mkdir -p "$TMP/x"
 tar -xzf "$FROM" -C "$TMP/x" --strip-components=1 --no-same-owner
-[ -f "$TMP/x/server/index.js" ] || fail "that file is not a BK Video Player (PI) release"
+[ -f "$TMP/x/server/index.js" ] || fail "that file is not a BK (Pi) Player release"
 VER=$("$NODE_DIR/bin/node" -p "require('$TMP/x/package.json').version")
 mkdir -p "$APP/versions"
 rm -rf "$APP/versions/$VER"; mv "$TMP/x" "$APP/versions/$VER"
@@ -127,7 +130,7 @@ if [ -d /srv/bk-music ] && [ ! -e "$MUSIC" ]; then
   mv /srv/bk-music "$MUSIC"
   for f in "$DATA"/*.json "$DATA"/playlists/*.json; do [ -f "$f" ] && sed -i 's#/srv/bk-music#/srv/pi-video#g' "$f"; done
 fi
-install -d -o "$PLAYER_USER" -g "$PLAYER_USER" -m 0755 "$DATA" "$MUSIC"
+install -d -o "$PLAYER_USER" -g "$PLAYER_USER" -m 0755 "$DATA" "$MUSIC" "$AUDIO"      # /srv/pi-audio: the audio library (added to it by default)
 install -d -m 0755 /media/bk /mnt/bk-nas /usr/lib/bk-video-player
 install -d -m 0700 /etc/bk-video-player /etc/bk-video-player/nas
 install -m 0755 "$D/bk-helper" /usr/lib/bk-video-player/bk-helper
@@ -143,6 +146,56 @@ for dev in $(lsblk -rpno NAME,TRAN,TYPE | awk '$2=="usb"{print $1}'); do
   done
 done
 
+# ---------------- Bluetooth (Settings › Bluetooth; it stays off until it is turned on there) ----------------
+# BlueALSA carries the sound both ways (bluealsa: speakers and phones). Its own "play every phone" service is
+# not used: the player starts that itself, after pausing the music and letting go of its sound card.
+# bk-bt-agent lets phones and speakers pair without a code (new phones only while "Let a new phone pair" is on).
+# The Pi shows itself as a speaker to phones (Class: audio, loudspeaker).
+if [ -d /etc/bluetooth ]; then
+  say "Setting up Bluetooth sound"
+  BT_CONF=0; BT_UNIT=0
+  if [ -f /etc/bluetooth/main.conf ] && ! grep -qE '^\s*Class\s*=' /etc/bluetooth/main.conf; then
+    sed -i '0,/^\[General\]/s//[General]\nClass = 0x200414/' /etc/bluetooth/main.conf; BT_CONF=1
+  fi
+  systemctl disable --now bluealsa-aplay.service >/dev/null 2>&1 || true
+  systemctl mask bluealsa-aplay.service >/dev/null 2>&1 || true
+  if ! cmp -s "$D/bk-bt-agent.service" /etc/systemd/system/bk-bt-agent.service; then
+    install -m 0644 "$D/bk-bt-agent.service" /etc/systemd/system/bk-bt-agent.service; BT_UNIT=1
+  fi
+  # better codecs: aptX, aptX HD, LDAC as well as SBC (BlueALSA's own default is SBC only) — only the ones this
+  # BlueALSA has (Debian 12's has SBC and LDAC, Debian 13's all of them): it does not start with one it lacks
+  BT_CODECS=0
+  BT_HAS=$(bluealsa --help 2>&1 | sed -n '/Available BT audio codecs/,/^$/p' || true)
+  BT_WANT="-c SBC"
+  for c in aptX aptX-HD LDAC; do
+    printf '%s\n' "$BT_HAS" | grep -qE "(^|[[:space:],:])$c(,|[[:space:]]|\$)" && BT_WANT="$BT_WANT -c $c"
+  done
+  case "$BT_WANT" in *LDAC*) BT_WANT="$BT_WANT --ldac-abr --ldac-quality=high" ;; esac
+  BT_NEW=$(mktemp)
+  sed "s|^ExecStart=/usr/bin/bluealsa .*|ExecStart=/usr/bin/bluealsa -S -p a2dp-source -p a2dp-sink $BT_WANT|" "$D/bluealsa-codecs.conf" > "$BT_NEW"
+  if ! cmp -s "$BT_NEW" /etc/systemd/system/bluealsa.service.d/bk-codecs.conf; then
+    install -d -m 0755 /etc/systemd/system/bluealsa.service.d
+    install -m 0644 "$BT_NEW" /etc/systemd/system/bluealsa.service.d/bk-codecs.conf; BT_CODECS=1
+  fi
+  rm -f "$BT_NEW"
+  echo "Bluetooth codecs: ${BT_WANT//-c /}" | sed 's/ --ldac.*//'
+  systemctl daemon-reload
+  systemctl enable bluealsa.service bk-bt-agent.service >/dev/null 2>&1 || true
+  # restarted only when something changed (a restart drops Bluetooth speakers and phones for a moment)
+  if [ "$BT_CONF" = 1 ]; then timeout 60 systemctl restart bluetooth.service >/dev/null 2>&1 || true; fi
+  if [ "$BT_CODECS" = 1 ]; then timeout 30 systemctl restart bluealsa.service >/dev/null 2>&1 || true; fi
+  timeout 30 systemctl start bluealsa.service >/dev/null 2>&1 || true
+  # it still did not start: SBC only (speakers and phones both ways, as BlueALSA's own settings)
+  if [ "$BT_CODECS" = 1 ] && ! systemctl is-active --quiet bluealsa.service; then
+    echo "Note: BlueALSA did not start with ${BT_WANT//-c /} — using SBC only"
+    sed -i "s|^ExecStart=/usr/bin/bluealsa .*|ExecStart=/usr/bin/bluealsa -S -p a2dp-source -p a2dp-sink -c SBC|" /etc/systemd/system/bluealsa.service.d/bk-codecs.conf
+    systemctl daemon-reload
+    timeout 30 systemctl restart bluealsa.service >/dev/null 2>&1 || true
+  fi
+  if [ "$BT_UNIT" = 1 ]; then timeout 30 systemctl restart bk-bt-agent.service >/dev/null 2>&1 || true
+  else timeout 30 systemctl start bk-bt-agent.service >/dev/null 2>&1 || true; fi
+fi
+
 # ---------------- service ----------------
 say "Starting the player (it also starts by itself after every power-on)"
 printf 'BKP_PORT=%s\n' "$PORT" > /etc/default/bk-video-player
@@ -153,11 +206,11 @@ systemctl restart bk-video-player.service
 for _ in $(seq 1 30); do [ -f "$DATA/config.json" ] && break; sleep 1; done
 
 LINK=$(sudo -u "$PLAYER_USER" BKP_DATA="$DATA" "$NODE_DIR/bin/node" "$APP/current/server/index.js" --print-link --port "$PORT")
-say "Done — BK Video Player (PI) $VER is running"
+say "Done — BK (Pi) Player $VER is running"
 echo "Open this on a phone, tablet or PC on the same network:"
 echo
 echo "   $LINK"
-echo "   (the TV screen and Settings › Phone and tablet show it too)"
+echo "   (the TV screen and Settings › Phone and tablet show it too; the audio player is at /audio/ on the same address)"
 echo
 command -v qrencode >/dev/null && qrencode -t ANSIUTF8 "$LINK" || true
 echo "Show the link again any time with:  bk-player link"

@@ -33,7 +33,7 @@ function renderPlayer() {
   else if (playing && cur) {
     title = cur.name;
     sub = black ? 'Black screen — the TV is dark' : paused ? 'Paused' : cur.kind === 'picture' ? `Picture · shows for ${s.picSecs || 10} s` : 'Playing on the TV';
-  } else { title = 'Nothing playing'; sub = Q.length ? 'Press play to start the queue' : 'Add videos or pictures from the library below'; }
+  } else { title = 'Nothing playing'; sub = Q.length ? 'Press play to start the queue' : 'Add videos or pictures from the library'; }
   if (tv && tv.error) err = tv.error;
   $('#nowLabel').textContent = label;
   $('#nowTitle').textContent = title; $('#nowTitle').title = title;
@@ -42,6 +42,10 @@ function renderPlayer() {
   const nowOn = !!(s.active && playing && cur);
   $('#nowThumb').innerHTML = nowOn ? thumbBox(itemThumbSrc(cur), cur.kind) : `<span class="thumb k-tv">${icon('tv')}</span>`;
   $('#player').classList.toggle('is-playing', nowOn && !paused && !black);
+  // ♡ Favourite: the item playing
+  const fb = $('#favBtn'), fav = !!(nowOn && s.fav);
+  fb.disabled = !nowOn; fb.classList.toggle('on', fav); fb.setAttribute('aria-pressed', String(fav));
+  setIcon(fb, fav ? 'heartFill' : 'heart'); fb.title = fav ? 'Remove from Favourites (F)' : 'Add to Favourites (F)';
   // the dot at the top: the TV (green: showing, amber: waiting, red: a problem, grey: off)
   const dot = $('#tvDot');
   const st = !tv ? 'unknown' : !tv.on ? 'off' : tv.error ? 'bad' : tv.shown ? 'ok' : 'wait';
@@ -227,8 +231,8 @@ function scrollCurrentIntoView() {
 function updateQueueHead() {
   const n = Q.length, total = Q.reduce((t, e) => t + itemLen(e), 0);
   const waiting = Q.filter(e => e.wait).length;
-  $('#queueTitle').textContent = 'Up next';
-  $('#queueCount').textContent = n ? `${items(n)}${total ? ' · ' + (total >= 3600 ? fmtTime(total) : Math.max(1, Math.round(total / 60)) + ' min') : ''}` : '';
+  $('#queueTitle').textContent = 'Queue';
+  $('#queueCount').textContent = n ? `· ${items(n)}${total ? ' · ' + (total >= 3600 ? fmtTime(total) : Math.max(1, Math.round(total / 60)) + ' min') : ''}` : '';
   $('#clearBtn').disabled = !n;
   $('#qSelectBtn').disabled = !n;
   const yb = $('#ytBtn'); if (waiting) yb.dataset.busy = String(waiting); else delete yb.dataset.busy;

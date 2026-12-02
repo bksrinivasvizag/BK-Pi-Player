@@ -1,11 +1,12 @@
 #!/bin/bash
-# BK Video Player on the Pi — small helper command.
+# BK (Pi) Player on the Pi — small helper command.
 #   bk-player link      the phone link + QR code
 #   bk-player status    is it running?
 #   bk-player logs      what it is doing (Ctrl+C to stop watching)
 #   bk-player restart   restart the player
 #   bk-player cards     the sound cards the Pi sees
 #   bk-player version
+#   bk-player unlock    remove the PIN lock of Settings › What this Pi does (a forgotten PIN)
 APP=/opt/bk-video-player
 DATA=/var/lib/bk-video-player
 PORT=$(sed -n 's/^BKP_PORT=//p' /etc/default/bk-video-player 2>/dev/null); PORT=${PORT:-8081}
@@ -19,5 +20,10 @@ case "${1:-link}" in
   restart) sudo systemctl restart bk-video-player && echo "Restarted." ;;
   cards)   aplay -l ;;
   version) "$APP/node/bin/node" -p "require('$APP/current/package.json').version" ;;
-  *) sed -n '2,9p' "$0" ;;
+  unlock)
+    # the player keeps its settings in memory: stopped first, so it does not write the lock back
+    sudo systemctl stop bk-video-player && \
+    sudo -u bkplayer env BKP_DATA="$DATA" "$APP/node/bin/node" "$APP/current/server/index.js" --unlock; \
+    sudo systemctl start bk-video-player && echo "The player is running again." ;;
+  *) sed -n '2,10p' "$0" ;;
 esac

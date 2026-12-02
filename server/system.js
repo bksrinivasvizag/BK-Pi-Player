@@ -57,6 +57,8 @@ function checkNet(x = {}) {
 // nmcli -t lines: fields split at ':' (a ':' inside a value is written '\:')
 const nmFields = (line) => line.split(/(?<!\\):/).map(s => s.replace(/\\(.)/g, '$1'));
 const NET_UNDO_MS = 180000;
+// a clock chip's time before 2025 was never set, or it lost its coin cell (a DS3231 starts again at 2000)
+const RTC_SANE = Date.UTC(2025, 0, 1) / 1000;
 
 const newer = (a, b) => {   // is version a newer than b ("1.2.10" > "1.2.9")
   const pa = String(a).replace(/^\D+/, '').split('.').map(Number), pb = String(b).replace(/^\D+/, '').split('.').map(Number);
@@ -75,7 +77,8 @@ class System {
     if (opts.run) this.runHelper = opts.run;
     this.nmcli = opts.nmcli || ((args) => runOut('nmcli', args, 6000));
     this.timedatectl = opts.timedatectl || ((args) => runOut('timedatectl', args, 5000));
-    this.clockFiles = { synced: '/var/lib/systemd/timesync/clock', battery: '/sys/class/rtc/rtc0/battery_voltage', rtc: '/sys/class/rtc/rtc0', bootId: '/proc/sys/kernel/random/boot_id', ...(opts.clockFiles || {}) };
+    this.clockFiles = { synced: '/var/lib/systemd/timesync/clock', battery: '/sys/class/rtc/rtc0/battery_voltage', rtc: '/sys/class/rtc/rtc0', bootId: '/proc/sys/kernel/random/boot_id',
+      rtcName: '/sys/class/rtc/rtc0/name', rtcTime: '/sys/class/rtc/rtc0/since_epoch', ...(opts.clockFiles || {}) };
     // the Wi-Fi country (raspi-config keeps it in the kernel command line) and the list of countries
     this.regionFiles = { cmdline: '/boot/firmware/cmdline.txt', iso3166: '/usr/share/zoneinfo/iso3166.tab', zonetab: '/usr/share/zoneinfo/zone.tab', ...(opts.regionFiles || {}) };
     this.ping = opts.ping || ((ip) => runOut('ping', ['-c', '2', '-W', '1', ip], 5000));
@@ -95,14 +98,19 @@ class System {
     const kv = (text) => Object.fromEntries(String(text).split('\n').map(l => l.split('=')).filter(a => a.length >= 2).map(([k, ...v]) => [k.trim(), v.join('=').trim()]));
     const show = kv(await this.timedatectl(['show']));
     const sync = kv(await this.timedatectl(['show-timesync']));
-    let lastSync = 0, battery = null;
+    let lastSync = 0, battery = null, rtcName = '', rtcSecs = 0;
     try { lastSync = fs.statSync(this.clockFiles.synced).mtimeMs; } catch {}
     try { battery = Math.round(+fs.readFileSync(this.clockFiles.battery, 'utf8') / 10000) / 100; } catch {}
+    // a clock chip on I2C (DS3231, DS1307 …) has its own coin cell and no battery reading: its time tells — one that
+    // lost its cell starts again at 2000 (not believed); one that kept the time holds this year's date
+    try { rtcName = fs.readFileSync(this.clockFiles.rtcName, 'utf8').trim(); } catch {}
+    try { rtcSecs = +fs.readFileSync(this.clockFiles.rtcTime, 'utf8').trim() || 0; } catch {}
     return {
       ok: true, available: true, now, tz: show.Timezone || '',
       ntp: show.NTP === 'yes', synced: show.NTPSynchronized === 'yes',
       server: sync.ServerName || '', serverAddress: sync.ServerAddress || '', lastSync,
       rtc: fs.existsSync(this.clockFiles.rtc), battery: Number.isFinite(battery) ? battery : null,
+      rtcName, rtcOk: rtcSecs >= RTC_SANE, rtcTime: rtcSecs ? rtcSecs * 1000 : 0,
       manual: this.setByHand(),
     };
   }
@@ -224,7 +232,7 @@ class System {
     this.netPending = null;
     return { ok: true, kept: true, msg: p.method === 'manual' ? `The Pi keeps its fixed address ${p.address}` : 'The Pi gets its address from the router (automatic)' };
   }
-  repo() { return process.env.BKP_UPDATE_REPO || this.cfg.get('updateRepo') || 'bksrinivasvizag/BK-Video-Player-Pi-Releases'; }
+  repo() { return process.env.BKP_UPDATE_REPO || this.cfg.get('updateRepo') || 'bksrinivasvizag/BK-Pi-Player-Releases'; }
   // the links for phones and pages: the Pi's network addresses (IP) only — many phones can't open name.local
   urls(key) {
     return lanNets().map(n => `http://${n.ip}:${this.port}/?k=${key}`);

@@ -1,123 +1,241 @@
-/* Library: the videos and pictures of the library folders as picture tiles (filter, search, folders, add to the queue),
-   and uploading files from this computer. */
+/* Library — the same as the audio player: "Library Folders" (Favourites, Recently played, Most played, YouTube videos,
+   YouTube live, then the library folders as a tree) and the list below it (what the chosen one holds, or a search);
+   adding to the queue (double-click, Enter, +, the menu, or drag rows onto the queue), and uploading files from this computer. */
 'use strict';
 let LBF = [];            // the library folders: [{ root, name, count, enabled, missing, scanning }]
-// what the tiles show: the folders (root '') · a folder (root, key) · search results (search)
-const LB = { root: '', key: '', search: '', crumbs: [], subs: [], songs: [], total: 0, loading: false };
-let lbSelMode = false;
+let lbReady = false;     // the Pi has said which folders there are (until then the lists say Reading…)
+// what the list shows: view { kind: 'coll', name } | { kind: 'folder', root, key, name } | { kind: 'live' } — or a search on top of it
+const LB = { view: null, search: '', songs: [], total: 0, loading: false };
+let lbSelMode = false;        // (kept for the keyboard / Esc: true while something is selected)
 const lbSel = new Set();      // chosen files (paths)
-let lbShown = 90;             // tiles drawn (more with "Show more")
-const PAGE_TILES = 90;
+let lbAnchor = -1;            // the last row clicked (Shift-click selects from it to the one clicked now)
+let lbShown = 300;            // rows drawn (more with "Show more")
+const PAGE_ROWS = 300;
 const inLibrary = (p) => LBF.some(f => f.root === p);
+const HOW = { end: 'end', next: 'next', now: 'now' };
+const COLLS = [['favs', 'Favourites', 'heart'], ['recent', 'Recently played', 'clock'], ['most', 'Most played', 'chart'], ['yt', 'YouTube videos', 'download'], ['live', 'YouTube live', 'yt']];
+const COLL_LABEL = Object.fromEntries(COLLS.map(c => [c[0], c[1]]));
+let CC = {};                  // how many each list has { favs, recent, most, yt, live }
+const TREE = { open: new Set(), subs: new Map() };   // the folder tree: open "root|key", sub-folders of "root|key"
+const tkey = (root, key) => root + '|' + (key || '');
+(function restoreView() { const v = S.libView; if (v && typeof v === 'object' && ['coll', 'folder', 'live'].includes(v.kind)) LB.view = v; })();
+function setView(v) { LB.view = v; S.libView = v; save(); }
+
+// ---- YouTube live: the live channels — ONE list with the audio player ----
+let LIVE = null;              // [{ url (the channel's live page), name }]
+const liveView = () => LB.view && LB.view.kind === 'live' && !LB.search;
+const loadLive = loader(async () => {
+  const r = await q('ytChannels', {}, true);
+  if (!r.ok) return;
+  LIVE = r.items || []; CC.live = LIVE.length;
+  renderFolders(); if (liveView()) renderResults();
+  if (typeof renderYtChannels === 'function') renderYtChannels();
+});
+function liveMenu(btn, c) {
+  const it = [{ path: c.url, name: c.name }];
+  showMenu(btn, [
+    { label: 'Play now', icon: 'play', action: () => addPaths(it, HOW.now) },
+    { label: 'Play next', icon: 'playNext', action: () => addPaths(it, HOW.next) },
+    { label: 'Add to the queue', icon: 'plus', action: () => addPaths(it, HOW.end) },
+    '-',
+    { label: 'Live channels in Settings…', icon: 'gear', action: () => openSettings('YouTube') },
+    { label: 'Remove from the list', icon: 'x', action: async () => { const r = await q('ytChannelDelete', { url: c.url }); if (r.ok) loadLive(); } },
+  ], c.name);
+}
 
 // ---- reading the Pi ----
 const loadLibrary = loader(async () => {
   seen.lv = ST.lv;
   const r = await q('folders', {}, true);
   if (!r.ok) return;
-  LBF = r.items || [];
+  LBF = r.items || []; lbReady = true;
+  for (const k of [...TREE.subs.keys()]) if (!LBF.some(f => k.startsWith(f.root + '|'))) TREE.subs.delete(k);
+  if (!LB.view) setView(LBF.find(f => f.enabled) ? { kind: 'folder', root: LBF.find(f => f.enabled).root, key: '', name: LBF.find(f => f.enabled).name } : { kind: 'coll', name: 'favs' });
+  await Promise.all([...TREE.open].map(k => { const [root, key] = k.split('|'); return loadSubs(root, key); }));
   await refreshView(true);
+  loadLive(); loadColls();
   if (typeof renderLibFolders === 'function') renderLibFolders();
   if (typeof STO !== 'undefined' && STO && !$('#settingsModal').hidden) renderStorage();   // its "Add to library" buttons
 });
+// the lists' numbers (Favourites …), and the list shown when it is one of them
+const loadColls = loader(async () => {
+  seen.hv = ST.q && ST.q.hv;
+  const r = await q('collCounts', {}, true);
+  if (!r.ok) return;
+  CC = { ...CC, favs: r.favs, recent: r.recent, most: r.most, yt: r.yt, live: r.live };
+  renderFolders();
+  if (LB.view && LB.view.kind === 'coll' && !LB.search) refreshView(true);
+});
+async function loadSubs(root, key) {
+  const r = await q('browse', { root, key }, true);
+  if (r.ok) TREE.subs.set(tkey(root, key), r.subs || []); else { TREE.subs.delete(tkey(root, key)); TREE.open.delete(tkey(root, key)); }
+}
+let viewSeq = 0;
 async function refreshView(quiet) {
   if (LB.search) { await runSearch(LB.search, true); return; }
-  if (LB.root) {
-    const r = await q('browse', { root: LB.root, key: LB.key }, true);
-    if (!r.ok) { LB.root = ''; LB.key = ''; LB.crumbs = []; LB.subs = []; LB.songs = []; if (!quiet) toast(r.error || 'That folder is gone', true); }
-    else { LB.crumbs = r.crumbs || []; LB.subs = r.subs || []; LB.songs = r.songs || []; }
-  }
-  renderLibrary();
-}
-async function openFolder(root, key = '') {
-  LB.root = root; LB.key = key; LB.search = ''; $('#searchInput').value = ''; lbShown = PAGE_TILES;
-  LB.loading = true; renderLibrary();
-  const r = await q('browse', { root, key }, true);
+  const v = LB.view, my = ++viewSeq;
+  if (!v) { LB.songs = []; renderLibrary(); return; }
+  if (!quiet) { LB.loading = true; LB.songs = []; renderResults(); }
+  let r = { ok: true, items: [] };
+  if (v.kind === 'folder') { const b = await q('browse', { root: v.root, key: v.key || '', deep: true }, true); r = b.ok ? { ok: true, items: b.songs || [] } : b; }
+  else if (v.kind === 'coll') r = await q('coll', { name: v.name }, true);
+  if (my !== viewSeq) return;
   LB.loading = false;
-  if (!r.ok) { toast(r.error || 'Could not open that folder', true); LB.root = ''; LB.key = ''; renderLibrary(); return; }
-  LB.crumbs = r.crumbs || []; LB.subs = r.subs || []; LB.songs = r.songs || [];
+  if (!r.ok) { if (!quiet) toast(r.error || 'That folder is gone', true); LB.songs = []; if (v.kind === 'folder') setView(null); }
+  else LB.songs = r.items || [];
   renderLibrary();
-  $('#tiles').scrollTop = 0;
 }
-function goRoot() { LB.root = ''; LB.key = ''; LB.search = ''; LB.subs = []; LB.songs = []; $('#searchInput').value = ''; lbShown = PAGE_TILES; renderLibrary(); }
+function openView(v) {
+  setView(v); LB.search = ''; $('#searchInput').value = ''; $('#searchBox').classList.remove('active');
+  lbSel.clear(); lbSelMode = false; lbAnchor = -1; lbShown = PAGE_ROWS;
+  renderFolders();
+  if (v.kind === 'live') { renderResults(); loadLive(); } else refreshView(false);
+  $('#resultsList').scrollTop = 0;
+}
 let searchSeq = 0;
 async function runSearch(text, quiet) {
   text = String(text || '').trim();
   const my = ++searchSeq;
   if (!text) { LB.search = ''; await refreshView(true); return; }
-  LB.search = text; lbShown = PAGE_TILES; LB.loading = true;
-  if (!quiet) renderLibrary();
-  const r = await q('search', { q: text, limit: 300 }, true);
+  LB.search = text; lbShown = PAGE_ROWS; LB.loading = true;
+  if (!quiet) renderResults();
+  const r = await q('search', { q: text, limit: 500 }, true);
   if (my !== searchSeq) return;
   LB.loading = false;
-  LB.songs = r.ok ? r.items || [] : []; LB.total = r.ok ? r.total || 0 : 0; LB.subs = [];
+  LB.songs = r.ok ? r.items || [] : []; LB.total = r.ok ? r.total || 0 : 0;
+  lbSel.clear(); lbSelMode = false;
   renderLibrary();
 }
 const searchSoon = debounce((v) => runSearch(v), 280);
 $('#searchInput').addEventListener('input', (e) => { $('#searchBox').classList.toggle('active', !!e.target.value.trim()); searchSoon(e.target.value); });
 $('#searchInput').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); clearSearch(); } });
-function clearSearch() { $('#searchInput').value = ''; $('#searchBox').classList.remove('active'); searchSeq++; LB.search = ''; refreshView(true); }
+function clearSearch() { $('#searchInput').value = ''; $('#searchBox').classList.remove('active'); searchSeq++; LB.search = ''; lbSel.clear(); lbSelMode = false; refreshView(true); }
 $('#searchClear').onclick = () => { clearSearch(); $('#searchInput').focus(); };
 
-// ---- drawing the tiles ----
-const visibleSongs = () => LB.songs.filter(t => S.mediaFilter === 'all' || (S.mediaFilter === 'videos' ? t.kind === 'video' : t.kind === 'picture'));
-function mediaTile(t, i) {
-  const sel = lbSel.has(t.path);
-  const dur = t.kind === 'video' && t.dur > 0 ? `<span class="tdur">${fmtTime(t.dur)}</span>` : '';
-  const mark = lbSelMode ? `<span class="tchk${sel ? ' on' : ''}" aria-hidden="true">${sel ? icon('check') : ''}</span>` : '';
-  return `<button type="button" class="tile media${sel ? ' sel' : ''}" data-i="${i}" ${lbSelMode ? `aria-pressed="${sel}"` : ''} title="${esc(t.name)}">
-    ${thumbBox(thumbUrl(t.path), t.kind, dur + `<span class="tkind" aria-hidden="true">${icon(t.kind === 'video' ? 'playSmall' : 'picture')}</span>`)}${mark}
-    <span class="tname">${esc(t.name)}</span></button>`;
+// ---- drawing: the Library Folders list ----
+function renderLibrary() { renderFolders(); renderResults(); }
+function renderFolders() {
+  const el = $('#folderList'); if (!el) return;
+  const v = LB.view || {};
+  const on = (id) => !LB.search && (id === 'live' ? v.kind === 'live' : v.kind === 'coll' && v.name === id);
+  let h = COLLS.map(([id, label, ic]) => `<div class="vrow coll${on(id) ? ' scoped' : ''}" data-coll="${id}" tabindex="0" role="button" title="${esc(label)}">
+      <i class="ficon coll-ic">${icon(ic)}</i><div class="t"><div>${esc(label)}</div></div><span class="count">${CC[id] === undefined ? '' : CC[id]}</span></div>`).join('');
+  h += '<div class="coll-sep" role="separator"></div>';
+  if (!lbReady) h += '<div class="empty">Reading…</div>';
+  else if (!LBF.length) h += `<div class="empty">No folders yet.<br>Click <b>Add</b> to choose a folder on the Pi, a pendrive or a NAS.</div>`;
+  else h += LBF.map(f => folderRow(f.root, '', f.name, f.count, 0, f)).join('');
+  el.innerHTML = h;
 }
-function folderTile(name, count, data, missing, scanning) {
-  return `<div class="tile folder${missing ? ' missing' : ''}" role="group">
-    <button type="button" class="tile-open" data-act="open" ${data} title="${esc(name)}">
-      <span class="thumb k-folder">${icon('folder')}</span>
-      <span class="tname">${esc(name)}</span>
-      <span class="tsub">${missing ? 'Not found' : scanning ? 'Reading…' : items(count)}</span>
-    </button>
-    <button type="button" class="tile-add icon-btn" data-act="addfolder" ${data} title="Add this folder’s videos and pictures to the queue" aria-label="Add the folder “${esc(name)}” to the queue">${icon('plus')}</button>
-  </div>`;
+function folderRow(root, key, name, count, depth, f) {
+  const k = tkey(root, key), open = TREE.open.has(k), subs = TREE.subs.get(k);
+  const v = LB.view || {}, scoped = !LB.search && v.kind === 'folder' && v.root === root && (v.key || '') === key;
+  const leaf = subs && !subs.length;
+  const st = f ? (f.missing ? 'Not found' : f.scanning ? 'Reading…' : '') : '';
+  let h = `<div class="vrow folder${depth ? ' subf' : ''}${scoped ? ' scoped' : ''}${f && !f.enabled ? ' off' : ''}${f && f.missing ? ' missing' : ''}" data-root="${esc(root)}" data-key="${esc(key)}" tabindex="0" role="button" style="--depth:${depth}" title="${esc(name)}">
+      <span class="tw${leaf ? ' none' : ''}${open ? ' open' : ''}" data-act="tw" aria-label="${open ? 'Close' : 'Open'} the sub-folders">${leaf ? '' : icon('chev')}</span>
+      <i class="ficon">${icon(open ? 'folderOpen' : 'folder')}</i><div class="t"><div>${esc(name)}</div>${st ? `<div class="sub">${st}</div>` : ''}</div>
+      <span class="count">${count}</span>
+      <span class="acts"><button type="button" class="icon-btn" data-act="fadd" title="Add this folder to the queue" aria-label="Add the folder to the queue">${icon('plus')}</button><button type="button" class="icon-btn" data-act="fmore" title="More" aria-label="More">${icon('more')}</button></span></div>`;
+  if (open && subs) h += subs.map(s => folderRow(root, s.key, s.name, s.count, depth + 1, null)).join('');
+  return h;
 }
-function renderLibrary() {
-  const grid = $('#tiles');
+async function toggleTree(root, key) {
+  const k = tkey(root, key);
+  if (TREE.open.has(k)) { TREE.open.delete(k); renderFolders(); return; }
+  TREE.open.add(k);
+  if (!TREE.subs.has(k)) await loadSubs(root, key);
+  renderFolders();
+}
+function folderMenu(btn, root, key) {
+  const f = !key && LBF.find(x => x.root === root);
+  showMenu(btn, [
+    { label: 'Add the folder to the queue', icon: 'plus', action: () => addWholeFolder(root, key, 'end') },
+    { label: 'Add it after the current video', icon: 'playNext', action: () => addWholeFolder(root, key, 'next') },
+    { label: 'Show its videos and pictures', icon: 'folderOpen', action: () => openView({ kind: 'folder', root, key, name: key ? key.split('/').pop() : folderName(root) }) },
+    ...(f ? ['-',
+      { label: 'Rescan the folder', icon: 'refresh', action: async () => { await q('rescan', { root }, true); } },
+      { label: f.enabled ? 'Leave it out of search' : 'Search it again', icon: 'search', action: async () => { await q('folderEnable', { root, enabled: !f.enabled }, true); loadLibrary(); } },
+      { label: 'Remove from the library', icon: 'x', danger: true, action: async () => { if (await confirmBox({ message: `Remove “${f.name}” from the library?`, detail: 'The files stay on the Pi.', ok: 'Remove', danger: true })) { await q('folderRemove', { root }, true); if (LB.view && LB.view.root === root) setView(null); loadLibrary(); } } }] : []),
+  ], key ? key.split('/').pop() : folderName(root));
+}
+$('#folderList').addEventListener('click', (e) => {
+  const c = e.target.closest('[data-coll]');
+  if (c) { openView(c.dataset.coll === 'live' ? { kind: 'live' } : { kind: 'coll', name: c.dataset.coll }); return; }
+  const row = e.target.closest('.vrow.folder'); if (!row) return;
+  const root = row.dataset.root, key = row.dataset.key || '';
+  const a = e.target.closest('[data-act]'), act = a && a.dataset.act;
+  if (act === 'tw') { if (!a.classList.contains('none')) toggleTree(root, key); return; }
+  if (act === 'fadd') { addWholeFolder(root, key, 'end'); return; }
+  if (act === 'fmore') { folderMenu(a, root, key); return; }
+  openView({ kind: 'folder', root, key, name: key ? key.split('/').pop() : folderName(root) });
+});
+$('#folderList').addEventListener('dblclick', (e) => { const row = e.target.closest('.vrow.folder'); if (row && !e.target.closest('[data-act]')) toggleTree(row.dataset.root, row.dataset.key || ''); });
+$('#folderList').addEventListener('contextmenu', (e) => { const row = e.target.closest('.vrow.folder'); if (!row) return; e.preventDefault(); folderMenu(row, row.dataset.root, row.dataset.key || ''); });
+$('#folderList').addEventListener('keydown', (e) => {
+  const row = e.target.closest('.vrow'); if (!row || e.target !== row) return;
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.click(); }
+  else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && row.classList.contains('folder')) { const open = TREE.open.has(tkey(row.dataset.root, row.dataset.key)); if (open === (e.key === 'ArrowLeft')) { e.preventDefault(); toggleTree(row.dataset.root, row.dataset.key || ''); } }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const rows = $$('.vrow', $('#folderList')), i = rows.indexOf(row); (rows[i + (e.key === 'ArrowDown' ? 1 : -1)] || row).focus(); }
+});
+$('#addFolderBtn').onclick = async () => addLibraryFolder(await pickFolder({ title: 'Add a folder to the library', ok: 'Add this folder', note: 'Its videos and pictures show in the library. A folder on the Pi, a pendrive or a NAS.' }));
+$('#rescanBtn').onclick = async () => { await q('rescan', {}, { okMsg: 'Rescanning all library folders…' }); };
+
+// ---- drawing: the list (what the chosen folder / list holds, or a search) ----
+const visibleSongs = () => LB.songs.filter(t => S.mediaFilter === 'all' || (S.mediaFilter === 'videos' ? t.kind === 'video' || t.kind === 'url' : t.kind === 'picture'));
+function ago(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : s < 86400 * 30 ? `${Math.floor(s / 86400)} day${s < 172800 ? '' : 's'} ago` : new Date(ms).toLocaleDateString();
+}
+function viewTitle() {
+  const v = LB.view || {};
+  if (LB.search) return 'Search';
+  if (v.kind === 'live') return 'YouTube live';
+  if (v.kind === 'coll') return COLL_LABEL[v.name] || 'List';
+  if (v.kind === 'folder') return v.name || folderName(v.root);
+  return 'Videos';
+}
+function resRow(t, i) {
+  const sel = lbSel.has(t.path), v = LB.view || {};
+  const sub = LB.search ? (t.rel || t.ext || '') : v.kind === 'coll' && v.name === 'recent' && t.at ? `${t.ext || ''} · played ${ago(t.at)}` : v.kind === 'coll' && v.name === 'most' && t.n ? `${t.ext || ''} · played ${t.n} time${t.n === 1 ? '' : 's'}` : (t.ext || (t.kind === 'url' ? 'Link' : ''));
+  const dur = t.kind === 'video' && t.dur > 0 ? fmtTime(t.dur) : t.kind === 'picture' ? '' : '';
+  return `<div class="vrow res${sel ? ' sel' : ''}" data-i="${i}" tabindex="0" draggable="true" title="${esc(t.name)}">
+    <span class="rthumb">${thumbBox(itemThumbSrc(t), t.kind)}</span>
+    <div class="t"><div>${esc(t.name)}</div><div class="sub">${esc(sub)}</div></div>
+    ${dur ? `<span class="dur">${dur}</span>` : ''}
+    <span class="acts"><button type="button" class="icon-btn" data-act="add" title="Add to the queue" aria-label="Add to the queue">${icon('plus')}</button><button type="button" class="icon-btn" data-act="more" title="More" aria-label="More">${icon('more')}</button></span></div>`;
+}
+function renderResults() {
+  const el = $('#resultsList'); if (!el) return;
   $$('#mediaFilter button').forEach(b => { const on = b.dataset.mf === S.mediaFilter; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
-  // where we are
-  let crumbs = '';
-  if (LB.search) crumbs = `<button type="button" data-act="root">Library</button><span class="sep">›</span><span class="here">Search “${esc(LB.search)}”</span>`;
-  else if (LB.root) crumbs = `<button type="button" data-act="root">Library</button>` + LB.crumbs.map((c, i) => `<span class="sep">›</span>` +
-    (i === LB.crumbs.length - 1 ? `<span class="here">${esc(c)}</span>` : `<button type="button" data-crumb="${i}">${esc(c)}</button>`)).join('');
-  else crumbs = `<span class="here">Library</span>`;
-  $('#crumbs').innerHTML = crumbs;
-  const songs = visibleSongs();
-  const folders = !LB.root && !LB.search ? LBF.filter(f => f.enabled) : LB.subs;
-  const many = songs.length + folders.length;
-  $('#libCount').textContent = LB.search ? `${LB.total > LB.songs.length ? `${LB.songs.length} of ${LB.total}` : songs.length} found` : LB.root && songs.length ? items(songs.length) : '';
-  // buttons
-  const canAdd = songs.length > 0;
-  const ab = $('#addAllBtn');
-  ab.hidden = !canAdd;
-  ab.querySelector('span').textContent = LB.search ? `Add all ${songs.length} found` : `Add all ${songs.length} here`;
-  $('#libSelectBtn').classList.toggle('on', lbSelMode); $('#libSelectBtn').setAttribute('aria-pressed', String(lbSelMode));
-  $('#libSelectBtn').hidden = !songs.length;
-  const sb = $('#lSelBar'); sb.hidden = !lbSelMode;
-  $('#lSelN').textContent = lbSel.size ? `${lbSel.size} selected` : 'Tap to select';
-  $$('button[data-sa]', sb).forEach(b => { if (!['done', 'all'].includes(b.dataset.sa)) b.disabled = !lbSel.size; });
-  // tiles
-  if (LB.loading && !many) { grid.innerHTML = `<div class="empty">Reading…</div>`; return; }
-  let html = '';
-  const fShown = folders.slice(0, lbShown);
-  html += fShown.map(f => f.root ? folderTile(f.name, f.count, `data-root="${esc(f.root)}" data-key=""`, f.missing, f.scanning) : folderTile(f.name, f.count, `data-root="${esc(LB.root)}" data-key="${esc(f.key)}"`)).join('');
-  const room = Math.max(0, lbShown - fShown.length);
-  html += songs.slice(0, room).map((t, i) => mediaTile(t, i)).join('');
-  if (many > lbShown) html += `<button type="button" class="more-tiles" data-act="more">Show more (${many - lbShown} more)</button>`;
-  if (!many) {
-    html = !LBF.length && !LB.search ? `<div class="empty"><b>No folders yet.</b><br>Add a folder on the Pi, a pendrive or a NAS to see its videos and pictures here.<br><button type="button" class="primary" data-act="addlib">Add a folder</button></div>`
-      : LB.search ? `<div class="empty">Nothing found for “${esc(LB.search)}”${S.mediaFilter !== 'all' ? ` (only ${S.mediaFilter} are shown)` : ''}.</div>`
-      : LB.root ? `<div class="empty">${LB.songs.length ? `No ${S.mediaFilter} in this folder.<br>Try the <b>All</b> filter.` : 'This folder has no videos or pictures.'}</div>`
-      : `<div class="empty">All library folders are switched off.<br>Switch one on in Settings › Library folders.</div>`;
+  const ab = $('#addAllBtn'), sb = $('#lSelBar');
+  if (liveView()) {
+    $('#resultsTitle').textContent = `YouTube live (${LIVE ? LIVE.length : 0})`;
+    ab.disabled = true; sb.hidden = true;
+    el.innerHTML = `<form class="vrow live-add" id="liveForm" autocomplete="off"><i class="ficon coll-ic">${icon('yt')}</i>
+        <input id="liveUrl" type="text" inputmode="url" spellcheck="false" placeholder="Add a channel’s live page: youtube.com/@name/live" aria-label="The channel’s live page (youtube.com/@name/live or youtube.com/channel/UC…/live)">
+        <button type="submit" class="text-btn">${icon('plus')}<span>Add</span></button></form>` +
+      (LIVE === null ? '<div class="empty">Reading…</div>' : LIVE.length ? LIVE.map((c, i) => `<div class="vrow res live" data-livei="${i}" tabindex="0" title="${esc(c.name)} — plays what the channel streams live">
+        <span class="rthumb"><span class="thumb k-live">${icon('yt')}<span class="tkind live-badge">LIVE</span></span></span>
+        <div class="t"><div>${esc(c.name)}</div><div class="sub">${esc(c.url.replace(/^https?:\/\/(www\.)?/, ''))}</div></div>
+        <span class="acts"><button type="button" class="icon-btn" data-act="add" title="Add to the queue" aria-label="Add to the queue">${icon('plus')}</button><button type="button" class="icon-btn" data-act="more" title="More" aria-label="More">${icon('more')}</button></span></div>`).join('')
+        : '<div class="empty">No live channels yet. Paste a channel’s live page above — the list is shared with the audio player.</div>');
+    return;
   }
-  grid.innerHTML = html;
+  const songs = visibleSongs();
+  $('#resultsTitle').textContent = `${viewTitle()} (${LB.search && LB.total > LB.songs.length ? `${songs.length} of ${LB.total}` : songs.length})`;
+  ab.disabled = !songs.length;
+  sb.hidden = lbSel.size < 2;
+  $('#lSelN').textContent = `${lbSel.size} selected`;
+  if (!lbReady || (LB.loading && !songs.length)) { el.innerHTML = '<div class="empty">Reading…</div>'; return; }
+  if (!songs.length) {
+    const v = LB.view || {};
+    el.innerHTML = `<div class="empty">${LB.search ? `Nothing found for “${esc(LB.search)}”${S.mediaFilter !== 'all' ? ` (only ${S.mediaFilter} are shown)` : ''}.`
+      : !v.kind ? (LBF.length ? 'Choose a folder or a list above.' : 'Add a folder to see its videos and pictures here.')
+      : v.kind === 'coll' ? ({ favs: 'No favourites yet.<br>Press ♡ under the player, or right-click a video → Add to Favourites.', recent: 'Nothing played yet.', most: 'Nothing played yet.', yt: 'No YouTube videos downloaded yet.<br>Add a link with the YouTube button above the queue and choose <b>Download</b>.' }[v.name] || 'Empty.')
+      : LB.songs.length ? `No ${S.mediaFilter} here. Try <b>All</b>.` : 'This folder has no videos or pictures.'}</div>`;
+    return;
+  }
+  el.innerHTML = songs.slice(0, lbShown).map(resRow).join('') + (songs.length > lbShown ? `<button type="button" class="more" data-act="showmore">Show more (${songs.length - lbShown} more)</button>` : '');
 }
 
 // ---- adding to the queue ----
@@ -130,73 +248,137 @@ async function addPaths(paths, how) {
 }
 async function addWholeFolder(root, key, how) {
   const r = await q('addFolder', { root, key, how }, true);
-  if (r.ok === false) toast(r.error === 'Nothing to add' ? 'Nothing directly in this folder — open it to add its subfolders' : r.error || 'Could not add', true);
+  if (r.ok === false) toast(r.error === 'Nothing to add' ? 'Nothing directly in this folder — open it to add its sub-folders' : r.error || 'Could not add', true);
 }
-const HOW = { end: 'end', next: 'next', now: 'now' };
-function tileMenu(btn, t) {
+const pathsOf = (list) => list.map(t => (t.kind === 'url' ? { path: t.path, name: t.name } : t.path));
+function rowMenu(btn, t) {
+  const sel = lbSel.size > 1 && lbSel.has(t.path) ? visibleSongs().filter(x => lbSel.has(x.path)) : [t];
+  const v = LB.view || {}, many = sel.length > 1;
+  const fav = (on) => Promise.all(sel.map(x => q('fav', { path: x.path, name: x.name, kind: x.kind, on }, true))).then(() => toast(on ? (many ? `Added ${items(sel.length)} to Favourites` : `Added “${t.name}” to Favourites`) : 'Removed from Favourites'));
   showMenu(btn, [
-    { label: 'Play now', icon: 'play', action: () => addPaths([t.path], HOW.now) },
-    { label: 'Play next', icon: 'playNext', action: () => addPaths([t.path], HOW.next) },
-    { label: 'Add to the queue', icon: 'plus', action: () => addPaths([t.path], HOW.end) },
+    { label: 'Play now', icon: 'play', action: () => addPaths(pathsOf(sel), HOW.now) },
+    { label: 'Play next', icon: 'playNext', action: () => addPaths(pathsOf(sel), HOW.next) },
+    { label: 'Add to the queue', icon: 'plus', action: () => addPaths(pathsOf(sel), HOW.end) },
     '-',
-    { label: 'Select several…', icon: 'selectAll', action: () => { lbSelMode = true; lbSel.add(t.path); renderLibrary(); } },
-  ], t.name);
+    v.kind === 'coll' && v.name === 'favs' && !LB.search ? { label: 'Remove from Favourites', icon: 'heart', action: () => fav(false) } : { label: 'Add to Favourites', icon: 'heart', action: () => fav(true) },
+    v.kind === 'coll' && ['recent', 'most'].includes(v.name) && !LB.search ? { label: `Remove from ${COLL_LABEL[v.name]}`, icon: 'x', action: async () => { await q('collForget', { name: v.name, paths: sel.map(x => x.path) }, true); } } : null,
+    v.kind === 'coll' && ['recent', 'most'].includes(v.name) && !LB.search ? { label: `Empty ${COLL_LABEL[v.name]}`, icon: 'trash', danger: true, action: async () => { if (await confirmBox({ message: `Empty ${COLL_LABEL[v.name]}?`, ok: 'Empty', danger: true })) await q('collForget', { name: v.name }, true); } } : null,
+    { label: 'Select all', icon: 'selectAll', action: () => { visibleSongs().forEach(x => lbSel.add(x.path)); lbSelMode = true; renderResults(); } },
+  ], many ? `${items(sel.length)} selected` : t.name);
 }
-function folderMenu(btn, root, key) {
-  showMenu(btn, [
-    { label: 'Add the folder to the queue', icon: 'plus', action: () => addWholeFolder(root, key, 'end') },
-    { label: 'Add it after the current video', icon: 'playNext', action: () => addWholeFolder(root, key, 'next') },
-    { label: 'Open the folder', icon: 'folderOpen', action: () => openFolder(root, key) },
-  ], 'Folder');
+function selectRow(idx, ev) {
+  const songs = visibleSongs(), t = songs[idx]; if (!t) return;
+  // as in the audio player: a click chooses one; Ctrl / ⌘-click adds or takes away one; Shift-click everything from the last one clicked
+  if (ev.shiftKey && lbAnchor >= 0) {
+    const [a, z] = lbAnchor < idx ? [lbAnchor, idx] : [idx, lbAnchor];
+    if (!(ev.ctrlKey || ev.metaKey)) lbSel.clear();
+    songs.slice(a, z + 1).forEach(x => lbSel.add(x.path));
+  } else if (ev.ctrlKey || ev.metaKey) { if (lbSel.has(t.path)) lbSel.delete(t.path); else lbSel.add(t.path); lbAnchor = idx; }
+  else { lbSel.clear(); lbSel.add(t.path); lbAnchor = idx; }
+  lbSelMode = lbSel.size > 0;
+  renderResults();
+  const row = $(`#resultsList .vrow[data-i="${idx}"]`); if (row) row.focus({ preventScroll: true });
 }
-$('#tiles').addEventListener('click', (ev) => {
-  const b = ev.target.closest('[data-act], .tile.media'); if (!b) return;
-  const act = b.dataset.act;
-  if (act === 'open') { openFolder(b.dataset.root, b.dataset.key || ''); return; }
-  if (act === 'addfolder') { folderMenu(b, b.dataset.root, b.dataset.key || ''); return; }
-  if (act === 'more') { lbShown += PAGE_TILES * 2; renderLibrary(); return; }
-  if (act === 'addlib') { openSettings('Library folders'); return; }
-  const t = visibleSongs()[+b.dataset.i]; if (!t) return;
-  if (lbSelMode) { if (lbSel.has(t.path)) lbSel.delete(t.path); else lbSel.add(t.path); renderLibrary(); return; }
-  tileMenu(b, t);
+$('#resultsList').addEventListener('click', (ev) => {
+  const lv = ev.target.closest('[data-livei]');
+  if (lv) { const c = (LIVE || [])[+lv.dataset.livei]; if (!c) return; const a = ev.target.closest('[data-act]'); if (a && a.dataset.act === 'add') addPaths([{ path: c.url, name: c.name }], HOW.end); else liveMenu(a || lv, c); return; }
+  if (ev.target.closest('.live-add')) return;
+  const more = ev.target.closest('[data-act="showmore"]'); if (more) { lbShown += PAGE_ROWS; renderResults(); return; }
+  const row = ev.target.closest('.vrow.res'); if (!row) return;
+  const idx = +row.dataset.i, t = visibleSongs()[idx]; if (!t) return;
+  const a = ev.target.closest('[data-act]');
+  if (a && a.dataset.act === 'add') { addPaths(pathsOf(lbSel.size > 1 && lbSel.has(t.path) ? visibleSongs().filter(x => lbSel.has(x.path)) : [t]), HOW.end); return; }
+  if (a && a.dataset.act === 'more') { rowMenu(a, t); return; }
+  selectRow(idx, ev);
 });
-$('#crumbs').addEventListener('click', (ev) => {
-  const b = ev.target.closest('button'); if (!b) return;
-  if (b.dataset.act === 'root') { if (LB.search) clearSearch(); goRoot(); return; }
-  if (b.dataset.crumb !== undefined) {
-    const i = +b.dataset.crumb, parts = LB.key.split('/').filter(Boolean);
-    openFolder(LB.root, parts.slice(0, i).join('/'));      // crumb 0 is the library folder itself (key '')
+$('#resultsList').addEventListener('dblclick', (ev) => {
+  if (ev.target.closest('[data-act], .live-add')) return;
+  const lv = ev.target.closest('[data-livei]'); if (lv) { const c = (LIVE || [])[+lv.dataset.livei]; if (c) addPaths([{ path: c.url, name: c.name }], HOW.end); return; }
+  const row = ev.target.closest('.vrow.res'); if (!row) return;
+  const t = visibleSongs()[+row.dataset.i]; if (t) addPaths(pathsOf([t]), HOW.end);
+});
+$('#resultsList').addEventListener('contextmenu', (ev) => {
+  const lv = ev.target.closest('[data-livei]'); if (lv) { ev.preventDefault(); const c = (LIVE || [])[+lv.dataset.livei]; if (c) liveMenu(lv, c); return; }
+  const row = ev.target.closest('.vrow.res'); if (!row) return;
+  ev.preventDefault();
+  const idx = +row.dataset.i, t = visibleSongs()[idx]; if (!t) return;
+  if (!lbSel.has(t.path)) { lbSel.clear(); lbSel.add(t.path); lbAnchor = idx; lbSelMode = true; renderResults(); }
+  rowMenu($(`#resultsList .vrow[data-i="${idx}"]`) || row, t);
+});
+// a live channel added from here: into the one list (the audio player sees it too)
+$('#resultsList').addEventListener('submit', async (ev) => {
+  if (!ev.target.closest('.live-add')) return;
+  ev.preventDefault();
+  const inp = $('#liveUrl'); const url = (inp && inp.value || '').trim(); if (!url) { inp && inp.focus(); return; }
+  const r = await q('ytChannelSave', { url });
+  if (r.ok) { inp.value = ''; loadLive(); }
+  else toast(r.error || 'Could not add that channel', true);
+});
+// drag rows onto the queue (the chosen ones, or the one dragged)
+$('#resultsList').addEventListener('dragstart', (ev) => {
+  const row = ev.target.closest('.vrow.res[data-i]'); if (!row) return;
+  const t = visibleSongs()[+row.dataset.i]; if (!t) return;
+  const list = lbSel.has(t.path) && lbSel.size > 1 ? visibleSongs().filter(x => lbSel.has(x.path)) : [t];
+  ev.dataTransfer.setData('application/x-bk-paths', JSON.stringify(pathsOf(list)));
+  ev.dataTransfer.effectAllowed = 'copy';
+});
+const qDropOk = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('application/x-bk-paths');
+$('#queue').addEventListener('dragover', (e) => { if (!qDropOk(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; $('#rightBox').classList.add('drop-zone'); });
+$('#queue').addEventListener('dragleave', (e) => { if (!$('#queue').contains(e.relatedTarget)) $('#rightBox').classList.remove('drop-zone'); });
+$('#queue').addEventListener('drop', (e) => {
+  $('#rightBox').classList.remove('drop-zone');
+  if (!qDropOk(e)) return;
+  e.preventDefault(); e.stopPropagation();
+  let paths = []; try { paths = JSON.parse(e.dataTransfer.getData('application/x-bk-paths')) || []; } catch {}
+  addPaths(paths, HOW.end);
+});
+// the keyboard, as in the audio player (the Video player's screen, nothing typed in a box): Ctrl / ⌘ + A — select all
+// in the list; Enter — add the chosen ones to the queue; Esc — choose none; ↑ ↓ — move in the list
+document.addEventListener('keydown', (e) => {
+  if (typeof ROUTE !== 'undefined' && ROUTE !== 'player') return;
+  const tg = e.target instanceof Element ? e.target : document.body;
+  if (liveView() || tg.closest('input, textarea, select, [contenteditable]') || !$('#settingsModal').hidden || document.querySelector('.modal:not([hidden])') || !ctxEl.hidden) return;
+  const inList = !!tg.closest('#resultsList');
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && (inList || !tg.closest('#queue'))) {
+    const songs = visibleSongs(); if (!songs.length) return;
+    e.preventDefault(); lbSelMode = true; songs.forEach(x => lbSel.add(x.path)); renderResults(); return;
   }
+  if (inList && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault(); const songs = visibleSongs(), at = Math.max(0, lbAnchor), to = clamp(at + (e.key === 'ArrowDown' ? 1 : -1), 0, songs.length - 1);
+    selectRow(lbAnchor < 0 ? 0 : to, { shiftKey: false, ctrlKey: false, metaKey: false }); const r = $(`#resultsList .vrow[data-i="${lbAnchor}"]`); if (r) r.scrollIntoView({ block: 'nearest' }); return;
+  }
+  if (!lbSel.size) return;
+  if (e.key === 'Enter' && (inList || tg === document.body)) { e.preventDefault(); addPaths(pathsOf(visibleSongs().filter(x => lbSel.has(x.path))), 'end'); lbSelMode = false; lbSel.clear(); renderResults(); }
+  else if (e.key === 'Escape') { e.preventDefault(); lbSelMode = false; lbSel.clear(); renderResults(); }
 });
 $('#mediaFilter').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-mf]'); if (!b) return;
-  S.mediaFilter = b.dataset.mf; lbShown = PAGE_TILES; save(); renderLibrary();
+  S.mediaFilter = b.dataset.mf; lbShown = PAGE_ROWS; lbSel.clear(); save(); renderResults();
 });
 $('#addAllBtn').onclick = (e) => {
   const songs = visibleSongs();
   if (!songs.length) return;
+  const v = LB.view || {}, whole = !LB.search && S.mediaFilter === 'all' && v.kind === 'folder' && songs.length >= 3000;
   showMenu(e.currentTarget, [
-    { label: 'Add to the end of the queue', icon: 'plus', action: () => (!LB.search && S.mediaFilter === 'all' ? addWholeFolder(LB.root, LB.key, 'end') : addPaths(songs.map(t => t.path), 'end')) },
-    { label: 'Add after the current video', icon: 'playNext', action: () => (!LB.search && S.mediaFilter === 'all' ? addWholeFolder(LB.root, LB.key, 'next') : addPaths(songs.map(t => t.path), 'next')) },
-    { label: 'Play them now', icon: 'play', action: () => addPaths(songs.map(t => t.path), 'now') },
+    { label: 'Add to the end of the queue', icon: 'plus', action: () => (whole ? addWholeFolder(v.root, v.key, 'end') : addPaths(pathsOf(songs), 'end')) },
+    { label: 'Add after the current video', icon: 'playNext', action: () => (whole ? addWholeFolder(v.root, v.key, 'next') : addPaths(pathsOf(songs), 'next')) },
+    { label: 'Play them now', icon: 'play', action: () => addPaths(pathsOf(songs), 'now') },
   ], `${items(songs.length)}`);
 };
-$('#libSelectBtn').onclick = () => { lbSelMode = !lbSelMode; if (!lbSelMode) lbSel.clear(); renderLibrary(); };
 $('#lSelBar').addEventListener('click', (e) => {
   const b = e.target.closest('[data-sa]'); if (!b) return;
-  const a = b.dataset.sa, paths = [...lbSel];
-  if (a === 'done') { lbSelMode = false; lbSel.clear(); renderLibrary(); return; }
-  if (a === 'all') { visibleSongs().forEach(t => lbSel.add(t.path)); renderLibrary(); return; }
-  if (!paths.length) return;
-  addPaths(paths, a === 'now' ? 'now' : a === 'next' ? 'next' : 'end');
-  lbSelMode = false; lbSel.clear(); renderLibrary();
+  const a = b.dataset.sa, list = visibleSongs().filter(x => lbSel.has(x.path));
+  if (a !== 'done' && list.length) addPaths(pathsOf(list), a === 'now' ? 'now' : a === 'next' ? 'next' : 'end');
+  lbSelMode = false; lbSel.clear(); renderResults();
 });
+// ♡ under the player: the item playing
+$('#favBtn').onclick = async () => { const r = await q('fav', {}, true); if (r.ok) toast(r.msg); };
 
 async function addLibraryFolder(path) {
   if (!path) return;
   if (inLibrary(path)) { toast(`“${folderName(path)}” is already in the library`); return; }
   const r = await q('folderAdd', { path }, { okMsg: `Added “${folderName(path)}” to the library` });
-  if (r.ok) loadLibrary();
+  if (r.ok) { setView({ kind: 'folder', root: path, key: '', name: folderName(path) }); loadLibrary(); }
 }
 
 // ================= UPLOADING FILES FROM THIS COMPUTER TO THE PI =================

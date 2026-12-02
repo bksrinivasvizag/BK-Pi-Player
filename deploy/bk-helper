@@ -1,5 +1,5 @@
 #!/bin/bash
-# BK Video Player — the only thing the player may run as root (see /etc/sudoers.d/bk-video-player).
+# BK (Pi) Player — the only thing the player may run as root (see /etc/sudoers.d/bk-video-player).
 # Every argument is checked here again; anything unexpected is refused.
 #
 #   usb-add /dev/sdXN              mount a pendrive at /media/bk/<label>        (udev, when it is plugged in)
@@ -209,7 +209,7 @@ nas_add() {
   mkdir -p "$where"
   cat > "/etc/systemd/system/$mu" <<EOF
 [Unit]
-Description=BK Video Player NAS $what
+Description=BK (Pi) Player NAS $what
 After=network-online.target
 Wants=network-online.target
 
@@ -222,7 +222,7 @@ TimeoutSec=30
 EOF
   cat > "/etc/systemd/system/$au" <<EOF
 [Unit]
-Description=BK Video Player NAS $what (connects when needed)
+Description=BK (Pi) Player NAS $what (connects when needed)
 
 [Automount]
 Where=$where
@@ -266,7 +266,7 @@ update() {
   local dir="$APP/versions/$ver"
   rm -rf "$dir.new"; mkdir -p "$dir.new"
   tar -xzf "$file" -C "$dir.new" --strip-components=1 --no-same-owner || { rm -rf "$dir.new"; die "the download could not be unpacked"; }
-  [ -f "$dir.new/server/index.js" ] || { rm -rf "$dir.new"; die "the download is not a BK Video Player (PI) release"; }
+  [ -f "$dir.new/server/index.js" ] || { rm -rf "$dir.new"; die "the download is not a BK (Pi) Player release"; }
   rm -rf "$dir"; mv "$dir.new" "$dir"
   chown -R root:root "$dir"; chmod -R go-w "$dir"
   # the helper, the pendrive rule and the service may have changed too
@@ -483,12 +483,14 @@ image_run() {
 }
 
 # ---------------- the clock: internet time now ----------------
+# a clock chip (the Pi 5's with a battery, or a DS3231 on I2C) takes the time too: it keeps it while the Pi is off
+rtc_write() { if [ -e /dev/rtc0 ] && command -v hwclock >/dev/null; then hwclock -w 2>/dev/null || true; fi; }
 time_sync() {
   # chrony keeps the clock instead of systemd-timesyncd (some Raspberry Pi OS desktop systems): ask it at once
   if systemctl is-active --quiet chrony.service || systemctl is-active --quiet chronyd.service; then
     chronyc -a 'burst 4/4' >/dev/null 2>&1 || true
     chronyc -a makestep >/dev/null 2>&1 || die "Could not ask the time service (chrony)"
-    chronyc waitsync 15 0 0 1 >/dev/null 2>&1 || true            # up to 15 s for the answer
+    chronyc waitsync 15 0 0 1 >/dev/null 2>&1 && rtc_write      # up to 15 s for the answer; then into the clock chip
     return 0
   fi
   local f=/var/lib/systemd/timesync/clock before
@@ -496,7 +498,7 @@ time_sync() {
   timedatectl set-ntp true >/dev/null 2>&1                      # internet time on (it normally is)
   systemctl restart systemd-timesyncd.service || die "Could not restart the time service"
   for _ in $(seq 1 15); do                                      # the time service asks at once; wait for the answer
-    [ "$(stat -c %Y "$f" 2>/dev/null || echo 0)" -gt "$before" ] && return 0
+    [ "$(stat -c %Y "$f" 2>/dev/null || echo 0)" -gt "$before" ] && { rtc_write; return 0; }
     sleep 1
   done
   return 0
@@ -507,8 +509,8 @@ set_time() {
   local s="$1"
   [[ "$s" =~ ^[0-9]{10}$ ]] && [ "$s" -ge 1704067200 ] && [ "$s" -le 4102444800 ] || die "That time is not right"
   date -s "@$s" >/dev/null || die "Could not set the clock"
-  # a clock chip (Pi 5 with a battery) keeps it while the Pi is off
-  if [ -e /dev/rtc0 ] && command -v hwclock >/dev/null; then hwclock -w 2>/dev/null || true; fi
+  # a clock chip (Pi 5 with a battery, a DS3231) keeps it while the Pi is off
+  rtc_write
   return 0
 }
 

@@ -27,9 +27,9 @@ async function setup() {
   return env;
 }
 
-test('the key is needed for /api, not for the pages; the first key is "videopi"', async () => {
+test('the key is needed for /api, not for the pages; the first key is "bkpi"', async () => {
   const env = await setup();
-  assert.equal(env.key, 'videopi');
+  assert.equal(env.key, 'bkpi');
   assert.equal((await req(env.app.port, 'GET', '/api/status')).status, 403);
   assert.equal((await req(env.app.port, 'GET', '/api/status?k=wrong')).status, 403);
   assert.equal((await req(env.app.port, 'GET', `/api/status?k=${env.key}`)).status, 200);

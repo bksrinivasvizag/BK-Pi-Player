@@ -18,7 +18,7 @@ fs.rmSync(path.join(DIST, 'stage'), { recursive: true, force: true });
 fs.mkdirSync(STAGE, { recursive: true });
 const skip = /(^|[\\/])(\.git|node_modules|\.dev-data)([\\/]|$)/;
 const copy = (rel) => { const from = path.join(ROOT, rel); if (fs.existsSync(from)) fs.cpSync(from, path.join(STAGE, rel), { recursive: true, filter: (f) => !skip.test(path.relative(ROOT, f)) }); };
-for (const rel of ['package.json', 'package-lock.json', 'README.md', 'INSTALL.md', 'API.md', 'PI-TESTING.md', 'server', 'web', 'phone', 'deploy']) copy(rel);
+for (const rel of ['package.json', 'package-lock.json', 'README.md', 'INSTALL.md', 'API.md', 'PI-TESTING.md', 'server', 'web', 'phone', 'audio', 'deploy']) copy(rel);
 // the server's own dependencies (production only)
 execSync('npm ci --omit=dev --no-audit --no-fund', { cwd: STAGE, stdio: 'inherit' });
 // the Companion module package, if it has been built (companion: npm install && npm run package)

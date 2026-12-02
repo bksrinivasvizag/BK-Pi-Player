@@ -940,3 +940,262 @@ input[type="date"], input[type="time"], input[type="datetime-local"], .bk-time {
     .mode-page .tv-box .tv-list[open]::details-content { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); column-gap: 14px; row-gap: 2px; align-items: start; }
   }
 }
+
+/* ================= PROFILES, THE PLAYERS ROW ON HOME ================= */
+.set-sec.prof-off { display: none !important; }
+.prof-cards { display: grid; gap: 8px; }
+.dlg-body .prof-card { display: flex; align-items: flex-start; gap: 12px; width: 100%; text-align: left; padding: 12px 14px; min-height: 56px; border: 2px solid var(--border); border-radius: 10px; background: var(--chip); }
+.prof-card .t { display: grid; gap: 2px; min-width: 0; }
+.prof-card .t b { font-size: calc(15px * var(--fs)); }
+.prof-card small { color: var(--muted); font-size: calc(12px * var(--fs)); line-height: 1.4; }
+.prof-dot { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; border: 2px solid var(--muted); }
+.prof-card.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--chip)); }
+.prof-card.on .prof-dot { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 45%, transparent 50%); }
+.tile-row { display: grid; gap: var(--gap); grid-template-columns: 1fr; }
+.tile-row.n2 { grid-template-columns: 1fr 1fr; }
+.tile-grid > .mode-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.mode-tile.tall { min-height: 190px; }
+.bk-box .bk-part, .tv-box .bk-part { overflow-wrap: anywhere; }
+
+/* This Pi's name: the edit box in Settings › This Pi (as in the audio player) and the badge beside the brand at the top */
+.pi-facts .pi-name { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pi-facts .pi-name input { flex: 1 1 160px; min-width: 0; max-width: 260px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg, var(--input)); color: var(--text); font: inherit; font-weight: 600; }
+.pi-facts .pi-name button { padding: 4px 12px; border-radius: 6px; background: var(--chip); color: var(--text); }
+.pi-facts .pi-name button.primary { background: var(--accent); color: var(--play-fg); }
+.pi-facts .pi-name-note { display: block; margin-top: 2px; font-size: calc(11px * var(--fs)); }
+.brand-pi { flex: none; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 9px; border-radius: 999px; font-size: calc(12px * var(--fs)); font-weight: 600;
+  color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
+/* The Screen panel at the top of each TV mode's screen and the Video player's (web/tv.js tvScreenPanel): folded, it shows the
+   current choice in one line (Vertical · Fit · HDMI · sound); open, the TV screen switch, HDMI port, size, turning and sound */
+.tv-screen-panel { border: 1px solid var(--border); border-radius: 10px; background: var(--input); margin: 0 0 12px; }
+.tv-screen-panel > summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 44px; padding: 8px 12px; cursor: pointer; list-style: none; }
+.tv-screen-panel > summary::-webkit-details-marker { display: none; }
+.tv-screen-panel > summary::before { content: "▸"; color: var(--accent); transition: transform .15s; }
+.tv-screen-panel[open] > summary::before { transform: rotate(90deg); }
+.tv-screen-panel > summary .sub { margin-left: auto; text-align: right; }
+.tv-screen-panel[open] > summary { border-bottom: 1px solid var(--border); }
+.tv-screen-body { padding: 10px 12px 12px; }
+.player-screen { width: 100%; }
+.player-screen:empty { display: none; }
+@media (max-width: 600px) { .tv-screen-panel > summary .sub { margin-left: 0; text-align: left; flex-basis: 100%; } }
+
+/* The Video player's screen: centred, like the other screens — not stretched across a wide window (the player card, the
+   library + queue side by side, the Screen panel all in one centred column) */
+#page.page { align-items: center; }
+#page.page > * { width: 100%; max-width: 1280px; margin-left: auto; margin-right: auto; box-sizing: border-box; }
+/* the player card: every row of buttons centred — the play buttons with Black / speed / volume, and the play modes
+   (Repeat, Shuffle, Stop after each, Remove played, Clear at end, Pictures show); phones keep their own layout */
+@media (min-width: 721px) {
+  #page .ctl-row { justify-content: center; }
+  #page .ctl-row .transport, #page .ctl-row .side-ctl { margin: 0; }      /* (side-ctl had margin: auto: it pushed the play buttons left) */
+  #page .modes { justify-content: center; }
+}
+
+/* Library › YouTube live (the live channels, shared with the audio player): the folder tile, the channel tiles, the Add form */
+.k-live { color: #ff4d4d; }
+.tile.live .thumb { display: grid; place-items: center; position: relative; background: color-mix(in srgb, #ff4d4d 10%, var(--input)); }
+.tile.live .thumb svg { width: 42%; height: 42%; }
+.live-badge { position: absolute; left: 6px; top: 6px; padding: 1px 6px; border-radius: 4px; background: #e5484d; color: #fff; font-size: 10px; font-weight: 800; letter-spacing: .05em; }
+.tile.live-add { display: flex; flex-direction: column; gap: 6px; justify-content: center; padding: 10px; border: 1px dashed var(--border); border-radius: 10px; }
+.tile.live-add input { min-width: 0; padding: 7px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); font: inherit; }
+.tile.live-add button { min-height: 36px; border-radius: 6px; }
+
+/* Settings › YouTube: one section for both players — Live channels, Video player, Audio player, Both players */
+.yt-part { font-weight: 600; margin: 14px 0 4px; padding-top: 10px; border-top: 1px solid var(--border); }
+.yt-part .sub { font-weight: 400; color: var(--muted); }
+.yt-ch-list { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 8px; }
+.yt-ch { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--input); }
+.yt-ch-ic { color: #e5484d; width: 18px; height: 18px; flex: none; }
+.yt-ch-ic svg { width: 18px; height: 18px; }
+.yt-ch .t { min-width: 0; flex: 1; }
+.yt-ch .t > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yt-ch .sub { font-size: 12px; color: var(--muted); }
+.yt-ch .icon-btn[disabled] { opacity: .3; pointer-events: none; }
+.yt-ch-add { display: flex; flex-wrap: wrap; gap: 8px; }
+.yt-ch-add #ytChUrl { flex: 1 1 240px; min-width: 0; }
+.yt-ch-add #ytChName { flex: 0 1 160px; min-width: 120px; }
+.pl-folder > button { flex: none; }
+@media (max-width: 520px) { .pl-folder { flex-wrap: wrap; } .pl-folder > button { width: 100%; } }
+
+/* ================= THE VIDEO PLAYER: the audio player's layout (index.html #page.vsplit, split.js) =================
+   Library Folders + the list (left), the queue + the player (right); drag the bars to resize. */
+#page.vsplit { flex-direction: row; align-items: stretch; gap: 0; overflow: hidden; padding: var(--gap); }
+#page.vsplit > * { width: auto; max-width: none; margin: 0; }
+#page.vsplit .box { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; position: relative;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: blur(14px); }
+#page.vsplit .box.left { flex: 0 0 40%; }
+#page.vsplit .box.right { flex: 1 1 0; }
+#page.vsplit .pane { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+#page.vsplit .folders-pane { flex: 0 0 42%; }
+#page.vsplit .search-pane, #page.vsplit .queue-pane { flex: 1 1 0; }
+#page.vsplit.fold-folders .folders-pane { flex: none !important; }
+#page.vsplit.fold-folders .folders-pane > .vlist { display: none; }
+#page.vsplit.fold-results .search-pane { flex: none; }
+#page.vsplit.fold-results .search-pane > :not(.vhdr) { display: none; }
+#page.vsplit.fold-results .folders-pane { flex: 1 1 0 !important; }
+#page.vsplit [data-collapse] i { transform: rotate(90deg); transition: transform .15s; }
+#page.vsplit [data-collapse][aria-expanded="false"] i { transform: rotate(0deg); }
+#page.vsplit .collapse-btn { margin-left: -8px; margin-right: -2px; }
+#page.vsplit .collapse-btn i, #page.vsplit .lib-tab i, #page.vsplit .split-arrow i { width: 12px; height: 12px; }
+/* the bars */
+#page.vsplit .splitter { flex: none; position: relative; z-index: 2; touch-action: none; }
+#page.vsplit .splitter.v { width: var(--gap); min-width: 8px; cursor: col-resize; }
+#page.vsplit .splitter.h { height: 7px; cursor: row-resize; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--panel2); }
+#page.vsplit .splitter::after { content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity .15s; }
+#page.vsplit .splitter.v::after { width: 3px; height: 36px; }
+#page.vsplit .splitter.h::after { width: 36px; height: 3px; }
+#page.vsplit .splitter:hover::after, #page.vsplit .splitter.drag::after { opacity: .6; background: var(--accent); }
+#page.vsplit .splitter.v:has(.split-arrow:hover)::after { opacity: 0; }
+body.resizing, body.resizing * { user-select: none; -webkit-user-select: none; }
+body.resizing-col, body.resizing-col * { cursor: col-resize !important; }
+body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
+#page.vsplit .split-arrow { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 4; width: 18px; height: 34px; border-radius: 9px;
+  display: flex; align-items: center; justify-content: center; background: var(--panel); border: 1px solid var(--border); color: var(--muted); opacity: .75; padding: 0; min-height: 0; }
+#page.vsplit .split-arrow:hover { opacity: 1; color: var(--accent); border-color: var(--accent); }
+#page.vsplit .split-arrow i { transform: rotate(180deg); }
+#page.vsplit .lib-tab { display: none; flex: none; align-items: center; justify-content: center; gap: 6px; width: 26px; margin-right: var(--gap); padding: 10px 0; min-height: 0;
+  writing-mode: vertical-rl; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border); color: var(--muted); font-size: calc(12px * var(--fs)); font-weight: 600; }
+#page.vsplit .lib-tab:hover { color: var(--accent); border-color: var(--accent); }
+#page.vsplit .lib-tab i { transform: rotate(90deg); }
+#page.vsplit.lib-hidden .box.left, #page.vsplit.lib-hidden #mainSplitter { display: none; }
+#page.vsplit.lib-hidden .lib-tab { display: flex; }
+/* the headers (the audio player's: small capitals) */
+#page.vsplit .vhdr { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 8px 6px 14px; min-height: 42px; border-bottom: 1px solid var(--border);
+  font-family: var(--hdr-font); font-size: calc(var(--hdr-size) * var(--fs)); font-weight: 600; letter-spacing: var(--hdr-spacing); text-transform: var(--hdr-transform); color: var(--hdr-color); }
+#page.vsplit .vhdr-title { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#page.vsplit .vhdr .hdr-actions { margin-left: 0; text-transform: none; letter-spacing: 0; font-family: var(--font); }
+#page.vsplit .vhdr .icon-btn { width: 34px; height: 34px; }
+#page.vsplit .vhdr .text-btn { min-height: 34px; padding: 0 8px; color: var(--accent); }
+#page.vsplit .q-count { opacity: .8; }
+.theme-studio #page.vsplit .vhdr { background: #2d2d2d; min-height: 32px; }
+.theme-serene #page.vsplit .vhdr, .theme-serene-dark #page.vsplit .vhdr { border-bottom-color: transparent; font-weight: 700; padding-top: 10px; }
+#page.vsplit .media-filter { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+#page.vsplit .media-filter button { min-height: 28px; padding: 0 8px; border-radius: 0; color: var(--muted); font-size: calc(12px * var(--fs)); display: inline-flex; align-items: center; }
+#page.vsplit .media-filter button.on { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+#page.vsplit .media-filter i { width: 14px; height: 14px; }
+/* the lists */
+#page.vsplit .vlist { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 4px 6px; min-height: 0; }
+#page.vsplit .vlist::-webkit-scrollbar { width: 10px; }
+#page.vsplit .vlist::-webkit-scrollbar-thumb { background: var(--track); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+#page.vsplit .vrow { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: var(--row-radius); min-height: 38px; cursor: default; outline: none; }
+#page.vsplit .vrow:hover { background: var(--hover); }
+#page.vsplit .vrow:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+#page.vsplit .vrow.sel { background: var(--sel); }
+#page.vsplit .vrow.scoped { background: var(--sel); box-shadow: inset 3px 0 0 var(--accent); }
+#page.vsplit .vrow .t { flex: 1; min-width: 0; }
+#page.vsplit .vrow .t > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#page.vsplit .vrow .sub { font-size: calc(11px * var(--fs)); color: var(--muted); }
+#page.vsplit .vrow .ficon { color: var(--accent); display: inline-flex; flex: none; }
+#page.vsplit .vrow .ficon i, #page.vsplit .vrow .ficon svg { width: 17px; height: 17px; }
+#page.vsplit .vrow.coll[data-coll="favs"] .ficon { color: #ff5c9a; }
+#page.vsplit .vrow.coll[data-coll="live"] .ficon, #page.vsplit .vrow.coll[data-coll="yt"] .ficon { color: #e5484d; }
+#page.vsplit .coll-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+#page.vsplit .count { font-size: calc(11px * var(--fs)); padding: 1px 7px; border-radius: 10px; background: var(--chip); color: var(--chip-text); flex: none; font-variant-numeric: tabular-nums; }
+#page.vsplit .count:empty { display: none; }
+#page.vsplit .vrow.folder { padding-left: calc(8px + var(--depth, 0) * 18px); }
+#page.vsplit .vrow.subf { min-height: 32px; }
+#page.vsplit .vrow.off .t { opacity: .5; }
+#page.vsplit .vrow.missing { opacity: .6; }
+#page.vsplit .tw { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--muted); border-radius: 4px; cursor: pointer; margin-right: -4px; transition: transform .15s; }
+#page.vsplit .tw.none { cursor: default; }
+#page.vsplit .tw:not(.none):hover { background: var(--sel); color: var(--text); }
+#page.vsplit .tw.open { transform: rotate(90deg); }
+#page.vsplit .tw svg { width: 12px; height: 12px; }
+#page.vsplit .vrow .acts { display: flex; gap: 2px; opacity: 0; flex: none; }
+#page.vsplit .vrow:hover .acts, #page.vsplit .vrow:focus-within .acts, #page.vsplit .vrow.sel .acts { opacity: 1; }
+#page.vsplit .vrow .acts .icon-btn { width: 28px; height: 28px; min-height: 0; color: inherit; }
+#page.vsplit .vrow .acts .icon-btn i { width: 15px; height: 15px; }
+@media (hover: none) { #page.vsplit .vrow .acts { opacity: 1; } }
+#page.vsplit .rthumb { flex: none; width: 64px; }
+#page.vsplit .rthumb .thumb { width: 100%; border-radius: 5px; }
+#page.vsplit .rthumb .thumb > i[data-icon] { width: 18px; height: 18px; }
+#page.vsplit .rthumb .live-badge { font-size: 9px; padding: 1px 4px; }
+#page.vsplit .dur { font-size: calc(12px * var(--fs)); color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+#page.vsplit .vlist .empty { padding: 22px 14px; text-align: center; color: var(--muted); font-size: calc(12px * var(--fs)); line-height: 1.6; }
+#page.vsplit .vlist .empty b { color: var(--text); }
+#page.vsplit .vlist .more { display: block; width: calc(100% - 12px); margin: 6px; min-height: 36px; border-radius: 8px; background: var(--chip); color: var(--accent); font-weight: 600; }
+#page.vsplit .live-add { gap: 8px; margin-bottom: 4px; background: var(--input); }
+#page.vsplit .live-add input { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--text); outline: none; }
+#page.vsplit .live-add input:focus { border-color: var(--accent); }
+#page.vsplit .live-add .text-btn { color: var(--accent); }
+#page.vsplit .search { margin: 8px; flex: none; }
+#page.vsplit .selbar button { min-height: 36px; }
+#page.vsplit .box.drop-zone { outline: 2px dashed var(--accent); outline-offset: -2px; }
+/* the queue: smaller rows, like the audio player */
+#page.vsplit .qlist { padding: 4px 6px 8px; min-height: 0; gap: 1px; }
+#page.vsplit .qmain { min-height: 44px; gap: 10px; padding: 3px 4px; }
+#page.vsplit .qmain .thumb { width: 64px; border-radius: 5px; }
+#page.vsplit .qname { -webkit-line-clamp: 1; font-weight: 500; }
+#page.vsplit .grip { height: 40px; width: 24px; }
+/* the player (the audio player's .ctrl) */
+#page.vsplit .ctrl { flex: none; padding: 12px 16px 10px; border-top: 1px solid var(--border); background: var(--panel2); display: block; gap: 0; }
+#page.vsplit .np { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; min-width: 0; }
+#page.vsplit .np-art { flex: none; width: 86px; }
+#page.vsplit .np-art .thumb { width: 100%; border-radius: calc(var(--radius) * .6); }
+#page.vsplit .np-text { flex: 1; min-width: 0; }
+#page.vsplit .np-title { font-weight: 600; font-size: calc(14px * var(--fs)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.theme-studio #page.vsplit .np-title { font-family: var(--mono); color: var(--accent); font-size: calc(13px * var(--fs)); }
+#page.vsplit .np .sub { font-size: calc(11px * var(--fs)); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#page.vsplit .now-err { font-size: calc(12px * var(--fs)); }
+#page.vsplit .ctrl.is-playing .np-title::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #e5484d; vertical-align: 1px; animation: livepulse 1.6s ease-in-out infinite; }
+#page.vsplit .fav-btn.on { color: #ff5c9a !important; background: transparent; }
+#page.vsplit .seek-row { gap: 10px; }
+#page.vsplit .seek-row .time { font-size: calc(11px * var(--fs)); min-width: 38px; }
+#page.vsplit .btn-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; flex-wrap: nowrap; }
+#page.vsplit .group { display: flex; align-items: center; gap: 4px; }
+#page.vsplit .mode-g, #page.vsplit .vol-g { flex: 1 1 0; min-width: 0; }
+#page.vsplit .vol-g { justify-content: flex-end; }
+#page.vsplit .btn-row .icon-btn { width: 32px; height: 32px; min-height: 0; }
+#page.vsplit .btn-row .mode-btn, #page.vsplit .out-row .mode-btn { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; min-height: 0; border-radius: 6px; color: var(--muted); font-size: calc(12px * var(--fs)); font-weight: 500; border: 0; background: transparent; }
+#page.vsplit .btn-row i[data-icon], #page.vsplit .out-row i[data-icon] { width: 17px; height: 17px; }
+#page.vsplit .transport { margin: 0; gap: 4px; flex: none; }
+#page.vsplit .transport .icon-btn { width: 34px; height: 34px; color: var(--text); }
+#page.vsplit .transport .icon-btn i { width: 18px; height: 18px; }
+#page.vsplit .play { width: 44px; height: 44px; margin: 0 4px; }
+#page.vsplit .play i[data-icon] { width: 18px; height: 18px; }
+#page.vsplit .range.vol { flex: 0 1 100px; min-width: 36px; }
+#page.vsplit .vol-n { font-size: calc(11px * var(--fs)); color: var(--muted); min-width: 34px; }
+#page.vsplit .out-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); color: var(--muted); font-size: calc(12px * var(--fs)); flex-wrap: wrap; }
+#page.vsplit .out-sep { width: 1px; height: 18px; background: var(--border); }
+#page.vsplit .mini { display: inline-flex; align-items: center; gap: 6px; }
+#page.vsplit .mini select { font-size: calc(12px * var(--fs)); min-height: 30px; }
+#page.vsplit .mode-secs input { width: 64px; min-height: 30px; font-size: calc(12px * var(--fs)); }
+#page.vsplit .player-screen { margin-top: 8px; max-height: 42vh; overflow-y: auto; }
+/* narrow players: the controls get smaller (like the audio player's .fit-* steps, by the box's own width) */
+#page.vsplit .ctrl { container-type: inline-size; }
+@container (max-width: 1040px) { #page.vsplit .btn-row .mode-btn span { display: none; } }
+@container (max-width: 640px) { #page.vsplit .btn-row .range.vol { flex-basis: 70px; } }
+@container (max-width: 470px) {
+  #page.vsplit .btn-row { flex-wrap: wrap; justify-content: center; row-gap: 6px; }
+  #page.vsplit .btn-row .transport { order: -1; width: 100%; justify-content: center; }
+  #page.vsplit .btn-row .mode-g, #page.vsplit .btn-row .vol-g { flex: 1 1 auto; }
+  #page.vsplit .vol-n { display: none; }
+}
+/* a narrow window: the blocks one under the other (the page scrolls) */
+@media (max-width: 860px) {
+  #page.vsplit { flex-direction: column; overflow-y: auto; }
+  #page.vsplit .box.left { flex: none; height: min(78dvh, 720px); }
+  #page.vsplit .box.right { flex: none; min-height: 70dvh; }
+  #page.vsplit #mainSplitter { width: auto; height: var(--gap); min-height: 8px; cursor: default; }
+  #page.vsplit #mainSplitter::after { display: none; }
+  #page.vsplit .split-arrow { display: none; }
+  #page.vsplit .lib-tab { writing-mode: horizontal-tb; width: auto; height: 34px; margin: 0 0 var(--gap); padding: 0 12px; }
+  #page.vsplit .queue-pane { min-height: 260px; }
+}
+
+/* Settings › What this Pi does: the lock (a PIN for every change of the profile) */
+.prof-lock { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+.prof-lock-t { flex: 1 1 260px; font-size: .86rem; }
+.prof-lock-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.prof-cards.locked .prof-card:not(.on) { opacity: .7; }
+/* the display modes of a "+ Display" card: chips under it — lit = used, grey = not used (tap to change) */
+.prof-item { display: grid; gap: 6px; }
+.prof-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 4px 4px 46px; }
+.prof-chips-l { font-size: calc(12px * var(--fs)); color: var(--muted); margin-right: 2px; }
+.dlg-body .prof-chip { min-height: 34px; padding: 4px 12px; border-radius: 999px; border: 1.5px solid var(--border); background: transparent; color: var(--muted);
+  font-size: calc(13px * var(--fs)); font-weight: 600; cursor: pointer; }
+.dlg-body .prof-chip:hover { border-color: var(--accent); }
+.dlg-body .prof-chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+.dlg-body .prof-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 520px) { .prof-chips { padding-left: 8px; } }

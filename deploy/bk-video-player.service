@@ -1,5 +1,5 @@
 [Unit]
-Description=BK Video Player (PI) (controlled from a browser; optional picture on the HDMI TV)
+Description=BK (Pi) Player (audio player and video player; controlled from a browser; optional picture on the HDMI TV)
 Documentation=file:///opt/bk-video-player/current/README.md
 After=network-online.target sound.target
 Wants=network-online.target
@@ -12,6 +12,7 @@ Group=bkplayer
 SupplementaryGroups=audio video
 Environment=BKP_DATA=/var/lib/bk-video-player
 Environment=BKP_MUSIC=/srv/pi-video
+Environment=BKP_AUDIO_MUSIC=/srv/pi-audio
 Environment=BKP_PORT=8081
 # more threads for file reads: a NAS that hangs (switched off, or its connection broke when the Pi's address
 # changed) then can't hold up everything else

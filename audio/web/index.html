@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BK Audio Player">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://i.ytimg.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'">
+<title>BK Audio Player</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<!-- BK Audio Player on a Raspberry Pi: the same window as the desktop app. The sound plays on the Pi;
+     this page only shows what the Pi says and sends what you do to it (see API.md). -->
+<div id="app" class="theme-midnight">
+
+  <header class="toolbar">
+    <div class="brand idle" id="tbBrand"><i data-icon="note" id="tbIcon"></i><span id="tbNow" class="tb-now">BK Audio Player</span><span id="tbName" class="tb-name" title="This player’s name — change it in Settings › This Pi" hidden></span></div>
+    <button id="updateBtn" class="update-pill" hidden></button>
+    <label class="theme-pick" title="Change the look of the player">
+      <span>Theme</span>
+      <select id="themeSelect">
+        <option value="midnight">Midnight</option>
+        <option value="studio">Studio</option>
+        <option value="serene">Serene</option>
+        <option value="serene-dark">Serene Dark</option>
+      </select>
+    </label>
+    <button id="libBtn" class="icon-btn toggle on" title="Hide the library panel (Ctrl+B)"><i data-icon="sidebar"></i></button>
+    <button id="settingsBtn" class="icon-btn" title="Settings"><i data-icon="gear"></i></button>
+  </header>
+  <div class="conn-bar" id="connBar" hidden>Connection lost — reconnecting…</div>
+  <!-- no internet time: the Pi doesn't know today's date — set its clock from this computer / phone -->
+  <div class="clock-bar" id="clockBar" hidden></div>
+
+  <main id="split" class="split">
+    <!-- shown only while the library panel is hidden -->
+    <button class="lib-tab" id="libTab" title="Show the library panel (Ctrl+B)"><i data-icon="chev"></i><span>Library</span></button>
+    <!-- LEFT BOX: folders (top) + search (bottom) -->
+    <section class="box left" id="leftBox">
+      <div class="pane folders-pane" id="foldersPane">
+        <div class="hdr">
+          <button class="icon-btn small collapse-btn" data-collapse="folders" title="Fold away the library folders"><i data-icon="chev"></i></button>
+          <span class="hdr-title" data-collapse-title="folders">Library Folders</span>
+          <div class="hdr-actions">
+            <button id="rescanBtn" class="icon-btn" title="Rescan all folders"><i data-icon="refresh"></i></button>
+            <button id="uploadBtn" class="icon-btn" title="Upload songs from this computer to the Pi"><i data-icon="upload"></i></button>
+            <button id="addFolderBtn" class="text-btn" title="Add a folder on the Pi, a pendrive or a NAS to the library"><i data-icon="plus"></i><span>Add</span></button>
+          </div>
+        </div>
+        <div class="list" id="folderList"></div>
+      </div>
+
+      <div class="splitter h" id="leftSplitter" title="Drag to resize"></div>
+
+      <div class="pane search-pane">
+        <div class="hdr">
+          <button class="icon-btn small collapse-btn" data-collapse="results" title="Fold away the song list"><i data-icon="chev"></i></button>
+          <span class="hdr-title" id="resultsTitle" data-collapse-title="results">Songs</span>
+          <div class="hdr-actions">
+            <div class="media-filter" id="mediaFilter" hidden>
+              <button data-mf="all" title="Songs and videos">All</button><button data-mf="songs" title="Only songs"><i data-icon="note"></i></button><button data-mf="videos" title="Only videos (only their sound plays)"><i data-icon="video"></i></button>
+            </div>
+            <button id="addAllBtn" class="text-btn" title="Add all matching results to the queue" disabled><i data-icon="plus"></i><span>Add all</span></button>
+          </div>
+        </div>
+        <div class="list" id="resultsList"></div>
+        <div class="selbar" id="rSelBar" hidden>
+          <b id="rSelN">2 selected</b>
+          <button data-sa="add" title="Add the selected songs to the end of the queue (Enter)"><i data-icon="plus"></i><span>Add to queue</span></button>
+          <button data-sa="next" title="Add them right after the playing song"><i data-icon="playNext"></i><span>Play next</span></button>
+          <button data-sa="none" class="sb-x" title="Clear the selection"><i data-icon="x"></i></button>
+        </div>
+        <div class="search">
+          <i data-icon="search"></i>
+          <input id="searchInput" type="search" placeholder="Search songs in selected folders…" spellcheck="false" autocomplete="off" enterkeyhint="search">
+          <button id="searchClear" class="icon-btn small search-clear" title="Clear the search (Esc) — show all songs again"><i data-icon="x"></i></button>
+        </div>
+      </div>
+    </section>
+
+    <div class="splitter v" id="mainSplitter" title="Drag to resize">
+      <button class="split-arrow" id="splitArrow" title="Hide the library panel (Ctrl+B)"><i data-icon="chev"></i></button>
+    </div>
+
+    <!-- RIGHT BOX: queue (top) + player controls (bottom) -->
+    <section class="box right" id="rightBox">
+      <div class="pane queue-pane">
+        <div class="hdr">
+          <span class="hdr-title" id="queueTitle">Queue</span>
+          <div class="hdr-actions">
+            <button id="undoQueueBtn" class="text-btn" title="Undo the last bulk queue removal (Ctrl+Z)" hidden>Undo</button>
+            <button id="ytBtn" class="icon-btn yt-btn" title="Add from YouTube — stream or download the sound (Ctrl+V or drag a link also opens it)"><i data-icon="yt"></i></button>
+            <button id="schedBtn" class="icon-btn sched-btn" title="Scheduler — play songs at set times"><i data-icon="clock"></i></button>
+            <span class="q-tools">
+              <button id="savePlBtn" class="icon-btn" title="Save queue as playlist"><i data-icon="save"></i></button>
+              <button id="loadPlBtn" class="icon-btn" title="Playlists"><i data-icon="list"></i></button>
+              <button id="clearBtn" class="icon-btn" title="Clear queue"><i data-icon="trash"></i></button>
+            </span>
+            <button id="queueMoreBtn" class="icon-btn" title="Queue tools: remove duplicates, sort, shuffle once…"><i data-icon="more"></i></button>
+          </div>
+        </div>
+        <div class="sched-soon" id="schedSoon" hidden></div>
+        <!-- a phone plays through the Pi over Bluetooth (the music is paused meanwhile) -->
+        <div class="bt-now" id="btNow" hidden></div>
+        <div class="list" id="queueList"></div>
+        <div class="selbar" id="qSelBar" hidden>
+          <b id="qSelN">2 selected</b>
+          <button data-sa="next" title="Move them right after the playing song"><i data-icon="playNext"></i><span>Play next</span></button>
+          <button data-sa="top" title="Move them to the top"><i data-icon="top"></i><span>Top</span></button>
+          <button data-sa="bottom" title="Move them to the bottom"><i data-icon="bottom"></i><span>Bottom</span></button>
+          <button data-sa="remove" class="danger" title="Remove them from the queue (Delete)"><i data-icon="x"></i><span>Remove</span></button>
+          <button data-sa="none" class="sb-x" title="Clear the selection"><i data-icon="x"></i></button>
+        </div>
+      </div>
+
+      <div class="ctrl">
+        <div class="np">
+          <div class="art" id="art"><i data-icon="note"></i></div>
+          <div class="np-text">
+            <div id="npTitle" class="np-title">Nothing playing</div>
+            <div id="npSub" class="sub">Add songs from the left to start</div>
+          </div>
+          <span class="fmt" id="npFmt"></span>
+          <button id="favBtn" class="icon-btn toggle fav-btn" title="Favourite (F)" disabled><i data-icon="heart"></i></button>
+        </div>
+
+        <div class="seek-row">
+          <span id="curTime" class="time">0:00</span>
+          <input type="range" id="seek" class="range" min="0" max="1000" value="0" step="1" aria-label="Position">
+          <span id="durTime" class="time time-toggle" title="Click to change how times are shown">0:00</span>
+        </div>
+
+        <div class="gap-note" id="gapNote" hidden></div>
+        <div class="btn-row">
+          <div class="group mode-g">
+            <button id="shuffleBtn" class="icon-btn toggle" title="Shuffle (S)"><i data-icon="shuffle"></i></button>
+            <button id="loopAllBtn" class="mode-btn toggle" title="Loop all (repeat the whole queue)"><i data-icon="repeat"></i><span>All</span></button>
+            <button id="loopOneBtn" class="mode-btn toggle" title="Loop one (repeat the current song)"><i data-icon="repeat1"></i><span>One</span></button>
+            <button id="stopEachBtn" class="icon-btn toggle" title="Stop after each song (cue mode)"><i data-icon="stopEach"></i></button>
+            <button id="clearEndBtn" class="mode-btn toggle" title="Clear the queue list when the last song has finished (Shift + K)"><i data-icon="clearEnd"></i><span>Clear at end</span></button>
+            <button id="removePlayedBtn" class="mode-btn toggle" title="Remove each song from the queue after it has played (or when Next skips it)"><i data-icon="removePlayed"></i><span>Remove played</span></button>
+          </div>
+          <div class="group transport">
+            <button id="prevBtn" class="icon-btn" title="Previous (Ctrl/⌘ + ←)"><i data-icon="prev"></i></button>
+            <button id="stopBtn" class="icon-btn" title="Stop"><i data-icon="stop"></i></button>
+            <button id="playBtn" class="play" title="Play / Pause (Space)"><i data-icon="play"></i></button>
+            <button id="fadeBtn" class="icon-btn" title="Fade out and stop"><i data-icon="fade"></i></button>
+            <button id="nextBtn" class="icon-btn" title="Next (Ctrl/⌘ + →)"><i data-icon="next"></i></button>
+          </div>
+          <div class="group vol-g">
+            <button id="muteBtn" class="icon-btn" title="Mute (M)"><i data-icon="vol"></i></button>
+            <input type="range" id="volume" class="range vol" min="0" max="100" value="80" aria-label="Volume">
+          </div>
+        </div>
+
+        <div class="out-row">
+          <span class="out-dev">
+            <i data-icon="speaker"></i>
+            <span class="out-label">Sound output</span>
+            <select id="outputSelect" title="Choose which sound card of the Pi plays the audio"></select>
+            <button id="refreshDevBtn" class="icon-btn small" title="Refresh device list"><i data-icon="refresh"></i></button>
+          </span>
+          <span class="out-sep" id="outSep"></span>
+          <label class="mini" id="speedMini" title="Playback speed (pitch stays the same)"><i data-icon="speed"></i>
+            <select id="speedSel">
+              <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="0.9">0.9×</option><option value="1" selected>1×</option>
+              <option value="1.1">1.1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option>
+            </select>
+          </label>
+          <label class="mini" id="sleepMini" title="Sleep timer"><i data-icon="moon"></i>
+            <select id="sleepSel">
+              <option value="0">Off</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option>
+              <option value="30">30 min</option><option value="45">45 min</option><option value="60">1 hour</option><option value="90">1½ hours</option>
+              <option value="120">2 hours</option><option value="end">After this song</option>
+            </select>
+            <span id="sleepLeft" class="sleep-left"></span>
+          </label>
+        </div>
+
+        <div class="cue-row" id="cueRow" hidden>
+          <!-- the whole song name, small, above the controls (wraps when long) -->
+          <div id="cueName" class="cue-name"></div>
+          <!-- top line: time, position, speed, volume, add to queue, close -->
+          <div class="cue-top">
+            <span class="cue-badge" title="Pre-listen"><i data-icon="headphones"></i><span class="cue-badge-text">Pre-listen</span></span>
+            <span id="cueTime" class="time cue-time"></span>
+            <input type="range" id="cueSeek" class="range" min="0" max="1000" value="0" title="Seek pre-listen">
+            <label class="mini" id="cueSpeedMini" title="Pre-listen speed (pitch stays the same)"><i data-icon="speed"></i>
+              <select id="cueSpeed">
+                <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="0.9">0.9×</option><option value="1" selected>1×</option>
+                <option value="1.1">1.1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option>
+              </select>
+            </label>
+            <input type="range" id="cueVol" class="range vol cue-vol" min="0" max="100" value="80" title="Pre-listen volume">
+            <button id="cueAdd" class="icon-btn small" title="Add to queue"><i data-icon="plus"></i></button>
+            <button id="cueClose" class="icon-btn small" title="Close pre-listen"><i data-icon="x"></i></button>
+          </div>
+          <!-- second line: which sound card it plays on, ±10 s / play / pause / stop / next, play in the main player -->
+          <div class="cue-ctrl">
+            <label class="cue-out" id="cueOut" title="Sound card of the Pi the pre-listen plays on"><i data-icon="headphones"></i><select id="cueSelect2"></select></label>
+            <span class="cue-btns">
+              <button id="cueBack" class="icon-btn small" title="Back 10 seconds"><i data-icon="back10"></i></button>
+              <button id="cuePlay" class="icon-btn small" title="Play pre-listen (P)"><i data-icon="playSmall"></i></button>
+              <button id="cuePause" class="icon-btn small" title="Pause pre-listen (P)"><i data-icon="pause"></i></button>
+              <button id="cueStopBtn" class="icon-btn small" title="Stop pre-listen — back to the start (Shift + P)"><i data-icon="stop"></i></button>
+              <button id="cueFwd" class="icon-btn small" title="Forward 10 seconds"><i data-icon="fwd10"></i></button>
+              <button id="cueNext" class="icon-btn small" title="Pre-listen the next song in the queue (N)"><i data-icon="next"></i></button>
+            </span>
+            <button id="cueToMain" class="text-btn cue-main" title="Play this song in the main player, from where the pre-listen is"><i data-icon="vol"></i><span>Play in main</span></button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Settings -->
+  <div class="modal floating" id="settingsModal" hidden>
+    <div class="dialog settings-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Settings<span class="drag-hint">drag to move</span></span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <h4>Theme</h4>
+        <div class="theme-cards" id="themeCards">
+          <button data-theme="midnight"><div class="sw sw-midnight"><b></b><b></b></div><span>Midnight</span><small>Modern dark</small></button>
+          <button data-theme="studio"><div class="sw sw-studio"><b></b><b></b></div><span>Studio</span><small>Pro / broadcast</small></button>
+          <button data-theme="serene"><div class="sw sw-serene"><b></b><b></b></div><span>Serene</span><small>Soft light</small></button>
+          <button data-theme="serene-dark"><div class="sw sw-serene-dark"><b></b><b></b></div><span>Serene Dark</span><small>Soft dark</small></button>
+        </div>
+
+        <h4>Start screen</h4>
+        <div class="set-note">Shown on the TV only when the Pi is switched on, for the time chosen — meanwhile the Pi gets the internet and sets its date and time, so the picture, video or YouTube link that follows is the right one. It is not shown again when a TV is plugged in later.</div>
+        <div id="tvStartBox" class="bk-box tv-box"><div class="sub">Reading…</div></div>
+
+        <h4>Display</h4>
+        <label class="set-row">Interface size
+          <select id="uiZoom" title="Make everything smaller or larger (Ctrl + plus, Ctrl + minus, Ctrl + 0)">
+            <option value="auto">Auto (100%)</option>
+            <option value="0.75">75%</option><option value="0.8">80%</option><option value="0.85">85%</option><option value="0.9">90%</option>
+            <option value="1">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option>
+          </select>
+        </label>
+
+        <div class="set-row">Text size
+          <div class="text-size">
+            <button id="textSmaller" class="ts-btn" title="Smaller text">A−</button>
+            <select id="textSize">
+              <option value="0.9">Small</option><option value="1">Normal</option><option value="1.15">Large</option>
+              <option value="1.3">Extra large</option><option value="1.5">Huge</option>
+            </select>
+            <button id="textBigger" class="ts-btn big" title="Bigger text">A+</button>
+          </div>
+        </div>
+        <div class="set-note flush">The theme, sizes and what is shown are kept in this browser only — every computer, tablet or phone can have its own.</div>
+
+        <h4>Show / hide</h4>
+        <div class="show-checks">
+          <div class="show-group">Panels</div>
+          <label><input type="checkbox" id="pLeft"> Library panel (left side)</label>
+          <label><input type="checkbox" id="pFolders"> Library folders section</label>
+          <label><input type="checkbox" id="pResults"> Song list / search results</label>
+        </div>
+        <div id="showChecks" class="show-checks"></div>
+        <div class="set-row"><button id="showAllBtn" class="link-btn">Show everything</button></div>
+
+        <h4>Sound output</h4>
+        <div class="set-row">Player
+          <select id="outputSelect2" title="Sound card of the Pi that plays the music"></select>
+          <button id="testOutBtn" title="Play a short beep on this sound card">Test</button>
+        </div>
+        <label class="set-row check"><input type="checkbox" id="cueOnChk" checked> Pre-listen — hear a song on a second sound card (headphones) before it plays</label>
+        <div class="set-row cue-only">Pre-listen (headphones)
+          <select id="cueSelect" title="Second sound card of the Pi used to preview songs"></select>
+          <button id="testCueBtn" title="Play a short beep on this sound card">Test</button>
+        </div>
+        <div class="set-note flush">The sound plays on the Pi’s sound cards (headphone socket, HDMI, USB sound cards, Bluetooth speakers). “Test” plays a short beep on that card.</div>
+
+        <h4>Bluetooth</h4>
+        <div class="set-note">Play to a Bluetooth speaker, or play music from a phone through the Pi’s speakers.</div>
+        <div id="btBox" class="bk-box bt-box"><div class="sub">Reading Bluetooth…</div></div>
+
+        <h4>Playback</h4>
+        <label class="set-row">Times around the progress bar
+          <select id="timeMode">
+            <option value="left">1:37 ··· −3:12 (played, time left)</option>
+            <option value="both">1:37 / 4:49 ··· −3:12 (played / full length, time left)</option>
+            <option value="total">1:37 ··· 4:49 (played, full length)</option>
+          </select>
+        </label>
+        <label class="set-row">Fade-out length
+          <select id="fadeLen"><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option><option value="8">8 s</option></select>
+        </label>
+        <label class="set-row check"><input type="checkbox" id="resumeLong" checked> Remember where I stopped in long tracks (10 min or more)</label>
+        <label class="set-row check"><input type="checkbox" id="resumeOnBoot"> When the Pi starts, carry on playing if it was playing before</label>
+
+        <h4>Extra features</h4>
+        <label class="set-row check"><input type="checkbox" id="stopEachSet"> Stop after each song (cue mode — press Play for the next one)</label>
+        <label class="set-row check"><input type="checkbox" id="clearEndChk"> Clear the queue list when the last song has finished (Shift + K)</label>
+        <label class="set-row check"><input type="checkbox" id="removePlayedChk"> Remove each song from the queue after it has played (or when Next skips it)</label>
+        <label class="set-row">Between songs
+          <select id="transitionSel">
+            <option value="none">Play straight on</option>
+            <option value="gap2">2 seconds of silence</option><option value="gap5">5 seconds of silence</option>
+            <option value="gap10">10 seconds of silence</option><option value="gap30">30 seconds of silence</option>
+            <option value="fade3">Smooth fade (3 s)</option><option value="fade5">Smooth fade (5 s)</option><option value="fade8">Smooth fade (8 s)</option>
+          </select>
+        </label>
+        <label class="set-row check"><input type="checkbox" id="levelingSet"> Even out loudness (quiet and loud recordings play at a similar level)</label>
+
+        <h4>YouTube</h4>
+        <div class="set-note">Use the YouTube button above the queue, <span class="mod">Ctrl</span>+V or drag a link from another browser tab — the “Add from YouTube” window opens. Choose <b>Stream</b> or <b>Download</b> (MP3) for each link. Only the sound plays, on the Pi. Right-click a YouTube song → “Save sound” to keep it later.</div>
+        <div class="yt-ch-head">YouTube live channels</div>
+        <div class="set-note">Kept by the channel’s live page — <b>youtube.com/channel/UC…/live</b> (the channel ID) or <b>youtube.com/@name/live</b> — so they always play what the channel streams live now. A live stream’s own link (watch?v=…) stops working when that broadcast ends (a new one every day). The same list is in the library (<b>YouTube live</b>) and in the Scheduler.</div>
+        <div id="ytChList" class="yt-ch-list"></div>
+        <div class="set-row inline yt-ch-add"><input id="ytChUrl" type="text" placeholder="Channel’s live page: youtube.com/channel/UC…/live" spellcheck="false" autocomplete="off"><input id="ytChName" type="text" placeholder="Name (optional)" maxlength="80" spellcheck="false" autocomplete="off"><button id="ytChAdd">Add</button></div>
+        <div class="pl-folder">
+          <i data-icon="folder"></i>
+          <div class="t"><div>Save folder on the Pi</div><div class="sub" id="ytFolderPath"></div></div>
+        </div>
+        <div class="set-row inline">
+          <button id="ytFolderChoose" title="A folder on the Pi, a pendrive or a NAS">Choose folder…</button>
+        </div>
+        <label class="set-row">Also on the NAS
+          <select id="ytNasMode">
+            <option value="off">No — keep only in the save folder</option>
+            <option value="copy">Copy to a NAS folder (also kept on the Pi)</option>
+            <option value="move">Move to a NAS folder (not kept on the Pi)</option>
+          </select>
+        </label>
+        <div id="ytNasBox" class="yt-nas" hidden>
+          <div class="pl-folder">
+            <i data-icon="nas"></i>
+            <div class="t"><div id="ytNasLabel">NAS folder</div><div class="sub" id="ytNasPath"></div></div>
+          </div>
+          <div class="set-row inline">
+            <button id="ytNasChoose" title="A folder on a NAS share">Choose NAS folder…</button>
+            <button id="ytNasNow" title="The songs that are already in the save folder">Copy the songs already saved</button>
+          </div>
+          <div class="set-note" id="ytNasNote"></div>
+        </div>
+        <label class="set-row">Download quality
+          <select id="ytQualitySet"><option value="128">MP3 128 kbps (smaller files)</option><option value="192">MP3 192 kbps (recommended)</option><option value="256">MP3 256 kbps</option><option value="320">MP3 320 kbps</option><option value="original">Original sound — M4A, no conversion</option></select>
+        </label>
+        <label class="set-row check"><input type="checkbox" id="ytAddLibSet" checked> Add the save folder to the library</label>
+        <div class="set-row">YouTube tool (yt-dlp): <span id="ytToolInfo" class="yt-tool"></span> <button id="ytUpdateBtn" class="link-btn">Update now</button></div>
+
+        <h4>Scheduler</h4>
+        <div class="set-note">Songs that play at set times — every day, today only, on a date or on selected days. The yellow clock above the queue opens the Scheduler too.</div>
+        <label class="set-row check"><input type="checkbox" id="setSchedOn"> Scheduler on — schedules play at their times</label>
+        <div class="set-row sched-sum" id="setSchedSum"></div>
+        <div class="set-row inline">
+          <button id="setSchedAdd" class="primary"><i data-icon="plus"></i> Add a new schedule</button>
+          <button id="setSchedOpen"><i data-icon="clock"></i> Open the Scheduler</button>
+        </div>
+        <div class="pl-folder">
+          <i data-icon="folder"></i>
+          <div class="t"><div>Scheduled songs on the Pi</div><div class="sub" id="setSchedFolder"></div></div>
+        </div>
+        <div class="set-note" id="setSchedNote">Songs chosen from the NAS or a pendrive are copied to this folder when a schedule is saved, so they play at their time even when the NAS is off or the pendrive is out. Copies no schedule uses any more are removed by themselves. Files added “from this computer” are uploaded here too.</div>
+
+        <!-- (BK (Pi) Player: no "TV screen (HDMI)" section here — the TV's modes are on the Home screen; the file box stays for the Start screen's background) -->
+        <input type="file" id="tvFiles" accept="image/jpeg,image/png,image/webp,image/bmp,image/gif,.jpg,.jpeg,.png,.webp,.bmp,.gif" multiple hidden>
+
+        <h4>Phone, tablet and Companion</h4>
+        <div class="remote-info pi-remote" id="remoteInfo">
+          <div class="set-row rq-key-row" id="remoteKeyView">Remote key: <b id="remoteKey" class="rkey"></b>
+            <span class="rq-key-btns"><button id="remoteKeyEdit" title="Type a key of your own (4 to 20 letters or numbers)">Type my own key</button><button id="remoteNewKey" title="Make a random key">New random key</button></span></div>
+          <div class="set-row rq-key-row" id="remoteKeyEditRow" hidden>Remote key:
+            <input id="remoteKeyInput" class="rq-key" maxlength="20" spellcheck="false" autocomplete="off">
+            <button id="remoteKeySave" class="primary">Save</button> <button id="remoteKeyCancel">Cancel</button></div>
+          <div class="set-note rq-key-note" id="remoteKeyNote" hidden></div>
+          <div id="remoteLinks"></div>
+        </div>
+
+        <h4>Pendrives and NAS</h4>
+        <div id="storageBox" class="pi-box"><div class="sub">Loading…</div></div>
+        <h5 class="sub-h">Add a NAS (network drive)</h5>
+        <div class="nas-form" id="nasForm">
+          <div class="set-row inline"><button id="nasFind" title="Look for NAS drives and computers that share folders on this network">Find on network</button><span class="sub" id="nasFindNote"></span></div>
+          <div id="nasFound" class="nas-found" hidden></div>
+          <label class="set-row">Address <input id="nasHost" type="text" placeholder="Name or IP address, e.g. 192.168.1.10" spellcheck="false" autocomplete="off"></label>
+          <div class="set-row">Type <span class="seg yt-seg" id="nasType"><button data-v="smb" class="on" title="Windows shares, most NAS drives">SMB</button><button data-v="nfs" title="Linux / NAS NFS exports">NFS</button></span></div>
+          <div class="set-row">Share <input id="nasShare" type="text" placeholder="e.g. Music" spellcheck="false" autocomplete="off"><button id="nasListShares" title="Ask the NAS which shares it has">List shares</button></div>
+          <div id="nasShareList" class="nas-found" hidden></div>
+          <label class="set-row check nas-login"><input type="checkbox" id="nasGuest"> Guest (no user name or password)</label>
+          <label class="set-row nas-login nas-cred">User name <input id="nasUser" type="text" spellcheck="false" autocomplete="off"></label>
+          <label class="set-row nas-login nas-cred">Password <input id="nasPass" type="password" autocomplete="new-password"></label>
+          <label class="set-row">Name <input id="nasName" type="text" placeholder="(optional) how it is shown in the library" spellcheck="false" autocomplete="off"></label>
+          <label class="set-row check"><input type="checkbox" id="nasLib" checked> Add it to the library</label>
+          <div class="set-note flush">The password is kept only on the Pi, in a file only the system can read. It is never shown or sent back to a page.</div>
+          <div class="set-row inline"><button id="nasAddBtn" class="primary">Connect</button></div>
+        </div>
+
+        <h4>Network (the Pi's address)</h4>
+        <div class="set-note">How the Pi gets its address on the network. <b>Automatic (DHCP)</b>: the router gives it, and it can change. <b>Fixed address (static)</b>: it always stays the same, so links, phones and Companion buttons keep working. (Reserving the address in the router does the same.)</div>
+        <div id="netBox" class="net-box"><div class="sub">Reading the network…</div></div>
+        <h5 class="sub-h">Wi-Fi</h5>
+        <div id="wifiBox" class="bk-box wifi-box"><div class="sub">Reading Wi-Fi…</div></div>
+
+        <h4>Backup (to the NAS)</h4>
+        <div class="set-note">Everything is kept on the Pi's SD card, and SD cards can fail. Keep copies on the NAS: the player's settings and schedules every day, and the whole SD card now and then.</div>
+        <div id="bkBox" class="bk-box"><div class="sub">Reading…</div></div>
+        <input type="file" id="bkFile" accept=".json,application/json" hidden>
+
+        <h4>This Pi</h4>
+        <div id="piBox" class="pi-box"><div class="sub">Loading…</div></div>
+        <div id="regionBox" class="bk-box region-box"></div>
+        <div class="set-row inline">
+          <button id="piTimeCheck" title="Read the Pi's date, time and internet time status again"><i data-icon="clock"></i> Check the time</button>
+          <button id="piTimeSync" title="Set the Pi's clock from internet time now">Sync time now</button>
+          <button id="piTimeSet" title="No internet: set the Pi's clock to the time of this computer / phone" hidden>Set the time from this device</button>
+        </div>
+        <div class="set-row inline">
+          <button id="piCheckBtn">Check for updates</button>
+          <button id="piInstallBtn" class="primary" hidden>Install update</button>
+        </div>
+        <div class="set-row inline">
+          <button id="piRestartBtn" title="Start the player program again (the Pi keeps running)">Restart player</button>
+          <button id="piRebootBtn">Reboot</button>
+          <button id="piShutdownBtn" class="danger">Shut down</button>
+        </div>
+
+        <h4>Keyboard shortcuts</h4>
+        <table class="keys">
+          <tr><td>Space</td><td>Play / pause</td></tr>
+          <tr><td>← / →</td><td>Seek 5 seconds</td></tr>
+          <tr><td><span class="mod">Ctrl</span> + ← / →</td><td>Previous / next song</td></tr>
+          <tr><td>↑ / ↓</td><td>Volume</td></tr>
+          <tr><td>M</td><td>Mute</td></tr>
+          <tr><td><span class="mod">Ctrl</span> + B</td><td>Hide / show the library panel</td></tr>
+          <tr><td>L</td><td>Loop: off → all → one</td></tr>
+          <tr><td>S</td><td>Shuffle</td></tr>
+          <tr><td>F</td><td>Favourite the playing song</td></tr>
+          <tr><td><span class="mod">Ctrl</span> + / − / 0</td><td>Interface size bigger / smaller / auto</td></tr>
+          <tr><td><span class="mod">Ctrl</span> + Shift + / −</td><td>Text bigger / smaller</td></tr>
+          <tr><td>Right-click (touch: press and hold)</td><td>More options on songs and folders</td></tr>
+          <tr><td>Drag files from this computer</td><td>Left box: upload to a folder on the Pi · Right box: upload and add to the queue</td></tr>
+          <tr><td><span class="mod">Ctrl</span> + V</td><td>Open “Add from YouTube” with the copied links</td></tr>
+          <tr><td><span class="mod">Ctrl</span> + F</td><td>Search</td></tr>
+          <tr><td>Enter</td><td>Play the selected queue song (song list: add the selected songs to the queue)</td></tr>
+          <tr><td>Delete <span class="mac-only">or ⌫</span></td><td>Remove the selected songs from the queue</td></tr>
+          <tr><td><span class="mod">Ctrl</span> + Z</td><td>Undo the last bulk queue removal</td></tr>
+          <tr><td><span class="mod">Ctrl</span> + click / Shift + click</td><td>Select several songs (one more / a range)</td></tr>
+          <tr><td><span class="mod">Ctrl</span> + A</td><td>Select every song in the list you last clicked</td></tr>
+          <tr><td>Shift + K</td><td>Clear at end on / off</td></tr>
+          <tr class="cue-only"><td>P / Shift + P</td><td>Pre-listen: play-pause / stop (back to the start)</td></tr>
+          <tr class="cue-only"><td>N</td><td>Pre-listen the next song in the queue</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Playlists -->
+  <div class="modal" id="playlistModal" hidden>
+    <div class="dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Playlists</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <h4>Save current queue</h4>
+        <div class="set-row inline">
+          <input id="plName" type="text" placeholder="Playlist name" autocomplete="off">
+          <button id="plSaveBtn" class="primary" title="Save in your playlists folder (below)">Save</button>
+        </div>
+        <div class="set-row inline">
+          <button id="m3uExportBtn" title="Download the queue as an .m3u8 file to this computer">Save queue to a file…</button>
+          <button id="m3uImportBtn" title="Open an .m3u / .m3u8 playlist file from this computer (its songs must be on the Pi)">Open playlist file…</button>
+          <input type="file" id="m3uFile" accept=".m3u,.m3u8,audio/x-mpegurl,audio/mpegurl" hidden>
+        </div>
+
+        <h4>Playlists folder</h4>
+        <div class="pl-folder">
+          <i data-icon="folder"></i>
+          <div class="t"><div id="plFolderName">Inside the app</div><div class="sub" id="plFolderPath"></div></div>
+        </div>
+        <div class="set-row inline">
+          <button id="plFolderChoose" title="Save playlists as .m3u8 files in a folder on the Pi, a pendrive or a NAS">Choose folder…</button>
+          <button id="plFolderReset" class="link-btn" title="Keep playlists inside the app again">Use app folder</button>
+        </div>
+
+        <h4>Saved playlists</h4>
+        <div id="plList" class="pl-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- The pre-listen sound card is not connected: choose another one (pre-listen never moves by itself) -->
+  <div class="modal" id="cueCardModal" hidden>
+    <div class="dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Pre-listen sound card</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div class="set-note warn" id="cueCardMsg"></div>
+        <label class="set-row">Play pre-listen on <select id="cueCardPick"></select></label>
+        <div class="set-note">Or plug the sound card back into the Pi: pre-listen goes back to it by itself.</div>
+        <div class="set-row inline"><button id="cueCardUse" class="primary">Use for pre-listen</button><button data-close>Cancel</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add songs to a saved playlist (right-click a song → Add to playlist…) -->
+  <div class="modal" id="plPickModal" hidden>
+    <div class="dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Add to playlist</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div class="set-note" id="plPickWhat"></div>
+        <h4>New playlist</h4>
+        <div class="set-row inline">
+          <input id="plPickName" type="text" placeholder="Playlist name" autocomplete="off">
+          <button id="plPickNew" class="primary" title="Make a new playlist with these songs (or add them, if a playlist with this name exists)">Make playlist</button>
+        </div>
+        <h4>Saved playlists</h4>
+        <div id="plPickList" class="pl-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add from YouTube: build a list of videos / playlists, then add them all -->
+  <div class="modal" id="ytModal" hidden>
+    <div class="dialog yt-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Add from YouTube</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div class="yt-add-row">
+          <input id="ytInput" type="text" spellcheck="false" autocomplete="off" placeholder="Paste YouTube links here — one or many, videos, Shorts or playlists">
+          <button id="ytAddLinkBtn" class="primary" title="Add the link to the list (Enter)">Add</button>
+        </div>
+        <div class="yt-list-hdr">
+          <span id="ytCount" class="sub">No videos yet</span>
+          <span class="spacer"></span>
+          <span class="sub">Set all:</span>
+          <span class="seg yt-seg" id="ytSetAll"><button data-m="stream">Stream</button><button data-m="download">Download</button><button data-m="save">Save only</button></span>
+          <button id="ytClearList" class="link-btn" title="Remove everything from the list">Clear</button>
+        </div>
+        <div class="yt-list" id="ytList"></div>
+        <div class="yt-status" id="ytStatusBox" hidden>
+          <div class="yt-list-hdr">
+            <span id="ytStatusTitle" class="sub">Status</span>
+            <span class="spacer"></span>
+            <button id="ytClearDone" class="link-btn" title="Remove finished items from this list">Clear finished</button>
+          </div>
+          <div class="yt-jobs" id="ytJobs"></div>
+        </div>
+        <div class="yt-help">
+          <div><b>Stream</b> — plays the sound straight from YouTube, through the Pi’s sound card. Needs internet the whole time.</div>
+          <div><b>Download</b> — saves the sound as a file on the Pi and adds it to the queue; it plays like any song, no internet needed.</div>
+          <div><b>Save only</b> — just saves the sound file in the save folder; nothing is added to the queue.</div>
+          <div>Downloading is only for your own videos or videos you have permission to download.</div>
+        </div>
+        <label class="set-row">Add to
+          <select id="ytWhereSel"><option value="end">The end of the queue</option><option value="next">After the current song</option></select>
+        </label>
+        <label class="set-row">Download quality
+          <select id="ytQuality2"><option value="128">MP3 128 kbps (smaller files)</option><option value="192">MP3 192 kbps (recommended)</option><option value="256">MP3 256 kbps</option><option value="320">MP3 320 kbps</option><option value="original">Original sound — M4A, no conversion (fastest, best)</option></select>
+        </label>
+        <div class="set-row yt-where"><span class="sub" id="ytWhere">Downloads are saved to …</span></div>
+        <div class="yt-actions">
+          <button id="ytCancelBtn" data-close>Cancel</button>
+          <button id="ytGoBtn" class="primary" title="Add everything in the list (Ctrl/⌘ + Enter)">Add to queue</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scheduler: songs that play at set times (every day, a date, selected days), on the player's card or another -->
+  <div class="modal" id="schedModal" hidden>
+    <div class="dialog sched-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span id="schedTitle">Scheduler</span>
+        <label class="sched-master" title="Turn every schedule on or off"><input type="checkbox" id="schedOn"> Scheduler on</label>
+        <button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <!-- the list of schedules -->
+        <div id="schedListView">
+          <div class="sched-now" id="schedNowBox" hidden></div>
+          <div class="sched-list" id="schedList"></div>
+          <div class="sched-foot">
+            <button id="schedAddBtn" class="primary"><i data-icon="plus"></i><span>Add schedule</span></button>
+            <span class="spacer"></span><span class="sub" id="schedClock"></span>
+          </div>
+        </div>
+        <!-- one schedule -->
+        <div id="schedEditView" hidden>
+          <label class="set-row">Name <input id="seName" type="text" maxlength="80" placeholder="For example: Traffic control" autocomplete="off"></label>
+          <h4>Songs <span class="sub">— they play one after another</span></h4>
+          <div class="se-songs" id="seSongs"></div>
+          <div class="search se-search"><i data-icon="search"></i><input id="seSearch" type="search" placeholder="Search the library to add songs…" autocomplete="off" spellcheck="false"></div>
+          <div class="se-results" id="seResults" hidden></div>
+          <div class="set-row inline se-add-btns">
+            <select id="sePlaylist" title="Add every song of a saved playlist"><option value="">Add a playlist…</option></select>
+            <select id="seLiveCh" title="A YouTube live channel from Settings › YouTube: what it streams live at the scheduled time"><option value="">Add a YouTube live channel…</option></select>
+            <button id="sePlaying" title="Add the song that is playing now">Add the playing song</button>
+          </div>
+          <div class="set-row inline se-add-btns">
+            <button id="seFileUp" title="Choose song files on this computer: they are uploaded to the Pi (Scheduled folder)"><i data-icon="upload"></i> Add file from this computer…</button>
+            <button id="seFilePi" title="Choose song files on the Pi, a pendrive or the NAS"><i data-icon="folder"></i> Add file from the Pi / NAS…</button>
+          </div>
+          <input type="file" id="seFiles" multiple accept="audio/*,video/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.oga,.opus,.wma,.aif,.aiff,.alac,.ape,.mka,.mp4,.m4v,.mov,.mkv,.webm,.avi" hidden>
+          <div class="set-row inline"><input id="seYt" type="text" placeholder="Or paste a YouTube link — a video, or a channel’s live page (…/live)" spellcheck="false" autocomplete="off"><button id="seYtAdd">Add</button></div>
+          <div class="set-note se-copy-note" id="seCopyNote">Songs from the NAS or a pendrive are copied to the Pi when you save, so they play even when the NAS is off.</div>
+          <h4>Times</h4>
+          <div class="se-times" id="seTimes"></div>
+          <div class="set-row inline se-time-row"><input id="seTime" type="time" value="07:00" step="60"><label class="se-until">until <input id="seUntil" type="time" step="60" title="Optional: the scheduled songs stop at this time — needed for a YouTube live"></label><button id="seTimeAdd">Add this time</button></div>
+          <div class="set-note">“until” is optional: the scheduled songs stop at that time, then what you choose below. A YouTube live needs it (a live stream never ends by itself); until then it reconnects by itself if it drops.</div>
+          <h4>Play on</h4>
+          <span class="seg se-seg" id="seRepeat"><button data-r="daily">Every day</button><button data-r="today">Today only</button><button data-r="date">A date</button><button data-r="days">Selected days</button></span>
+          <div class="set-row" id="seDateRow" hidden><input id="seDate" type="date"></div>
+          <div class="se-days" id="seDays" hidden><button data-d="1">Mon</button><button data-d="2">Tue</button><button data-d="3">Wed</button><button data-d="4">Thu</button><button data-d="5">Fri</button><button data-d="6">Sat</button><button data-d="0">Sun</button></div>
+          <h4>Sound card</h4>
+          <label class="set-row"><select id="seCard"></select></label>
+          <div class="set-note" id="seCardNote"></div>
+          <label class="set-row" id="seVolRow" hidden>Volume <input type="range" id="seVol" class="range vol" min="0" max="100" value="80"><span id="seVolNum" class="sub">80</span></label>
+          <div id="seAfterBox">
+            <h4>After the scheduled songs</h4>
+            <span class="seg se-seg" id="seAfter"><button data-a="resume">Go back to the interrupted song</button><button data-a="next">Next song in the queue</button><button data-a="stop">Stop</button></span>
+          </div>
+          <label class="set-row check"><input type="checkbox" id="seEnabled" checked> This schedule is on</label>
+          <div class="yt-actions"><button id="seCancel">Cancel</button><button id="seSave" class="primary">Save</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TV Scheduler: the TV screen's own times (07:00–08:00 the pictures, 19:00–20:00 the videos …); between them the
+       tab chosen in Settings › TV screen. Opened from Settings › TV screen › TV Scheduler… -->
+  <div class="modal" id="tvSchedModal" hidden>
+    <div class="dialog sched-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span id="tsTitle">TV Scheduler</span>
+        <label class="sched-master" title="Turn every TV time on or off"><input type="checkbox" id="tsOn"> TV Scheduler on</label>
+        <button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <!-- the list of TV times -->
+        <div id="tsListView">
+          <div class="sched-now ts-now" id="tsNowBox" hidden></div>
+          <div class="sched-list ts-list" id="tsList"></div>
+          <div class="set-note" id="tsNormal"></div>
+          <div class="sched-foot">
+            <button id="tsAddBtn" class="primary"><i data-icon="plus"></i><span>Add TV time</span></button>
+            <span class="spacer"></span><span class="sub" id="tsClock"></span>
+          </div>
+        </div>
+        <!-- one TV time -->
+        <div id="tsEditView" hidden>
+          <label class="set-row">Name <input id="tsName" type="text" maxlength="80" placeholder="Optional — for example: Morning class" autocomplete="off"></label>
+          <h4>Time</h4>
+          <div class="set-row inline se-time-row"><input id="tsFrom" type="time" value="07:00" step="60"><label class="se-until">until <input id="tsUntil" type="time" value="08:00" step="60"></label></div>
+          <div class="set-note">An end at or before the start is the next day (22:00 until 05:00). At the end the TV goes back to the tab chosen in Settings › TV screen.</div>
+          <h4>The TV shows</h4>
+          <span class="seg se-seg ts-show" id="tsShow"></span>
+          <div class="tv-box ts-more" id="tsMore"></div>
+          <h4>On</h4>
+          <span class="seg se-seg" id="tsRepeat"><button data-r="daily">Every day</button><button data-r="today">Today only</button><button data-r="date">A date</button><button data-r="days">Selected days</button></span>
+          <div class="set-row" id="tsDateRow" hidden><input id="tsDate" type="date"></div>
+          <div class="se-days" id="tsDays" hidden><button data-d="1">Mon</button><button data-d="2">Tue</button><button data-d="3">Wed</button><button data-d="4">Thu</button><button data-d="5">Fri</button><button data-d="6">Sat</button><button data-d="0">Sun</button></div>
+          <label class="set-row check"><input type="checkbox" id="tsEnabled" checked> This TV time is on</label>
+          <div class="yt-actions"><button id="tsCancel">Cancel</button><button id="tsSave" class="primary">Save</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Choose a folder on the Pi (library, upload, YouTube save folder, playlists folder) -->
+  <div class="modal" id="pickModal" hidden>
+    <div class="dialog pick-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span id="pickTitle">Choose a folder</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div class="set-note flush" id="pickNote" hidden></div>
+        <div class="pick-places" id="pickPlaces"></div>
+        <div class="pick-path">
+          <button class="icon-btn small" id="pickUp" title="Up one folder"><i data-icon="up"></i></button>
+          <span id="pickPath" class="pick-path-t"></span>
+        </div>
+        <div class="list pick-list" id="pickList"></div>
+        <div class="set-row inline pick-new" id="pickNewRow" hidden>
+          <input id="pickNewName" type="text" placeholder="Name of the new folder" spellcheck="false" autocomplete="off">
+          <button id="pickNewOk" class="primary">Make folder</button>
+          <button id="pickNewCancel">Cancel</button>
+        </div>
+        <div class="yt-actions">
+          <button id="pickNewBtn" title="Make a new folder in the folder shown"><i data-icon="folderPlus"></i> New folder</button>
+          <span class="spacer"></span>
+          <button data-close>Cancel</button>
+          <button id="pickOk" class="primary">Use this folder</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Are you sure? -->
+  <div class="modal" id="confirmModal" hidden>
+    <div class="dialog confirm-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span id="confirmTitle">BK Audio Player</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div class="confirm-msg" id="confirmMsg"></div>
+        <div class="set-note flush" id="confirmDetail"></div>
+        <div class="yt-actions">
+          <button data-close id="confirmCancel">Cancel</button>
+          <button id="confirmOk" class="primary">OK</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- songs being uploaded to the Pi -->
+  <div class="up-box" id="upBox" hidden>
+    <div class="up-top"><b id="upTitle">Uploading…</b><span id="upPct" class="up-pct"></span>
+      <button class="icon-btn small" id="upCancel" title="Stop uploading"><i data-icon="x"></i></button></div>
+    <div class="sub" id="upFile"></div>
+    <div class="up-bar"><i id="upBar"></i></div>
+  </div>
+  <input type="file" id="upFiles" multiple accept="audio/*,video/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.oga,.opus,.wma,.aif,.aiff,.alac,.ape,.mka,.mp4,.m4v,.mov,.mkv,.webm,.avi" hidden>
+
+  <!-- the remote key is missing or was changed -->
+  <div class="key-gone" id="keyGone" hidden>
+    <div class="kg-box">
+      <img src="/icon.png" alt="" class="kg-logo">
+      <h3>Can’t open BK Audio Player</h3>
+      <p>The remote key is missing or was changed — open the link from Settings › Phone, tablet and Companion, or ask for the new QR code.</p>
+      <div class="kg-row"><input id="kgKey" type="text" placeholder="Or type the remote key" maxlength="20" spellcheck="false" autocomplete="off"><button id="kgTry" class="primary">Open</button></div>
+    </div>
+  </div>
+
+  <div class="ctx" id="ctxMenu" hidden></div>
+  <div class="toast" id="toast"></div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

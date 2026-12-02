@@ -25,8 +25,10 @@ async function makeApp(opts = {}) {
   const app = await createApp({
     dataDir: path.join(root, 'data'), videoDir: path.join(root, 'videos'), port: 0, host: '127.0.0.1',
     engine: 'mock', storagePoll: false, log: () => {},
+    profile: opts.profile || 'video+display',      // (the video tests: no audio player; the audio tests are test/audio-*.test.js)
     uptime: opts.uptime || (() => 30),
     msPerSec: opts.msPerSec || 20,                // a picture's "second" is 20 ms
+    resumeOnBoot: !!opts.resumeOnBoot, resumeTick: opts.resumeTick || 20,   // (the queue playing on after power-on: only where a test asks)
     probe: opts.probe || (async () => 60),
     tvNow: opts.tvNow, tvDrmDir: opts.tvDrmDir || path.join(root, 'no-drm'), tvScreen: opts.tvScreen, tvMusic: opts.tvMusic,
     tvUptime: opts.tvUptime, tvLinks: opts.tvLinks, tvClock: opts.tvClock, tvSyncTime: opts.tvSyncTime, tvRun: opts.tvRun,

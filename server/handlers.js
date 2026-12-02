@@ -1,11 +1,29 @@
 // Answers to POST /api/q/<name> — everything the page, the phone remote and the Settings window ask. See API.md.
 const fs = require('fs');
+const crypto = require('crypto');
 const fsp = fs.promises;
 const path = require('path');
 const media = require('./media');
-const { coll, folderName, isInside, parseYouTube, ytWatch } = require('./util');
+const { coll, folderName, isInside, parseYouTube, ytWatch, liveLinkOf, channelLabel } = require('./util');
+const Profiles = require('./profiles');
+
+// Settings › What this Pi does: what the profile switches off is refused here (the pages also hide it)
+const VIDEO_ONLY = ['play', 'pause', 'seek', 'speed', 'option', 'useQueue', 'queue', 'add', 'addFolder', 'youtube', 'remove', 'move', 'clear', 'setStart', 'queueExport',
+  'folders', 'browse', 'search', 'folderAdd', 'folderRemove', 'folderEnable', 'rescan', 'mkdir', 'ytResolve', 'ytAdd', 'ytJobs', 'ytClearDone', 'coll', 'collCounts', 'fav', 'collForget'];
+// (ytTool, ytUpdate, ytFolder, ytQuality are not here: Settings › YouTube is one section for both players, so the audio page sets them too)
+const AUDIO_QUALITIES = ['128', '192', '256', '320', 'original'];
+const VIDEO_COMMANDS = ['playpause', 'play', 'pause', 'next', 'prev', 'stop', 'black', 'shuffle', 'loop', 'stopafter', 'seek', 'jump', 'queue'];
+const SWITCHED_OFF = (what) => `${what} is switched off in Settings › What this Pi does`;
 
 function makeHandlers(ctx) {
+  const playerName = () => ctx.cfg.get('playerName') || require('os').hostname();   // this Pi's name (Settings › This Pi)
+  // the YouTube live channels, shared with the audio player (cfg "ytChannels"; the audio page shows the change at once)
+  const liveChannels = () => { const l = ctx.cfg.get('ytChannels'); return Array.isArray(l) ? l.filter(c => c && liveLinkOf(c.url)) : []; };
+  const saveChannels = (list) => {
+    ctx.cfg.set({ ytChannels: list }); ctx.cfg.saveNow();
+    if (ctx.audio && ctx.audio.running && ctx.audio.player && ctx.audio.player.collChanged) ctx.audio.player.collChanged();
+    ctx.player.emit('change');
+  };
   const { player: V, library: L, youtube: Y, storage: ST, system: SYS, cfg, tv } = ctx;
   const fresh = () => { V.lastToast = ''; };
   const said = (fallback) => { if (!V.lastToast && fallback) V.toast(fallback); return V.said(fallback); };
@@ -18,6 +36,8 @@ function makeHandlers(ctx) {
   function entriesOf(paths) {
     const out = [];
     for (const p of Array.isArray(paths) ? paths : []) {
+      // a YouTube live channel from the Library's "YouTube live": { path: its live page, name: the channel }
+      if (p && typeof p === 'object' && typeof p.path === 'string' && liveLinkOf(p.path)) { out.push({ path: liveLinkOf(p.path), kind: 'url', name: String(p.name || channelLabel(p.path)).slice(0, 80) }); continue; }
       if (typeof p !== 'string') continue;
       if (/^https?:\/\//i.test(p)) { out.push({ path: p, kind: 'url' }); continue; }
       const t = L.track(p);
@@ -27,6 +47,25 @@ function makeHandlers(ctx) {
     return out;
   }
   const rTrack = (t) => ({ path: t.path, name: t.name, ext: t.ext, rel: t.rel || '', kind: t.video ? 'video' : 'picture', dur: t.video ? ctx.durations.get(t.path) || 0 : 0 });
+  // the videos in the YouTube download folder (and its sub-folders, 2 deep), newest first
+  async function ytFiles() {
+    const out = [], root = Y.saveFolder();
+    async function walk(dir, depth) {
+      let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+      for (const d of ents) {
+        const p = path.join(dir, d.name);
+        if (d.isDirectory()) { if (depth < 2 && !d.name.startsWith('.')) await walk(p, depth + 1); continue; }
+        if (!media.isMedia(p) || /\.(part|ytdl|tmp)$/i.test(d.name)) continue;
+        let st; try { st = await fsp.stat(p); } catch { continue; }
+        const t = L.track(p), pic = media.isImage(p);
+        out.push({ path: p, name: t ? t.name : path.basename(p, path.extname(p)), ext: path.extname(p).slice(1).toUpperCase(), kind: pic ? 'picture' : 'video', dur: pic ? 0 : ctx.durations.get(p) || 0, at: st.mtimeMs });
+      }
+    }
+    await walk(root, 0);
+    out.sort((a, b) => b.at - a.at);
+    const vids = out.filter(x => x.kind === 'video' && !x.dur).map(x => x.path); if (vids.length) ctx.durations.want(vids.slice(0, 300));
+    return out.slice(0, 3000);
+  }
 
   // Stream Deck / Companion / simple web commands
   const tvSay = (what) => { tv.show(what).then((r) => V.toast(r.ok ? r.msg : r.error, !r.ok)).catch(() => {}); };
@@ -98,7 +137,24 @@ function makeHandlers(ctx) {
 
     // ---------------- library ----------------
     folders: () => ({ ok: true, items: L.list() }),
-    browse: ({ root, key = '' }) => { const b = L.browse(root, key); if (!b) return { ok: false, error: 'Folder not found' }; return { ok: true, ...b, songs: b.songs.map(rTrack) }; },
+    browse: ({ root, key = '', deep }) => { const b = L.browse(root, key, deep); if (!b) return { ok: false, error: 'Folder not found' }; return { ok: true, ...b, songs: b.songs.map(rTrack) }; },
+    // the Library's lists (like the audio player): favs | recent | most | yt (the YouTube download folder) — and how many each has
+    coll: async ({ name }) => {
+      const dur = (x) => (x.kind === 'video' ? ctx.durations.get(x.path) || 0 : 0);
+      const live = (x) => x.kind === 'url' || fs.existsSync(x.path);
+      if (['favs', 'recent', 'most'].includes(name)) return { ok: true, name, items: V.history(name).filter(live).map(x => ({ ...x, ext: x.kind === 'url' ? 'YT' : path.extname(x.path).slice(1).toUpperCase(), dur: dur(x) })) };
+      if (name === 'yt') return { ok: true, name, folder: Y.saveFolder(), items: await ytFiles() };
+      return { ok: false, error: 'unknown list' };
+    },
+    collCounts: async () => ({ ok: true, favs: V.history('favs').length, recent: V.history('recent').length, most: V.history('most').length, yt: (await ytFiles()).length, live: liveChannels().length, hv: V.hv }),
+    // ★ the playing item (no path) or a library file / link
+    fav: ({ path: p, name, kind, on }) => {
+      const e = p ? { path: String(p), name: name || (L.track(p) || {}).name || path.basename(String(p), path.extname(String(p))), kind: kind || (media.isImage(String(p)) ? 'picture' : /^https?:/i.test(p) ? 'url' : 'video') } : V.cur();
+      if (!e) return { ok: false, error: 'Nothing is playing' };
+      const now = V.setFav(e, on === undefined ? undefined : !!on);
+      return { ok: true, fav: now, msg: now ? `Added “${e.name}” to Favourites` : `Removed “${e.name}” from Favourites` };
+    },
+    collForget: ({ name, paths }) => (V.forget(name, paths === undefined ? undefined : paths) ? { ok: true, msg: paths ? 'Removed from the list' : 'The list is empty now' } : { ok: false, error: 'unknown list' }),
     search: ({ q, limit }) => { const r = L.search(q, Math.min(+limit || 200, 500)); return { ok: true, total: r.total, items: r.items.map(rTrack) }; },
     folderAdd: async ({ path: p }) => {
       if (!allowed(p)) return { ok: false, error: 'Choose a folder on the Pi, a pendrive or a NAS' };
@@ -204,8 +260,73 @@ function makeHandlers(ctx) {
     },
     nasRetry: async ({ id }) => { const r = await ST.nasRetry(id); if (r.ok) { L.rescanMissing(); V.toast(r.msg); } return r; },
 
+    // ---------------- YouTube live channels: ONE list for both players (the audio player's Library › YouTube live, and the
+    // Video player's Library › YouTube live). Kept by the channel's live page (…/channel/UC…/live, …/@name/live), so each
+    // plays what the channel streams live then.
+    ytChannels: () => ({ ok: true, items: liveChannels() }),
+    // old: the channel being changed (its name or link) — it keeps its place in the list
+    ytChannelSave: ({ url, name, old }) => {
+      const link = liveLinkOf(url);
+      if (!link) return { ok: false, error: 'Paste a channel’s live page: youtube.com/channel/UC…/live or youtube.com/@name/live' };
+      const all = liveChannels(), at = old ? all.findIndex(c => c.url === old) : -1;
+      if (old && at < 0) return { ok: false, error: 'That channel is not in the list' };
+      const list = all.filter(c => c.url !== old);
+      if (list.some(c => c.url === link)) return { ok: false, error: 'That channel is already in the list' };
+      const n = String(name || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 80) || channelLabel(link);
+      list.splice(at >= 0 ? at : list.length, 0, { url: link, name: n });
+      saveChannels(list);
+      fresh(); V.toast(old ? `Saved “${n}”` : `Added the live channel “${n}”`);
+      return { ok: true, msg: V.lastToast, item: { url: link, name: n } };
+    },
+    ytChannelMove: ({ url, to }) => {
+      const list = liveChannels(), i = list.findIndex(c => c.url === url);
+      if (i < 0) return { ok: false, error: 'That channel is not in the list' };
+      const j = Math.max(0, Math.min(list.length - 1, i + (to === 'up' ? -1 : 1)));
+      [list[i], list[j]] = [list[j], list[i]];
+      saveChannels(list);
+      return { ok: true };
+    },
+    // Settings › YouTube › Audio player — saves (MP3): the audio player's own settings (audio.ytFolder, audio.ytQuality),
+    // through the audio player while it runs, straight in the settings while it is off (used when the Pi is an audio player)
+    ytAudio: () => {
+      const A = ctx.audio && ctx.audio.running ? ctx.audio : null;
+      return { ok: true, running: !!A, folder: A ? path.resolve(A.youtube.saveFolder()) : path.resolve(ctx.audioYtFolder ? ctx.audioYtFolder() : ''),
+        quality: A ? A.player.S.ytQuality : (AUDIO_QUALITIES.includes(String(cfg.get('audio.ytQuality'))) ? String(cfg.get('audio.ytQuality')) : '192') };
+    },
+    ytAudioFolder: async ({ path: p }) => {
+      if (ctx.audio && ctx.audio.running) { const r = await ctx.audio.handlers.ytFolder({ path: p }); if (r.ok) ctx.player.emit('change'); return r; }
+      if (!allowed(p)) return { ok: false, error: 'Choose a folder on the Pi, a pendrive or a NAS' };
+      const nas = cfg.get('audio.ytNasFolder');
+      if (nas && isInside(nas, p) && ['copy', 'move'].includes(cfg.get('audio.ytNasMode'))) return { ok: false, error: 'The NAS folder (Copy / Move to) is inside this folder — choose another one' };
+      cfg.set({ 'audio.ytFolder': path.resolve(p) });
+      fresh(); V.toast(`YouTube sound will be saved in ${folderName(p)}`);
+      return { ok: true, msg: V.lastToast };
+    },
+    ytAudioQuality: ({ quality }) => {
+      if (!AUDIO_QUALITIES.includes(String(quality))) return { ok: false, error: 'unknown quality' };
+      if (ctx.audio && ctx.audio.running) ctx.audio.handlers.set({ what: 'ytQuality', value: String(quality) });
+      else cfg.set({ 'audio.ytQuality': String(quality) });
+      return { ok: true, msg: `YouTube sound: ${quality === 'original' ? 'the original sound (M4A)' : 'MP3 ' + quality + ' kbps'}` };
+    },
+    ytChannelDelete: ({ url }) => {
+      const list = liveChannels(), n = list.filter(c => c.url !== String(url || ''));
+      if (n.length === list.length) return { ok: false, error: 'That channel is not in the list' };
+      saveChannels(n);
+      fresh(); V.toast(`Removed the live channel “${channelLabel(String(url))}”`);
+      return { ok: true, msg: V.lastToast };
+    },
+
     // ---------------- this Pi ----------------
-    system: async () => ({ ok: true, ...(await SYS.info()) }),
+    system: async () => ({ ok: true, ...(await SYS.info()), playerName: cfg.get('playerName') || '', name: playerName() }),
+    // this Pi's own name (Settings › This Pi › Name): at the top of the pages and in the browser tab, to tell players apart; empty: the network name
+    playerName: ({ name }) => {
+      const n = String(name || '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+      cfg.set({ playerName: n }); cfg.saveNow();
+      fresh(); V.toast(n ? `This player is “${n}”` : `This player is called by the Pi’s name again (“${require('os').hostname()}”)`);
+      if (ctx.audio && ctx.audio.running && ctx.audio.player) ctx.audio.player.changed();   // (the audio page shows it too)
+      V.emit('change');
+      return { ok: true, name: playerName(), msg: V.lastToast };
+    },
     clock: () => SYS.clock(),
     timeSync: async () => { fresh(); const r = await SYS.syncTime(); if (r.ok) { V.toast(r.msg); tv.clockChanged(); } return r; },
     timeSet: async ({ now }) => { fresh(); const r = await SYS.setTime(now); if (r.ok) { V.toast(r.msg); tv.clockChanged(); V.emit('change'); } return r; },
@@ -270,7 +391,70 @@ function makeHandlers(ctx) {
     reboot: () => SYS.power('reboot', () => { V.save(); cfg.saveNow(); }),
     shutdown: () => SYS.power('poweroff', () => { V.save(); cfg.saveNow(); }),
   };
-  return { handlers: H, runCommand };
+  // ---------------- Settings › What this Pi does ----------------
+  const feat = () => (ctx.profileInfo ? ctx.profileInfo().features : { audio: true, video: true, display: true, youtube: true });
+  // the section can be locked with a PIN (4 to 8 digits): changing the profile then needs it, every time. Only a salted
+  // hash is kept (cfg "modeLock"); 5 wrong PINs in a row: no more tries for a minute. Forgotten: `bk-player unlock` on the Pi.
+  const PIN_RE = /^\d{4,8}$/;
+  const lockOf = () => { const l = cfg.get('modeLock', null); return l && l.salt && l.hash ? l : null; };
+  const hashPin = (pin, salt) => crypto.scryptSync(String(pin), salt, 32).toString('hex');
+  const pinTries = { n: 0, until: 0 };
+  const pinCheck = (pin) => {
+    const l = lockOf(); if (!l) return null;
+    if (Date.now() < pinTries.until) return `Too many wrong PINs — try again in ${Math.ceil((pinTries.until - Date.now()) / 1000)} s`;
+    const ok = PIN_RE.test(String(pin || '')) && crypto.timingSafeEqual(Buffer.from(hashPin(pin, l.salt), 'hex'), Buffer.from(l.hash, 'hex'));
+    if (ok) { pinTries.n = 0; return null; }
+    if (++pinTries.n >= 5) { pinTries.n = 0; pinTries.until = Date.now() + 60000; }
+    return pin ? 'Wrong PIN' : 'This section is locked — type the PIN';
+  };
+  const profileReply = () => ({ ok: true, ...ctx.profileInfo(), labels: Object.fromEntries(Profiles.PROFILES.map(p => [p, Profiles.LABELS[p]])), profiles: ctx.profileList ? ctx.profileList() : Profiles.all(), locked: !!lockOf() });
+  H.profile = () => profileReply();
+  H.modeLockSet = ({ pin, old } = {}) => {
+    fresh();
+    if (!PIN_RE.test(String(pin || ''))) return { ok: false, error: 'The PIN is 4 to 8 digits' };
+    const was = !!lockOf();
+    if (was) { const e = pinCheck(old); if (e) return { ok: false, error: e === 'Wrong PIN' ? 'The old PIN is wrong' : e, needPin: true }; }
+    const salt = crypto.randomBytes(16).toString('hex');
+    cfg.set({ modeLock: { salt, hash: hashPin(pin, salt), at: Date.now() } }); cfg.saveNow();
+    V.toast(was ? 'The PIN of What this Pi does was changed' : 'What this Pi does is locked with a PIN');
+    return { ...profileReply(), msg: V.lastToast };
+  };
+  H.modeLockOff = ({ pin } = {}) => {
+    fresh();
+    if (!lockOf()) return profileReply();
+    const e = pinCheck(pin); if (e) return { ok: false, error: e, needPin: true };
+    cfg.set({ modeLock: null }); cfg.saveNow();
+    V.toast('What this Pi does is not locked any more');
+    return { ...profileReply(), msg: V.lastToast };
+  };
+  H.profileSet = async ({ profile, pin } = {}) => {
+    fresh();
+    const pe = pinCheck(pin); if (pe) return { ok: false, error: pe, needPin: true, locked: true };
+    const r = await ctx.setProfile(String(profile || ''));
+    if (!r.ok) return r;
+    V.toast(`Profile: ${r.label} — ${r.summary}`);
+    return { ...profileReply(), msg: V.lastToast };
+  };
+  // the display modes a "+ Display" profile uses (the chips under its card): tiles = the ticked ones (at least one)
+  H.profileModes = async ({ profile, tiles, pin } = {}) => {
+    fresh();
+    const pe = pinCheck(pin); if (pe) return { ok: false, error: pe, needPin: true, locked: true };
+    if (!ctx.setDisplayModes) return { ok: false, error: 'Not available' };
+    const r = await ctx.setDisplayModes(String(profile || ''), tiles);
+    if (!r.ok) return r;
+    V.toast(`${r.label}: ${r.summary}`);
+    return { ...profileReply(), msg: V.lastToast };
+  };
+  const gated = {};
+  for (const [name, fn] of Object.entries(H)) {
+    gated[name] = VIDEO_ONLY.includes(name)
+      ? (p) => (feat().video ? fn(p) : { ok: false, error: SWITCHED_OFF('The video player') })
+      : name === 'tvSet' ? (x) => (x && x.ytLink !== undefined && !feat().youtube ? { ok: false, error: SWITCHED_OFF('The YouTube link') } : fn(x))
+      : fn;
+  }
+  const run = (cmd, arg) => (VIDEO_COMMANDS.includes(cmd) && !feat().video ? false : runCommand(cmd, arg));
+  gated.cmd = ({ name, arg }) => (run(String(name), arg === undefined ? undefined : +arg) ? { ok: true } : { ok: false, error: feat().video || !VIDEO_COMMANDS.includes(String(name)) ? 'unknown command' : SWITCHED_OFF('The video player') });
+  return { handlers: gated, runCommand: run };
 }
 
 function randomKey() {

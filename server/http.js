@@ -16,14 +16,18 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const UPLOAD_LIMIT = 4 * 1024 ** 3;
 
-// ctx: { player, library, storage, handlers, runCommand, getKey, webDir, phoneDir, iconFile, log }
+// BK (Pi) Player: everything under /audio/ (the audio player's page, phone remote and requests) is handed to ctx.audio
+// (audio-mount.js), which strips the prefix and uses the audio server's own code — same remote key.
+// ctx: { player, library, storage, handlers, runCommand, getKey, webDir, phoneDir, iconFile, log, audio, profileInfo }
 function createServer(ctx) {
   const clients = new Set();
   let lastJSON = '', pushTimer = null, pushAt = 0;
   // netPending: a change of the Pi's address that still goes back by itself (Settings › Network)
   // q: the queue player { active, playing, paused, black, index, curId, pos, dur, speed, loop, shuffle, … qv (the queue changed) }
   // tv: the TV screen { on, what, name, held, shown, error, mode, v, mute, … }
-  const state = () => ({ q: ctx.player.state(), sv: ctx.storage ? ctx.storage.version : 0, lv: ctx.library.version, netPending: ctx.system ? ctx.system.pending() : null,
+  // profile / features / tiles / direct: Settings › What this Pi does (profiles.js) — the pages show only what is on
+  const prof = () => { if (!ctx.profileInfo) return {}; const d = ctx.profileInfo(); return { profile: d.profile, features: d.features, tiles: d.tiles, direct: d.direct, tvModes: d.tvModes }; };
+  const state = () => ({ ...prof(), audioOn: ctx.audio ? ctx.audio.running : false, name: ctx.playerName ? ctx.playerName() : '', q: ctx.player.state(), sv: ctx.storage ? ctx.storage.version : 0, lv: ctx.library.version, netPending: ctx.system ? ctx.system.pending() : null,
     tv: ctx.tv ? ctx.tv.brief() : null,
     // no internet time (and no clock chip): the pages ask to set the Pi's clock from the phone / computer
     clockWait: ctx.tv ? ctx.tv.clockWaiting() : false });
@@ -164,6 +168,8 @@ function createServer(ctx) {
     let url;
     try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { ok: false }); }
     const p = decodeURIComponent(url.pathname);
+    // the audio player (switched on / off by the profile)
+    if (ctx.audio && (p === '/audio' || p.startsWith('/audio/'))) return ctx.audio.handle(req, res);
     // the pages' own files: no secrets in them, served without the key
     if (p === '/favicon.ico' || p === '/icon.png') return serveStatic(res, path.dirname(ctx.iconFile), path.basename(ctx.iconFile));
     if (p === '/phone' || p === '/remote') return send(res, 302, '', 'text/plain', { Location: '/phone/' + (url.search || '') });
@@ -193,6 +199,8 @@ function createServer(ctx) {
       if (!out) return send(res, 404, 'not found', 'text/plain');
       try { return send(res, 200, await fsp.readFile(out), 'image/jpeg', { 'Cache-Control': 'private, max-age=604800' }); } catch { return send(res, 404, 'not found', 'text/plain'); }
     }
+    const videoOff = ctx.profileInfo && !ctx.profileInfo().features.video;
+    if (videoOff && (p === '/api/upload' || p === '/api/thumb' || p === '/api/queue.m3u8' || p === '/api/library')) return send(res, 200, { ok: false, error: 'The video player is switched off in Settings › What this Pi does' });
     if (p === '/api/upload' && req.method === 'POST') return upload(req, res, url);
     if (p === '/api/tvupload' && req.method === 'POST' && ctx.tv) return tvUpload(req, res, url);
     if (p === '/api/tvimg' && ctx.tv) return tvImage(res, url);

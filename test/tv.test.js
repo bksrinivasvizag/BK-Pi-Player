@@ -89,7 +89,7 @@ test('the picture of the day; the default picture on other days; black without o
   assert.equal(r.ok, true); assert.match(r.msg, /TV screen on/);
   assert.equal(e.shown(), '27-11-2026.jpg');
   assert.equal(e.screen.port.id, 'HDMI-A-1');
-  assert.deepEqual(e.T.brief(), { on: true, what: 'today', name: '27-11-2026.jpg', held: false, shown: true, error: '', v: 1, mode: 'pictures', video: false });
+  assert.deepEqual(e.T.brief(), { on: true, what: 'today', name: '27-11-2026.jpg', held: false, shown: true, error: '', v: 1, mode: 'pictures', base: 'pictures', sv: 0, video: false });
   e.now.set(new Date(2026, 10, 28, 0, 0, 1)); await e.T.apply();
   assert.equal(e.shown(), '28-11-26.png');
   e.now.set(new Date(2026, 10, 29, 9, 0)); await e.T.apply();
@@ -342,7 +342,7 @@ test('start screen after power-on: shown first, internet time asked for, the def
   for (const n of ['27-11-2026.jpg', 'image.jpg']) fs.writeFileSync(path.join(root, 'videos', 'TV', n), JPG);
   const e = await setup({ app: { root, tvUptime: () => 40, tvMakeStart: fakeMake, tvClock: async () => clock,
     tvSyncTime: async () => { synced.push(Date.now()); return { ok: true, msg: 'set' }; },
-    tvLinks: () => ({ page: 'http://192.168.20.126:8080/?k=videopi', phone: 'http://192.168.20.126:8080/phone/?k=videopi', address: '192.168.20.126:8080', key: 'videopi' }),
+    tvLinks: () => ({ page: 'http://192.168.20.126:8080/?k=bkpi', phone: 'http://192.168.20.126:8080/phone/?k=bkpi', address: '192.168.20.126:8080', key: 'bkpi' }),
     config: { tv: { enabled: true, startText: 'Om Shanti' } }, listen: true } });
   for (let i = 0; i < 40 && e.shown() !== 'start.jpg'; i++) await wait(25);     // the picture is made a moment after the start
   await e.T.applying;
@@ -354,7 +354,7 @@ test('start screen after power-on: shown first, internet time asked for, the def
   assert.deepEqual([m.name, m.note, m.text, m.vertical], ['start', '', 'Om Shanti', false]);
   assert.equal(m.folder, `Videos: ${e.app.videoDir}   ·   Pictures: ${e.T.folder}`, 'where the music and the pictures are kept: on the screen');
   assert.match(m.bg, /image\.jpg$/);
-  assert.equal(m.links.key, 'videopi');
+  assert.equal(m.links.key, 'bkpi');
   // the minute counts from when it is on the TV
   assert.ok(e.T.startShownAt > 0);
   // the minute is over, but the clock is not right yet: the default screen says why (not a wrong "today")
@@ -440,7 +440,7 @@ test('start screen picture: lines that fit, a font for each script, QR codes bes
   assert.equal(scriptOf('ॐ शान्ति'), 'deva');
   assert.equal(scriptOf('ఓం శాంతి'), 'telu');
   assert.equal(scriptOf('Om Shanti'), 'latin');
-  const links = { phone: 'p', page: 'q', address: '192.168.20.126:8080', key: 'videopi' };
+  const links = { phone: 'p', page: 'q', address: '192.168.20.126:8080', key: 'bkpi' };
   const wide = ffmpegArgs({ bg: '/srv/pi-audio/TV/image.jpg', vertical: false, qr: links, lines: ['Om Shanti {x}', 'ॐ शान्ति', 'ఓం శాంతి'], out: 'o.jpg' });
   const fw = wide.args[wide.args.indexOf('-filter_complex') + 1];
   assert.deepEqual(wide.args.slice(0, 9), ['-v', 'error', '-y', '-i', '/srv/pi-audio/TV/image.jpg', '-i', 'qr-phone.png', '-i', 'qr-page.png']);
@@ -461,7 +461,7 @@ test('start screen picture: lines that fit, a font for each script, QR codes bes
   const wy = ys(wideIndic.ass), L = wideIndic.layout;
   assert.ok(wy[3] + Math.round(L.fs * 1.25 * 1.45) <= L.address.y, 'four Hindi / Telugu lines still end above the address');
   assert.match(ev[3], /\{\\an8\\pos\(1465,1028\)\}Phone remote$/);
-  assert.match(ev[5], /192\.168\.20\.126:8080 {3}· {3}key: videopi$/);
+  assert.match(ev[5], /192\.168\.20\.126:8080 {3}· {3}key: bkpi$/);
   assert.match(wide.ass, /PlayResX: 1920\nPlayResY: 1080/);
   // a long message (no internet: set the clock) on more lines, all amber, above the person's own text
   const note = wrapText('Today’s date is not known (no internet) — set the Pi’s clock from a phone', 35);
@@ -477,7 +477,7 @@ test('start screen picture: lines that fit, a font for each script, QR codes bes
   const fe = withFolder.ass.split('\n').filter(l => l.startsWith('Dialogue:'));
   assert.equal(fe.at(-1), `Dialogue: 0,0:00:00.00,9:00:00.00,P,,0,0,0,,{\\an7\\pos(60,1030)}${paths}`);
   assert.equal(withFolder.layout.band, 374);
-  assert.match(fe.find(l => l.includes('key: videopi')), /\\pos\(60,984\)/, 'the address just above it');
+  assert.match(fe.find(l => l.includes('key: bkpi')), /\\pos\(60,984\)/, 'the address just above it');
   const tallFolder = ffmpegArgs({ bg: '', vertical: true, qr: null, lines: [], folder: paths, out: 'o.jpg' });
   assert.match(tallFolder.ass, /\\pos\(50,1868\)\}Music: \/srv\/pi-audio {3}· {3}Pictures: \/srv\/pi-audio\/TV/, 'alone: a small band of its own');
   const tall = ffmpegArgs({ bg: '', vertical: true, qr: null, lines: ['Om Shanti'], out: 'o.jpg' });
@@ -749,5 +749,51 @@ test('slideshow after power-on: no start screen — the slideshow at once', asyn
   assert.equal(e.screen.shown, e.T.slideList);
   assert.equal(e.T.starting(), false, 'no start screen');
   assert.equal(synced.length, 1, 'internet time asked for at once all the same (seen: 22 minutes without it on a Pi 4)');
+  await e.app.stop();
+});
+
+// No internet and no clock chip: today's date is not known. Pictures: the default picture (not a wrong "today");
+// Videos (loop): the default video; Slideshow: needs no date, it plays.
+test('the date is not known: pictures → the default picture, videos → the default video, the slideshow plays', async () => {
+  const e = await setup({ app: { tvClock: async () => ({ available: true, synced: false, rtc: false, battery: null }) } });
+  for (const n of ['27-11-2026.jpg', 'image.jpg']) e.put(n);
+  fs.mkdirSync(e.T.videoFolder, { recursive: true });
+  for (const n of ['27-11-2026.mp4', 'video.mp4']) fs.writeFileSync(path.join(e.T.videoFolder, n), 'v');
+  fs.mkdirSync(e.T.slideFolder, { recursive: true });
+  for (const n of ['1.jpg', '2.jpg']) fs.writeFileSync(path.join(e.T.slideFolder, n), JPG);
+  await e.H.tvSet({ enabled: true, mode: 'pictures' });
+  e.T.startUntil = 0; e.T.clockOk = null; await e.T.checkClock();
+  assert.equal(e.T.clockOk, false, 'no internet time, no clock chip');
+  const p = e.T.pick();
+  assert.deepEqual([p.what, p.name, p.waitClock], ['default', 'image.jpg', true], 'pictures: the default picture');
+  await e.H.tvSet({ mode: 'videos' }); e.T.startUntil = 0;
+  const v = e.T.pick();
+  assert.deepEqual([v.what, v.name, v.video, v.waitClock], ['default', 'video.mp4', true, true], 'videos: the default video');
+  await e.H.tvSet({ mode: 'slideshow' }); e.T.startUntil = 0;
+  const s = e.T.pick();
+  assert.deepEqual([s.what, s.count], ['slides', 2], 'the slideshow plays without a date');
+  // the clock is right: today's picture / video again
+  e.T.clock = async () => ({ available: true, synced: true });
+  await e.T.clockChanged();
+  await e.H.tvSet({ mode: 'pictures' }); e.T.startUntil = 0;
+  assert.deepEqual([e.T.pick().what, e.T.pick().name], ['today', '27-11-2026.jpg']);
+  await e.H.tvSet({ mode: 'videos' }); e.T.startUntil = 0;
+  assert.deepEqual([e.T.pick().what, e.T.pick().name], ['today', '27-11-2026.mp4']);
+  await e.app.stop();
+});
+
+test('the TV Scheduler waits for the right clock (no internet time, no clock chip): no scheduled time is on until then', async () => {
+  const e = await setup({ app: { tvClock: async () => ({ available: true, synced: false, rtc: false, battery: null }) } });
+  e.put('image.jpg');
+  e.app.cfg.set({ tvSchedules: [{ id: 's1', name: 'Black at noon', show: 'black', from: '11:00', until: '13:00', repeat: 'daily' }] });
+  await e.H.tvSet({ enabled: true, mode: 'pictures' });
+  e.T.startUntil = 0; e.T.clockOk = null; await e.T.checkClock();
+  assert.equal(e.T.clockOk, false);
+  assert.equal(e.T.schedNow(), null, 'a wrong clock: not on');
+  assert.equal(e.T.schedNext(), null);
+  e.T.clock = async () => ({ available: true, synced: true });
+  await e.T.clockChanged();
+  assert.equal(e.T.schedNow().it.id, 's1', 'the clock is right: on');
+  assert.equal(e.T.pick().what, 'blank');
   await e.app.stop();
 });

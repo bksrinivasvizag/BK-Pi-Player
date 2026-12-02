@@ -1,4 +1,4 @@
-# Installing BK Video Player (PI) on a new Raspberry Pi
+# Installing BK (Pi) Player on a new Raspberry Pi
 
 ## 1. The SD card
 
@@ -15,7 +15,7 @@ On a PC on the same network, open a terminal and log in: `ssh <user>@<host>.loca
 Once a release is published on the downloads page:
 
 ```bash
-curl -fsSL https://github.com/bksrinivasvizag/BK-Video-Player-Pi-Releases/releases/latest/download/install.sh | sudo bash
+curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
 Without internet access to GitHub, copy the two release files (`install.sh` and `bk-video-player-pi-<version>.tar.gz`) to
@@ -43,13 +43,15 @@ Running the installer again updates the player and keeps everything (settings, q
 ## 3. First start
 
 1. The TV shows the **start screen** for a minute: the Pi's address and two QR codes. Scan the first with a phone — it opens
-   the phone remote. (Or open the link the installer printed, like `http://192.168.1.50:8081/?k=videopi`.)
+   the phone remote. (Or open the link the installer printed, like `http://192.168.1.50:8081/?k=bkpi`.)
 2. **Settings › TV screen:** check that the HDMI port is found and choose the picture size (fit / fill / stretch), and
    rotation for a vertical TV. **Sound:** "The TV (through the HDMI cable)" is the default.
 3. **Settings › Library folders:** add folders from the Pi, a pendrive or a NAS. Videos you upload from the browser go
    to "Videos on the Pi" (`/srv/pi-video`).
-4. **Settings › Phone and tablet:** change the remote key `videopi` to your own.
-5. Add something to the queue and press Play.
+4. **Settings › Phone and tablet:** change the remote key `bkpi` to your own (it is the key of both players).
+5. **Settings › What this Pi does:** choose Audio Player, Audio Player + Display, Video player or Video player + Display
+   (the default). This is where you switch between the audio player and the video player — they never run together. The audio player is at `/audio/`; its music folder is `/srv/pi-audio`.
+6. Add something to the queue and press Play.
 
 Give the Pi a fixed address in your router ("DHCP reservation"), or use Settings › Network, so the links and QR codes
 never change.
@@ -64,5 +66,8 @@ never change.
   `bkplayer` user must be in the `video` group — run it again).
 - **YouTube does not play:** the YouTube tool (yt-dlp) is fetched the first time and updated daily; it needs internet.
   Settings › YouTube › Update forces it.
-- **Both the audio player and the video player on one Pi:** only one program can draw on an HDMI port — switch off the
-  TV screen in the audio player's Settings, or put them on different ports.
+- **Audio player and video player:** they are one app (one install, port, key and TV screen). Pick what the Pi does in
+  Settings › What this Pi does (only one of the two players is active at a time); "Audio Player" leaves the HDMI port empty. A Pi that has the older separate "BK Audio
+  Player" installed: uninstall it first (its port 8080 and its `/srv/pi-audio` folder are not needed twice).
+- **Bluetooth:** the installer adds BlueALSA and a pairing agent; they do nothing until Settings › Bluetooth is turned on
+  (audio player). Nothing about Bluetooth has been tried on a real Pi in this merged version — see PI-TESTING.md.

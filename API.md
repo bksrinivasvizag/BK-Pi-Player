@@ -2,6 +2,44 @@
 
 Every request needs the remote key: `?k=KEY` or the header `X-Key: KEY`. A wrong key answers 403.
 
+**BK (Pi) Player has two APIs on one port and one key:**
+- `/api/...` — this file: the video player, the TV screen, the Pi's settings and the profiles.
+- `/audio/api/...` — the audio player's API (its page is `/audio/`, its phone remote `/audio/phone/`). Same
+  requests, state and commands as the BK Audio Player's own API.md with `/audio` in front: `GET /audio/api/status`,
+  `GET /audio/api/events` (SSE), `POST /audio/api/q/<name>`, `GET /audio/api/<command>` (`playpause` … `tvstart`,
+  `btback`), `/audio/api/upload`, `/audio/api/library`, `/audio/api/queue.m3u8`, `/audio/api/playlist.m3u8`,
+  `/audio/api/backup.json`, `/audio/api/tvupload`, `/audio/api/tvimg`. Its pages need no key; it checks the key the
+  same way. While the profile has the audio player off, `/audio/api/…` answers
+  `{ ok:false, error:'The audio player is switched off in Settings › What this Pi does' }` and `/audio/` shows a short
+  "switched off" page (HTTP 503). Its requests that touch the shared TV, Wi-Fi / network, clock, pendrives, NAS or remote key
+  act on the same things as the ones below.
+
+## Profiles (Settings › What this Pi does)
+
+`POST /api/q/profile` → `{ ok, profile, label, tiles:[{id,label}], features:{audio,video,display,youtube}, tvModes:[…], direct, summary,
+labels:{id:label}, profiles:[{id,label,summary,tiles,features,tvModes,direct}] }`
+
+`POST /api/q/profileSet {profile}` (`audio` | `video` | `audio+display` | `video+display` — four; anything else, also the removed `all`, answers `{ ok:false, error }`; the default is `video+display`) → the same as `profile` plus `msg`, or
+`{ ok:false, error }` for an unknown profile. It is saved and applied live (parts start or stop; the TV mode / screen is
+adjusted). Tile ids: `audio`, `video` (TV mode `queue`), `pictures`, `videos`, `youtube`, `slideshow`. `direct` is the tile to open
+straight away (`audio` → "audio", `video` → "video"), else `null`.
+
+**The display modes of a "+ Display" profile (the chips under its card):** `profileModes {profile, tiles, pin?}` — `profile`
+`audio+display` (tiles from `pictures`, `videos`, `slideshow`) or `video+display` (`pictures`, `videos`, `youtube`, `slideshow`);
+`tiles` = the ticked ones, at least one. Only those are used: tiles, `tvModes`, the TV modes `tvSet` accepts (a TV in a mode that
+is switched off changes to the first one still on). Each profile in `profiles` (and the profile in use) has
+`choices:[{id,label,on}]` (empty for `audio` and `video`). None saved: all of them. Unticking `youtube` takes the TV's YouTube-link
+mode away; the video player keeps its YouTube window (`features.youtube`). Kept in the setting `displayModes`.
+
+**The PIN lock of this section:** `modeLockSet {pin, old?}` (4 to 8 digits; `old` when it is already locked) · `modeLockOff {pin}`.
+While locked, `profileSet` needs `pin` too, else `{ ok:false, error, needPin:true }`; 5 wrong PINs in a row: no tries for a minute.
+`profile` answers `locked`. Only a salted hash is kept. A forgotten PIN: `bk-player unlock` on the Pi.
+
+What a profile switches off is refused: the video player's requests (queue, library, YouTube lists, play …) answer
+`{ ok:false, error:'The video player is switched off in Settings › What this Pi does' }`; `tvSet` with a `mode` the profile
+does not have (or `enabled:true` under `audio`) and a YouTube link without the YouTube feature answer the same kind of
+error; the audio player's requests answer as described above.
+
 ## Pages
 
 | Address | What |
@@ -25,7 +63,9 @@ Every request needs the remote key: `?k=KEY` or the header `X-Key: KEY`. A wrong
           "removePlayed": false, "clearAtEnd": false, "picSecs": 10, "qv": 17, "count": 5 },
   "tv": { "on": true, "mode": "queue|pictures|videos|youtube|slideshow", "what": "…", "name": "…", "shown": true,
           "error": "", "mute": false, "…": "…" },
-  "sv": 0, "lv": 3, "clockWait": false, "netPending": null }
+  "sv": 0, "lv": 3, "clockWait": false, "netPending": null,
+  "profile": "all", "features": { "audio": true, "video": true, "display": true, "youtube": true },
+  "tiles": [{ "id": "audio", "label": "Audio player" }, …], "tvModes": ["queue", "pictures", …], "direct": null, "audioOn": true }
 ```
 
 `q.active` is false while one of the four TV screen modes owns the screen. `q.qv` changes when the queue changes (read it
@@ -49,8 +89,18 @@ again with `queue`).
 `youtube {text, how}` (add links without the list) · `ytJobs` · `ytClearDone` · `ytTool` · `ytUpdate` · `ytFolder {path}` ·
 `ytQuality {quality: 2160|1440|1080|720|480|360|best}`
 
-**Library:** `folders` · `browse {root, key}` · `search {q}` · `folderAdd {path}` · `folderRemove {root}` ·
+**Settings › YouTube (one section for both players):** live channels, shared with the audio player — `ytChannels` ·
+`ytChannelSave {url, name?, old?}` (old: the channel being renamed, it keeps its place) · `ytChannelMove {url, to: up|down}` · `ytChannelDelete {url}`;
+the audio player's part, also while the Pi is a video player — `ytAudio` → `{running, folder, quality}` · `ytAudioFolder {path}` ·
+`ytAudioQuality {quality: 128|192|256|320|original}`. (`ytTool`, `ytUpdate`, `ytFolder`, `ytQuality` are answered on an audio player too.)
+
+**Library:** `folders` · `browse {root, key, deep?}` (deep: the files of the sub-folders too) · `search {q}` · `folderAdd {path}` · `folderRemove {root}` ·
 `folderEnable {root, enabled}` · `rescan {root?}` · `fsList {path, files?}` · `mkdir {path, name}`
+
+**Library lists (like the audio player):** `coll {name: favs|recent|most|yt}` → `{items:[{path, kind, name, ext, dur, at?, n?}]}`
+(yt: the YouTube download folder, newest first) · `collCounts` → `{favs, recent, most, yt, live}` ·
+`fav {path?, name?, kind?, on?}` (no path: the item playing; no on: switch) · `collForget {name, paths?}` (no paths: empty the list).
+The state's `q.fav` says whether the playing item is a favourite; `q.hv` changes when a list changes.
 
 **Pendrives and NAS:** `storage` · `driveEject {path}` · `nasDiscover` · `nasShares` · `nasAdd` · `nasRemove {id}` · `nasRetry {id}`
 

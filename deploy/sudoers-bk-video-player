@@ -1,3 +1,3 @@
-# BK Video Player: the player (user bkplayer) may run only its own helper as root — for mounting pendrives
+# BK (Pi) Player: the player (user bkplayer) may run only its own helper as root — for mounting pendrives
 # and NAS shares, installing updates, restarting and shutting down the Pi. The helper checks every argument.
 bkplayer ALL=(root) NOPASSWD: /usr/lib/bk-video-player/bk-helper

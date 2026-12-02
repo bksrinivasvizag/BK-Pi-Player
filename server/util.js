@@ -47,6 +47,19 @@ function parseYouTube(text) {
   return out;
 }
 
+// a channel's live page — whatever it streams live at that moment (the Scheduler: a YouTube live at set times):
+// youtube.com/channel/UC…/live · /@name/live · /c/name/live · /user/name/live → the page's address, or ''
+const YT_LIVE_PAGE = /^https?:\/\/(?:www\.|m\.)?youtube\.com\/((?:@[\w.-]+|channel\/[\w-]+|c\/[\w.-]+|user\/[\w.-]+))\/live\/?(?:[?#].*)?$/i;
+function liveLinkOf(text) {
+  let t = String(text || '').trim();
+  if (t && !/^https?:/i.test(t)) t = 'https://' + t;
+  const m = YT_LIVE_PAGE.exec(t);
+  return m ? `https://www.youtube.com/${m[1]}/live` : '';
+}
+
+// a channel's live page → a short name until its own name is known: @handle, or the channel's ID
+function channelLabel(url) { const m = /youtube\.com\/(?:channel\/|c\/|user\/)?([^/?#]+)\/live/i.exec(String(url || '')); return m ? decodeURIComponent(m[1]) : 'YouTube live'; }
+
 // is `child` the same as or inside `parent` (both absolute)?
 function isInside(child, parent) {
   const rel = path.relative(path.resolve(parent), path.resolve(child));
@@ -58,4 +71,4 @@ function withTimeout(p, ms, fallback) {
   return Promise.race([p, new Promise((resolve) => { t = setTimeout(() => resolve(fallback), ms); })]).finally(() => clearTimeout(t));
 }
 
-module.exports = { clamp, debounce, coll, fmtTime, folderName, relShow, relKey, isWin, safeName, plural, YT_WATCH, ytWatch, parseYouTube, isInside, withTimeout };
+module.exports = { clamp, debounce, coll, fmtTime, folderName, relShow, relKey, isWin, safeName, plural, YT_WATCH, ytWatch, parseYouTube, YT_LIVE_PAGE, liveLinkOf, channelLabel, isInside, withTimeout };

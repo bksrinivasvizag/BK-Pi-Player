@@ -167,14 +167,15 @@ class Library extends EventEmitter {
   folderSongs(f, key, deep) {
     return f.tracks.filter(t => { const rk = relKey(t); return rk === key || (deep && (!key || rk.startsWith(key + '/'))); });
   }
-  browse(root, key = '') {
+  // deep: the files of the sub-folders too (the Library Folders list: a folder shows everything in it, like the audio player)
+  browse(root, key = '', deep = false) {
     const f = this.find(root);
     const node = f && f.tree && (key ? findNode(f.tree, key) : f.tree);
     if (!node) return null;
     return {
       root, key, crumbs: [folderName(root), ...String(key).split('/').filter(Boolean)],
       subs: [...node.children.values()].sort((a, b) => coll.compare(a.name, b.name)).map(n => ({ name: n.name, key: n.key, count: n.count })),
-      songs: this.folderSongs(f, key, false).sort((a, b) => coll.compare(a.name, b.name)).slice(0, 3000),
+      songs: this.folderSongs(f, key, !!deep).sort((a, b) => coll.compare(a.name, b.name)).slice(0, 3000),
     };
   }
   list() { return this.folders.map(f => ({ root: f.path, name: folderName(f.path), count: f.tracks.length, enabled: f.enabled, missing: !!f.missing, scanning: !!f.scanning })); }

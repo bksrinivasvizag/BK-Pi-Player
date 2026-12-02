@@ -27,7 +27,7 @@ function tvStartV(t, def) {
   let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
   return h.toString(36);
 }
-const loadTv = loader(async () => { const r = await q('tv', {}, true); if (r.ok) { TV = r; renderVolume(); renderTv(); } });
+const loadTv = loader(async () => { if (!(feat('video') || feat('display'))) return; const r = await q('tv', {}, true); if (r.ok) { TV = r; renderVolume(); renderTv(); } });
 const tvSrc = (name, mtime, prev = true) => `/api/tvimg?k=${encodeURIComponent(KEY)}&name=${encodeURIComponent(name)}${prev ? '&prev=1' : ''}&v=${Math.round(mtime || 0)}`;
 const tvDay = (date, long) => { const [y, m, d] = date.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString([], long ? { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' } : { weekday: 'short', day: 'numeric', month: 'short' }); };
 const tvDmy = (date) => date.split('-').reverse().join('-');
@@ -40,11 +40,12 @@ function renderTv() {
   const a0 = document.activeElement;
   const typing = a0 && ['tvStartText', 'tvYtLink', 'tvStartSecsOwn', 'tvKeepDays', 'tvSlideSecsOwn'].includes(a0.id) ? { id: a0.id, value: a0.value, s: a0.selectionStart, e: a0.selectionEnd } : null;
   if (!$('#settingsModal').hidden) {
-    drawTv(t, $('#tvBox'), 'common');                                // Settings › TV screen — common
     drawTvStart(t, $('#tvStartBox'));                               // Settings › Start screen
     tvStartSection(t.enabled);
   }
   if (modeScreen()) drawTv(t, $('#modeBox'), ROUTE);              // the mode's own screen (Pictures, Videos, YouTube link, Slideshow)
+  // the Video player's screen has the same Screen panel (the screen settings are no longer in Settings)
+  const ps = $('#playerScreenBox'); if (ps && ROUTE === 'player') ps.innerHTML = tvScreenPanel(t);
   if (typeof renderHome === 'function') renderHome();
   const a = typing && document.getElementById(typing.id);
   if (a) { a.value = typing.value; a.focus(); try { a.setSelectionRange(typing.s, typing.e); } catch {} }
@@ -268,7 +269,24 @@ function drawTv(t, box, view = 'common') {
     box.innerHTML = power + screenBlock + soundBlock + `<div class="sub tv-stats" id="tvStats" title="How the TV’s own player is doing (every 5 seconds while this section is open)">${esc(tvStatsText(tvStatsLast))}</div>`;
     return;
   }
-  box.innerHTML = (here ? nowBlock : notHere) + lib;
+  box.innerHTML = tvScreenPanel(t) + (here ? nowBlock : notHere) + lib;
+}
+// ---- the Screen panel at the top of every TV mode's screen (and the Video player's): switch the TV screen on / off, the HDMI
+// port, the picture size, horizontal / vertical, the sound card, volume and mute — folded, with the current choice in one line
+let tvScreenOpen = false;
+function tvScreenSummary(t) {
+  if (!t.enabled) return 'The TV screen is off — nothing plays on the HDMI port';
+  const r = +t.rotate, vertical = r === 90 || r === 270;
+  const port = t.port === 'auto' ? 'HDMI: automatic' : ((t.ports || []).find(p => p.id === t.port) || { label: t.port }).label;
+  const fit = { fit: 'Fit', fill: 'Fill', stretch: 'Stretch' }[t.fit] || 'Fit';
+  const sound = t.sound === 'off' ? 'no sound' : t.mute ? 'muted' : `sound ${+t.volume}%`;
+  return [vertical ? `Vertical (top on the ${r === 90 ? 'right' : 'left'})` : r === 180 ? 'Horizontal, upside down' : 'Horizontal', fit, port, sound].join(' · ');
+}
+function tvScreenPanel(t) {
+  const tmp = document.createElement('div');
+  drawTv(t, tmp, 'common');                                         // (the controls, as they were in Settings)
+  return `<details class="tv-screen-panel"${tvScreenOpen ? ' open' : ''}><summary><b>Screen</b><span class="sub">${esc(tvScreenSummary(t))}</span></summary>
+    <div class="tv-screen-body">${tmp.innerHTML}</div></details>`;
 }
 // ---- how the TV's own player is doing: the picture, the decoder, frames dropped, the cache, its share of the Pi —
 // asked every 5 seconds, only while Settings › TV screen is open
@@ -288,8 +306,8 @@ function tvStatsText(s) {
   return parts.join(' · ');
 }
 async function tvStatsPoll() {
-  const sec = document.querySelector('#settingsModal .set-sec[data-sec="TV screen — common"]');
-  if ($('#settingsModal').hidden || !sec || !sec.classList.contains('open') || !TV || !TV.enabled) { tvStatsLast = null; return; }
+  // only while a Screen panel is open (on a mode's screen or the Video player's)
+  if (!document.querySelector('.tv-screen-panel[open]') || !TV || !TV.enabled) { tvStatsLast = null; return; }
   const r = await q('tvStats', {}, true);
   tvStatsLast = r && r.ok ? r : null;
   const el = $('#tvStats'); if (el) el.textContent = tvStatsText(tvStatsLast);
@@ -315,8 +333,14 @@ function drawTvStart(t, box) {
   const secsOwn = tvSecsOwn || !START_PRESETS.includes(+t.startSecs);
   const secsLabel = (s) => (s < 60 ? `${s} seconds` : s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s / 60} minute${s > 60 ? 's' : ''}`);
   const shows = t.startShow || 'screen';
+  // when the Pi is switched on: the last played mode, or always one mode (the ones this profile has)
+  const BOOT = { queue: 'Video player', pictures: 'Pictures', videos: 'Videos (loop)', youtube: 'YouTube link', slideshow: 'Slideshow' };
+  const bootModes = (t.modes || ST.tvModes || Object.keys(BOOT)).filter(m => BOOT[m]);
+  const boot = t.bootMode || 'last';
   box.innerHTML = `
     ${t.enabled ? '' : '<div class="set-note tv-auto">The TV screen is off — turn it on under <b>TV screen</b>. These settings are kept for when it is on.</div>'}
+    <label class="set-row">When the Pi is switched on <select id="tvBootMode">${opt([['last', 'Last played mode — what was on before'], ...bootModes.map(m => [m, `Default mode: ${BOOT[m]}`])], boot)}</select></label>
+    <div class="set-note">${boot === 'last' ? 'The TV comes back to the mode it had. In the <b>Video player</b> the video that was playing plays on from where it was, after the start screen.' : `The TV always starts in <b>${esc(BOOT[boot] || boot)}</b>, after the start screen — whatever was on before.`}</div>
     <div class="set-row tv-keep"><label class="check"><input type="checkbox" id="tvStartOn"${t.startOn ? ' checked' : ''}> Show it for</label>
       <select id="tvStartSecs">${opt([...START_PRESETS.map(s => [s, secsLabel(s)]), ['custom', 'Seconds of my own…']], secsOwn ? 'custom' : t.startSecs)}</select>
       ${secsOwn ? `<span class="tv-keep-own"><input type="number" id="tvStartSecsOwn" min="5" max="900" step="1" value="${+t.startSecs || 60}"> seconds <button id="tvStartSecsSave"${tvSecsOwn && !START_PRESETS.includes(+t.startSecs) ? '' : ' class="primary"'}>Save</button></span>` : ''}</div>
@@ -372,7 +396,7 @@ function tvPick(date, many, kind = '') {
 $('#tvFiles').addEventListener('change', (e) => { const files = [...(e.target.files || [])]; if (files.length) tvUpload(files, tvUpDate, tvUpKind); });
 async function tvSet(x) { await q('tvSet', x); loadTv(); }
 // the same controls in Settings › TV screen and Settings › Start screen
-const tvListen = (ev, fn) => ['#tvBox', '#tvStartBox', '#modeBox'].forEach((s) => { const el = $(s); if (el) el.addEventListener(ev, fn); });
+const tvListen = (ev, fn) => ['#tvStartBox', '#modeBox', '#playerScreenBox'].forEach((s) => { const el = $(s); if (el) el.addEventListener(ev, fn); });
 tvListen('change', (e) => {
   const id = e.target.id;
   if (id === 'tvOn') tvSet({ enabled: e.target.checked });
@@ -398,6 +422,7 @@ tvListen('change', (e) => {
     else { tvSecsOwn = false; tvSet({ startSecs: +e.target.value }); }
   }
   else if (id === 'tvStartQr') tvSet({ startQr: e.target.value });
+  else if (id === 'tvBootMode') tvSet({ bootMode: e.target.value });
   else if (id === 'tvStartPath') tvSet({ startPath: e.target.checked });
 });
 tvListen('keydown', (e) => {
@@ -413,6 +438,9 @@ tvListen('input', (e) => {
   const b = $('#tvStartSave'); if (b) b.classList.toggle('primary', tvTextDraft !== (TV && TV.startText || ''));
 });
 tvListen('click', async (e) => {
+  // the Screen panel folded open / closed: remembered (the screen is drawn again when the TV changes)
+  const sm = e.target.closest('.tv-screen-panel > summary');
+  if (sm) { tvScreenOpen = !sm.parentElement.open; setTimeout(tvStatsPoll, 300); return; }
   const b = e.target.closest('button'); if (!b || !TV) return;
   // whatever would put this mode (or the start screen) on the TV asks first when something else is on it (modes.js: ensureMode)
   if (b.closest('#modeBox') && modeScreen()) {

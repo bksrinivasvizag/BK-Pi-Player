@@ -38,6 +38,11 @@ class VideoPlayer extends EventEmitter {
     this.seq = 0; this.startAt = 0; this.pos = 0; this.dur = 0;
     this.playedIds = new Set();
     this.picTimer = null; this.posTimer = null; this.qv = 1;
+    // the Library's lists (like the audio player): Favourites, Recently played, Most played — cfg "vh"
+    const h = this.cfg.get('vh', {}) || {};
+    this.H = { favs: Array.isArray(h.favs) ? h.favs.filter(x => x && x.path) : [], recent: Array.isArray(h.recent) ? h.recent.filter(x => x && x.path) : [],
+      counts: h.counts && typeof h.counts === 'object' ? h.counts : {} };
+    this.hv = 1;
     this.tv.queue = this;
     this.tv.on('finished', () => this.ended(this.seq));
     this.tv.on('opened', (seq) => this.opened(seq));
@@ -67,6 +72,43 @@ class VideoPlayer extends EventEmitter {
     if (ch) this.changed(false);
   }
   cur() { return this.index >= 0 ? this.S.queue[this.index] || null : null; }
+
+  // ---- the Library's lists: Favourites, Recently played (newest first), Most played ----
+  static itemOf(e) { return { path: String(e.path), kind: e.kind === 'url' ? 'url' : e.kind === 'picture' ? 'picture' : 'video', name: String(e.name || '').slice(0, 200) }; }
+  saveHistory() { this.hv++; this.cfg.set({ vh: this.H }); this.emit('change'); }
+  remember(e) {
+    const it = VideoPlayer.itemOf(e), now = Date.now();
+    this.H.recent = [{ ...it, at: now }, ...this.H.recent.filter(x => x.path !== it.path)].slice(0, 100);
+    const c = this.H.counts[it.path] || { n: 0 };
+    this.H.counts[it.path] = { ...it, n: (c.n || 0) + 1, last: now };
+    const keys = Object.keys(this.H.counts);
+    if (keys.length > 500) { keys.sort((a, b) => (this.H.counts[a].last || 0) - (this.H.counts[b].last || 0)); for (const k of keys.slice(0, keys.length - 500)) delete this.H.counts[k]; }
+    this.saveHistory();
+  }
+  isFav(p) { return this.H.favs.some(x => x.path === p); }
+  setFav(e, on) {
+    const it = VideoPlayer.itemOf(e), was = this.isFav(it.path);
+    if (on === undefined) on = !was;
+    if (on === was) return on;
+    this.H.favs = on ? [...this.H.favs, it] : this.H.favs.filter(x => x.path !== it.path);
+    this.saveHistory();
+    return on;
+  }
+  history(name) {
+    if (name === 'favs') return this.H.favs.slice();
+    if (name === 'recent') return this.H.recent.slice();
+    if (name === 'most') return Object.values(this.H.counts).filter(x => x && x.path && x.n > 0).sort((a, b) => b.n - a.n || (b.last || 0) - (a.last || 0)).slice(0, 100);
+    return [];
+  }
+  forget(name, paths) {
+    const drop = new Set((Array.isArray(paths) ? paths : []).map(String)), all = !paths;
+    if (name === 'favs') this.H.favs = all ? [] : this.H.favs.filter(x => !drop.has(x.path));
+    else if (name === 'recent') this.H.recent = all ? [] : this.H.recent.filter(x => !drop.has(x.path));
+    else if (name === 'most') { if (all) this.H.counts = {}; else for (const p of drop) delete this.H.counts[p]; }
+    else return false;
+    this.saveHistory();
+    return true;
+  }
   // a message for every open page (and the answer of the request that caused it)
   toast(msg, error = false) { this.lastToast = String(msg || ''); this.emit('toast', { msg: this.lastToast, error: !!error }); }
   said(fallback = '') { return { ok: true, msg: this.lastToast || fallback }; }
@@ -74,8 +116,38 @@ class VideoPlayer extends EventEmitter {
   start() {
     this.posTimer = setInterval(() => this.pollPosition().catch(() => {}), 1000);
     this.posTimer.unref?.();
+    if (this.resumeOnBoot) this.resumeAtBoot();
   }
-  close() { clearTimeout(this.picTimer); clearInterval(this.posTimer); }
+  close() { clearTimeout(this.picTimer); clearInterval(this.posTimer); clearInterval(this.resumeTimer); }
+
+  // ---- the last played mode after power-on (Settings › TV screen › When the Pi is switched on) ----
+  // what plays now is kept (cfg "vresume": the item and its place, every 15 s while a video plays); Stop / Pause / the
+  // end of the queue clear it. Switched on again with "Last played mode" in the Video player: after the start screen,
+  // that item plays on from its place.
+  keepResume(force = false) {
+    const e = this.cur(), on = this.playing && !this.paused && !this.black && e;
+    const r = on ? { id: e.id, pos: e.kind === 'video' ? Math.max(0, Math.round(this.pos || 0)) : 0 } : null;
+    const was = this.cfg.get('vresume', null);
+    if (!force && JSON.stringify(r) === JSON.stringify(was)) return;
+    if (!force && r && was && r.id === was.id && Math.abs(r.pos - was.pos) < 15) return;
+    this.cfg.set({ vresume: r });
+  }
+  resumeAtBoot() {
+    const r = this.cfg.get('vresume', null), o = this.tv.opts();
+    if (!r || o.bootMode !== 'last' || !o.enabled || o.mode !== 'queue' || this.tv.uptime() >= 300) return;
+    const i = this.S.queue.findIndex(e => e.id === r.id);
+    if (i < 0) return;
+    let tries = 0;
+    this.resumeTimer = setInterval(() => {
+      if (++tries > 900 || this.playing) return clearInterval(this.resumeTimer);       // (15 minutes at most; something was played meanwhile)
+      if (this.tv.starting()) return;                                                 // after the start screen
+      clearInterval(this.resumeTimer);
+      if (!this.active() || this.S.queue[i] !== this.S.queue.find(e => e.id === r.id)) return;
+      this.log(`video: switched on — the last played: “${this.S.queue[i].name}”${r.pos ? ` from ${Math.floor(r.pos / 60)}:${String(r.pos % 60).padStart(2, '0')}` : ''}`);
+      this.play(i, r.pos).catch((e) => this.log(`video: ${e.message}`));
+    }, this.resumeTick || 1000);
+    this.resumeTimer.unref?.();
+  }
 
   // ---- what Tv shows ----
   current() {
@@ -86,7 +158,7 @@ class VideoPlayer extends EventEmitter {
     return { file: e.path, name: e.name, kind: e.kind === 'url' ? 'url' : e.kind, seq: this.seq, start: this.startAt, speed: this.S.speed, paused: this.paused,
       loop: this.S.loop === 'one' && e.kind === 'video' };
   }
-  changed(save = true) { this.qv++; if (save) this.save(); this.emit('change'); }
+  changed(save = true) { this.qv++; if (save) this.save(); this.keepResume(); this.emit('change'); }
   save() {
     this.cfg.set({ vq: { queue: this.S.queue.filter(e => !e.wait).map(e => ({ id: e.id, kind: e.kind, path: e.path, name: e.name, start: e.start, ...(e.yt ? { yt: e.yt } : {}), ...(e.d ? { d: e.d } : {}) })), index: this.index,
       loop: this.S.loop, shuffle: this.S.shuffle, stopAfter: this.S.stopAfter, removePlayed: this.S.removePlayed, clearAtEnd: this.S.clearAtEnd, picSecs: this.S.picSecs, speed: this.S.speed } });
@@ -95,7 +167,8 @@ class VideoPlayer extends EventEmitter {
     const e = this.cur();
     return { active: this.active(), playing: this.playing, paused: this.paused, black: this.black, index: this.index, curId: e ? e.id : '', kind: e ? e.kind : '',
       pos: Math.round(this.pos * 10) / 10, dur: Math.round(this.dur * 10) / 10, speed: this.S.speed, loop: this.S.loop, shuffle: this.S.shuffle, stopAfter: this.S.stopAfter,
-      removePlayed: this.S.removePlayed, clearAtEnd: this.S.clearAtEnd, picSecs: this.S.picSecs, qv: this.qv, count: this.S.queue.length };
+      removePlayed: this.S.removePlayed, clearAtEnd: this.S.clearAtEnd, picSecs: this.S.picSecs, qv: this.qv, count: this.S.queue.length,
+      fav: e ? this.isFav(e.path) : false, hv: this.hv };
   }
   list() {
     return { ok: true, qv: this.qv, index: this.index, items: this.S.queue.map(e => ({ ...e, dur: e.kind === 'video' && !e.wait ? this.durations.get(e.path) || 0 : e.d || 0 })) };
@@ -106,7 +179,7 @@ class VideoPlayer extends EventEmitter {
     if (this.active()) return;
     await this.tv.set({ enabled: true, mode: 'queue' });
   }
-  async play(i) {
+  async play(i, from = 0) {
     const e = this.S.queue[i];
     if (!e) return false;
     if (e.wait) { this.toast(`“${e.name}” is still being saved (${e.pct || 0}%)`, true); return false; }
@@ -114,8 +187,9 @@ class VideoPlayer extends EventEmitter {
     this.tv.endStart();
     clearTimeout(this.picTimer);
     this.index = i; this.playing = true; this.paused = false; this.black = false;
-    this.startAt = e.start || 0; this.pos = this.startAt; this.dur = e.kind === 'video' ? this.durations.get(e.path) || 0 : 0;
+    this.startAt = e.kind === 'video' && from > 0 ? from : e.start || 0; this.pos = this.startAt; this.dur = e.kind === 'video' ? this.durations.get(e.path) || 0 : 0;
     this.seq++; this.playedIds.add(e.id);
+    this.remember(e);
     if (e.kind === 'video') this.durations.want([e.path]);
     this.changed();
     await this.tv.apply();
@@ -238,6 +312,7 @@ class VideoPlayer extends EventEmitter {
     if (!p) return;
     this.pos = p.pos;
     if (p.dur > 0) { this.dur = p.dur; if (e.kind === 'video') this.durations.set(e.path, p.dur); }
+    this.keepResume();          // (written every 15 s of the video)
   }
 
   // ---- the queue ----

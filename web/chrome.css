@@ -1,0 +1,91 @@
+/* The shared mode bar of BK (Pi) Player, on the audio player's page (/chrome.js adds it). Own class names (bkc-), own colours per theme:
+   nothing here touches the audio page except making room under the bar. */
+html.has-chrome { --chrome-h: 56px; }
+/* the audio page (#app is fixed to the window, and zoomed by Settings › Interface size): it starts under the bar */
+html.has-chrome #app { top: calc(var(--chrome-h) / var(--zoom, 1)); z-index: 2; }
+html.has-chrome body { padding-top: 0; }
+/* the Midnight colours (the default) — also for the windows (.bkc-modal: they were see-through without these) */
+.bkc-modal, .bkc-midnight { --bkc-bg: #0b0d12; --bkc-fg: #e7e9ee; --bkc-muted: #8a92a6; --bkc-accent: #9d86ff; --bkc-chip: #1e2230; --bkc-border: #232735; --bkc-on: #fff; --bkc-panel: #171a23; }
+.bkc-bar { --bkc-bg: #0b0d12; --bkc-fg: #e7e9ee; --bkc-muted: #8a92a6; --bkc-accent: #9d86ff; --bkc-chip: #1e2230; --bkc-border: #232735; --bkc-on: #fff; --bkc-panel: #171a23;
+  position: fixed; top: 0; left: 0; right: 0; z-index: 1; height: var(--chrome-h); box-sizing: border-box; display: flex; align-items: center; gap: 6px;
+  padding: 0 10px; padding-top: env(safe-area-inset-top); background: var(--bkc-bg); border-bottom: 1px solid var(--bkc-border); overflow-x: auto; scrollbar-width: thin;
+  font: 600 14px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; justify-content: safe center; -webkit-tap-highlight-color: transparent; }
+.bkc-midnight { }
+.bkc-studio { --bkc-bg: #111; --bkc-fg: #ddd; --bkc-muted: #8c8c8c; --bkc-accent: #f5a623; --bkc-chip: #2d2d2d; --bkc-border: #363636; --bkc-on: #111; --bkc-panel: #242424; }
+.bkc-serene { --bkc-bg: #eef2fc; --bkc-fg: #1f2433; --bkc-muted: #6b7385; --bkc-accent: #4f6bff; --bkc-chip: #fff; --bkc-border: #d9e0f2; --bkc-on: #fff; --bkc-panel: #fff; }
+.bkc-serene-dark { --bkc-bg: #161a2b; --bkc-fg: #e9ecf6; --bkc-muted: #9aa1b8; --bkc-accent: #7d93ff; --bkc-chip: #2c3150; --bkc-border: #2a3050; --bkc-on: #fff; --bkc-panel: #20243a; }
+.bkc-bar button { flex: none; position: relative; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--bkc-border);
+  background: var(--bkc-chip); color: var(--bkc-muted); font: inherit; white-space: nowrap; cursor: pointer; }
+.bkc-bar button:hover { color: var(--bkc-fg); }
+.bkc-bar button:focus-visible { outline: 2px solid var(--bkc-accent); outline-offset: 2px; }
+.bkc-bar button svg { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.bkc-bar button.on { background: var(--bkc-accent); border-color: var(--bkc-accent); color: var(--bkc-on); }
+.bkc-bar button.live:not(.on)::after { content: ""; position: absolute; right: 6px; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: #3ecf8e; }
+.bkc-bar .bkc-home { width: 44px; padding: 0; justify-content: center; color: var(--bkc-fg); margin-right: 4px; position: sticky; left: 0; z-index: 2; }
+.bkc-note { flex: none; color: #ff6b6b; font-weight: 500; padding: 0 8px; }
+/* "The TV is playing now" */
+.bkc-modal { position: fixed; inset: 0; z-index: 2147483000; display: flex; align-items: center; justify-content: center; padding: 12px; background: rgba(0, 0, 0, .55);
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.bkc-dialog { --bkc-bg: #171a23; box-sizing: border-box; width: 420px; max-width: 100%; padding: 18px; border-radius: 12px; background: var(--bkc-panel); color: var(--bkc-fg); border: 1px solid var(--bkc-border); box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
+.bkc-dialog h3 { margin: 0 0 12px; font-size: 16px; }
+.bkc-dialog .bkc-what { margin: 0 0 6px; font-weight: 600; }
+.bkc-dialog p { margin: 0 0 14px; }
+.bkc-dialog .bkc-btns { display: grid; gap: 10px; }
+.bkc-dialog button { min-height: 48px; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--bkc-border); background: var(--bkc-chip); color: var(--bkc-fg); font-weight: 600; font-size: 15px; line-height: 1.2; font-family: inherit; cursor: pointer; }
+.bkc-dialog button.bkc-primary { background: var(--bkc-accent); border-color: var(--bkc-accent); color: var(--bkc-on); }
+.bkc-dialog button:focus-visible { outline: 2px solid var(--bkc-accent); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .bkc-modal { align-items: flex-end; padding: 0; }
+  .bkc-dialog { width: 100%; border-radius: 16px 16px 0 0; padding-bottom: max(18px, env(safe-area-inset-bottom)); }
+  .bkc-bar { padding-left: 8px; padding-right: 8px; gap: 5px; }
+  .bkc-bar button { padding: 0 11px; }
+}
+
+.bkc-bar[hidden] { display: none; }
+
+/* What the profile switches off, hidden on the audio page (chrome.js sets the classes from /api/status):
+   Audio Player only — the HDMI screen is off: no TV screen / Start screen sections in its Settings, no TV Scheduler window;
+   Audio Player + Display — no YouTube feature: no YouTube-link tab in its TV screen section. */
+html.bkc-nodisplay #settingsModal .set-sec[data-sec="TV screen (HDMI)"],
+html.bkc-nodisplay #settingsModal .set-sec[data-sec="Start screen"],
+html.bkc-nodisplay #tvSchedModal { display: none !important; }
+html.bkc-noyt .tv-tab[data-tvmode="youtube"] { display: none !important; }
+
+/* Settings › What this Pi does, inside the audio page's Settings (chrome.js): four cards, the chosen one highlighted.
+   Uses the audio page's own theme colours. */
+.bkc-prof { display: grid; gap: 8px; margin: 8px 0 4px; }
+.bkc-pcard { display: grid; gap: 3px; text-align: left; width: 100%; min-height: 56px; padding: 10px 14px; border-radius: 10px; cursor: pointer;
+  background: var(--panel2, #141720); color: var(--text, #e7e9ee); border: 1px solid var(--border, #232735); font: inherit; }
+.bkc-pcard b { font-size: 15px; }
+.bkc-pcard small { color: var(--muted, #8a92a6); font-size: 12px; line-height: 1.35; }
+.bkc-pcard:hover { border-color: var(--accent, #9d86ff); }
+.bkc-pcard.on { border-color: var(--accent, #9d86ff); box-shadow: inset 0 0 0 1px var(--accent, #9d86ff); background: color-mix(in srgb, var(--accent, #9d86ff) 12%, var(--panel2, #141720)); }
+.bkc-pcard.on b::before { content: "✓ "; color: var(--accent, #9d86ff); }
+.bkc-pcard:focus-visible { outline: 2px solid var(--accent, #9d86ff); outline-offset: 2px; }
+/* the display modes of a "+ Display" card: chips under it — lit = used, grey = not used (tap to change) */
+.bkc-pchips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 4px 4px 14px; margin-top: -2px; }
+.bkc-pchips > span { font-size: 12px; color: var(--muted, #8a92a6); margin-right: 2px; }
+.bkc-pchip { min-height: 34px; padding: 4px 12px; border-radius: 999px; border: 1.5px solid var(--border, #232735); background: transparent;
+  color: var(--muted, #8a92a6); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.bkc-pchip:hover { border-color: var(--accent, #9d86ff); }
+.bkc-pchip.on { border-color: var(--accent, #9d86ff); background: color-mix(in srgb, var(--accent, #9d86ff) 22%, transparent); color: var(--text, #e7e9ee); }
+.bkc-pchip:focus-visible { outline: 2px solid var(--accent, #9d86ff); outline-offset: 2px; }
+
+/* "Switching to …" while the Pi changes what it does (chrome.js working()) */
+.bkc-working::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 10px; vertical-align: -2px; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent; animation: bkc-spin .8s linear infinite; }
+@keyframes bkc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .bkc-working::before { animation: none; } }
+
+/* Settings › YouTube on the audio page: one section for both players (chrome.js addYtSection) — the part headings */
+.bkc-ytpart { font-weight: 600; margin: 14px 0 4px; padding-top: 10px; border-top: 1px solid var(--border, #232735); }
+.bkc-ytpart .sub { font-weight: 400; color: var(--muted, #8a92a6); }
+.bkc-legal { color: #e0a800; }
+
+/* What this Pi does: the lock (a PIN for every change of the profile) and the PIN box */
+.bkc-plock { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 10px; font-size: .86rem; }
+.bkc-plock span { flex: 1 1 240px; }
+.bkc-plock button { min-height: 36px; padding: 4px 12px; border-radius: 8px; border: 1px solid var(--line, #333); background: var(--chip, transparent); color: inherit; font: inherit; cursor: pointer; }
+.bkc-dialog .bkc-pin { box-sizing: border-box; width: 100%; min-height: 48px; margin: 0 0 14px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--bkc-border);
+  background: var(--bkc-chip); color: var(--bkc-fg); font: inherit; font-size: 22px; letter-spacing: .3em; text-align: center; }
+.bkc-dialog .bkc-pin:focus { outline: 2px solid var(--bkc-accent); outline-offset: 1px; }

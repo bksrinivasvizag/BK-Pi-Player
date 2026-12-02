@@ -1,0 +1,337 @@
+/* BK Audio Player — phone / tablet remote */
+:root {
+  --bg: #0f1117; --card: #171a23; --card2: #1d2130; --line: #262b3b; --text: #e7e9ee; --muted: #8a92a6;
+  --accent: #7c5cff; --accent2: #ff5c9a; --on: #7c5cff; --danger: #e5534b; --chip: #232838; --chip-on-text: #fff;
+  --play-bg: #ffffff; --play-fg: #0f1117; --fs: 1;
+  color-scheme: dark;
+}
+body.light {
+  --bg: #f3f4f8; --card: #ffffff; --card2: #f5f6fb; --line: #e1e4ee; --text: #1b1e27; --muted: #667089;
+  --chip: #eceef5; --play-bg: #1b1e27; --play-fg: #ffffff;
+  color-scheme: light;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html { font-size: calc(16px * var(--fs)); }
+body { font-family: -apple-system, "Segoe UI", Roboto, "Noto Sans Telugu", "Noto Sans", sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: none; background: none; }
+svg { width: 1.3em; height: 1.3em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
+[hidden] { display: none !important; }
+
+/* ---- top bar */
+.top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 14px 10px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.logo { width: 24px; height: 24px; border-radius: 6px; }
+.brand { font-weight: 700; font-size: .95rem; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the player's own name (Settings › This Pi › Name): which player this phone controls */
+.pname { flex: 0 1 auto; min-width: 0; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent);
+  font-size: .72rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pname[hidden] { display: none; }
+/* a phone: the logo and the player's name (which player this is) — not "BK Audio Player" as well */
+@media (max-width: 480px) {
+  .top-left:has(.pname:not([hidden])) .brand { display: none; }
+  .pname { font-size: .85rem; padding: 2px 10px; flex: 0 1 auto; }
+}
+.top-left { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.top-right { display: flex; align-items: center; gap: 10px; }
+.conn { width: 10px; height: 10px; border-radius: 50%; background: #3ccf7a; box-shadow: 0 0 0 3px color-mix(in srgb, #3ccf7a 25%, transparent); }
+.conn.off { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 25%, transparent); }
+.iconbtn { width: 40px; height: 40px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; color: var(--text); background: var(--chip); flex: none; }
+.banner { background: var(--danger); color: #fff; text-align: center; padding: 8px; font-size: .9rem; }
+
+/* ---- layout: phone = one section at a time; tablet = now playing left, sections right */
+.layout { padding: 14px 14px calc(84px + env(safe-area-inset-bottom)); max-width: 1200px; margin: 0 auto; }
+.view { display: none; }
+.view.active { display: block; }
+.tabs { display: none; }
+@media (min-width: 740px) {
+  /* landscape / tablet: the section buttons sit in the top bar (centred); the sections box and the player box
+     stand side by side, the same size, filling the screen height (player on the right; Customize can put it on the left).
+     Lists scroll inside their own box. */
+  .top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .top-right { justify-self: end; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 16px; padding: 14px;
+    height: calc(100vh - var(--toph, 61px)); height: calc(100dvh - var(--toph, 61px)); }
+  .view.now { display: flex !important; flex-direction: column; grid-column: 2; grid-row: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+  body:not(.tight) .view.now::before, body:not(.tight) .view.now::after { content: ''; flex: 1 1 0; }   /* controls in the middle of the box */
+  .panes { grid-column: 1; grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .panes > .view.active { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; position: relative; }
+  .panes > .view > * { flex: none; }
+  .panes > .view > .list { flex: 1 1 auto; min-height: 140px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; margin-right: 6px; }
+  .panes > .view > .list::-webkit-scrollbar { display: none; }
+  .panes > .view > .list > * { flex-shrink: 0; }
+  body.player-left .view.now { grid-column: 1; }
+  body.player-left .panes { grid-column: 2; }
+  .tabs { display: flex; gap: 6px; justify-content: center; }
+  .tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 10px; background: var(--chip); color: var(--muted); font-weight: 600; font-size: .9rem; white-space: nowrap; }
+  .tabs button svg { width: 1.1em; height: 1.1em; }
+  .tabs button.on { background: var(--accent); color: #fff; }
+  .bottom { display: none !important; }
+  .view[data-view="more"] { display: none !important; }
+}
+@media (min-width: 740px) and (max-width: 1099px) {
+  body.names .tabs button span { display: none; }   /* not enough room in the top bar for the names */
+}
+/* ---- scroll bar that always shows beside a list in its box (iPad / phones hide their own until you scroll) */
+.vbar { position: absolute; right: 4px; width: 12px; z-index: 2; touch-action: none; }
+.vthumb { position: absolute; left: 3px; right: 3px; top: 0; min-height: 36px; border-radius: 4px; background: color-mix(in srgb, var(--muted) 55%, transparent); touch-action: none; cursor: grab; }
+.vthumb::after { content: ''; position: absolute; inset: -4px -8px; }
+.vthumb.drag { background: var(--accent); }
+.panes > .view, .view.now { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 16px; }
+
+/* ---- bottom navigation (phone) */
+.bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; background: var(--card); border-top: 1px solid var(--line); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
+.bottom button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px; border-radius: 10px; color: var(--muted); font-size: .7rem; font-weight: 600; }
+.bottom button svg { width: 1.45em; height: 1.45em; }
+.bottom button.on { color: var(--accent); }
+
+/* ---- now playing */
+.np-title { font-size: 1.25rem; font-weight: 700; line-height: 1.3; word-break: break-word; min-height: 1.6em; }
+.np-title.small { font-size: 1.05rem; }
+.np-sub { font-size: .85rem; color: var(--muted); margin-top: 4px; min-height: 1.2em; word-break: break-word; }
+.seek { width: 100%; margin: 18px 0 4px; }
+input[type=range] { -webkit-appearance: none; appearance: none; height: 30px; background: transparent; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--accent), var(--accent2)) 0 / var(--p, 0%) 100% no-repeat, var(--line); }
+input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--line); }
+input[type=range]::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff; margin-top: -7px; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: #fff; border: none; }
+.times { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.transport { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 16px 0 6px; }
+.transport button { display: inline-flex; align-items: center; justify-content: center; border-radius: 16px; background: var(--chip); color: var(--text); }
+.transport .t-sm { width: 52px; height: 52px; font-size: .78rem; font-weight: 700; flex-direction: column; }
+.transport .t-sm svg { width: 1.9em; height: 1.9em; }
+.transport .t-md { width: 62px; height: 62px; }
+.transport .t-md svg { width: 1.7em; height: 1.7em; }
+.transport .t-lg { width: 82px; height: 82px; border-radius: 50%; background: var(--play-bg); color: var(--play-fg); }
+.transport .t-lg svg { width: 2.1em; height: 2.1em; }
+.transport.small { gap: 8px; }
+.transport.small .t-md { width: 54px; height: 54px; }
+.transport.small .t-sm { width: 46px; height: 46px; }
+.transport button.on { background: var(--accent); color: #fff; }
+.transport button:active, .chip:active, .btn:active, .bottom button:active { transform: scale(.96); }
+.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 10px 14px; min-height: 42px; border-radius: 12px; background: var(--chip); color: var(--text); font-size: .88rem; font-weight: 600; }
+.chip.on { background: var(--on); color: var(--chip-on-text); }
+.chip svg { width: 1.05em; height: 1.05em; }
+.volrow { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+.volrow input { flex: 1; }
+.volnum { width: 2.6em; text-align: right; font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.next { font-size: .85rem; color: var(--muted); margin-top: 14px; text-align: center; word-break: break-word; }
+.cue-mini { display: flex; width: 100%; align-items: center; gap: 8px; margin-top: 14px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 16%, var(--card2)); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); text-align: left; font-size: .85rem; }
+.cue-mini #cueMiniName { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cue-mini-t { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---- fields */
+.field { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; font-size: .85rem; color: var(--muted); }
+.field.inline { flex-direction: row; align-items: center; justify-content: center; gap: 10px; }
+select, input[type=search], input:not([type]), textarea { background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; color: var(--text); font-size: .95rem; width: 100%; outline: none; min-width: 0; }
+.field.inline select { width: auto; }
+select:focus, input:focus, textarea:focus { border-color: var(--accent); }
+textarea { resize: vertical; }
+.switch { display: flex; align-items: center; gap: 12px; margin-top: 16px; font-size: .95rem; }
+.switch input { width: 22px; height: 22px; accent-color: var(--accent); }
+.big-time { font-size: 2.2rem; font-weight: 700; text-align: center; margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
+.hint { color: var(--muted); font-size: .82rem; margin-top: 12px; line-height: 1.5; }
+
+/* ---- lists */
+.pane-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.pane-head h2 { font-size: 1.1rem; }
+.muted { color: var(--muted); font-size: .85rem; }
+.grow { flex: 1; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 14px; border-radius: 10px; background: var(--chip); color: var(--text); font-weight: 600; font-size: .9rem; }
+.btn.small { padding: 7px 10px; font-size: .8rem; }
+.btn.primary { background: var(--accent); color: #fff; }
+.btn.danger { color: var(--danger); }
+.btn.wide { width: 100%; margin-top: 12px; }
+.btn:disabled { opacity: .5; }
+.link { color: var(--accent); font-size: .85rem; font-weight: 600; padding: 2px 4px; }
+.list { display: flex; flex-direction: column; }
+.row { display: flex; align-items: center; gap: 10px; padding: 10px 6px; border-bottom: 1px solid var(--line); min-height: 56px; cursor: pointer; }
+.row:last-child { border-bottom: none; }
+.row:active { background: var(--card2); }
+.row .num { width: 2.2em; text-align: right; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; flex: none; }
+.row .num svg { width: 1.1em; height: 1.1em; margin-left: auto; color: var(--accent); }
+.row .ico { width: 34px; height: 34px; border-radius: 9px; background: var(--chip); display: flex; align-items: center; justify-content: center; color: var(--accent); flex: none; }
+.row .t { flex: 1; min-width: 0; }
+.row .name { font-size: .95rem; word-break: break-word; }
+.row .sub { font-size: .78rem; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .dur { font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.row .dots { width: 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
+.row.cur { background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 10px; }
+.row.cur .name { font-weight: 700; color: var(--accent); }
+.row.off { opacity: .5; }
+.row .rbtn { padding: 8px 10px; border-radius: 9px; background: var(--chip); font-size: .8rem; font-weight: 600; flex: none; }
+.empty { color: var(--muted); text-align: center; padding: 28px 10px; font-size: .9rem; line-height: 1.6; }
+.empty .btn { margin-top: 14px; }
+.search { position: relative; display: flex; gap: 6px; }
+.search input { padding-right: 46px; }
+.search .iconbtn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; background: none; color: var(--muted); }
+.seg { display: flex; gap: 4px; background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 4px; margin-top: 12px; overflow-x: auto; }
+.seg button { flex: 1; padding: 9px 8px; border-radius: 9px; font-size: .82rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.seg button.on { background: var(--accent); color: #fff; }
+.crumbs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 12px; font-size: .82rem; }
+.crumbs button { color: var(--accent); font-weight: 600; padding: 4px 2px; }
+.crumbs span { color: var(--muted); padding: 4px 0; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.row-actions:empty { display: none; }
+.inline-form { display: flex; gap: 8px; }
+.inline-form .btn { flex: none; }
+.cue-card { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--card2); border: 1px solid var(--line); font-size: .88rem; color: #e5534b; font-weight: 600; margin-bottom: 12px; }
+.cue-card.missing { border-color: var(--danger); }
+.cue-card #cueCardName { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+.tile { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 10px; border-radius: 14px; background: var(--chip); font-weight: 600; font-size: .9rem; }
+.tile svg { width: 1.8em; height: 1.8em; color: var(--accent); }
+.i-stop, .i-fade, .i-cue { display: inline-flex; }
+
+/* ---- sheets (song actions, customize) */
+.sheet { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; justify-content: center; }
+.sheet-box { width: 100%; max-width: 560px; max-height: 88vh; overflow-y: auto; background: var(--card); border-radius: 20px 20px 0 0; padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); }
+@media (min-width: 740px) { .sheet { align-items: center; } .sheet-box { border-radius: 20px; } }
+.sheet-title { font-weight: 700; padding: 6px 6px 10px; word-break: break-word; }
+.sheet-sub { color: var(--muted); font-size: .8rem; font-weight: 400; padding: 4px 0 0; }
+.sheet-body { display: flex; flex-direction: column; gap: 4px; }
+.sheet-btn { display: flex; align-items: center; gap: 12px; padding: 13px 12px; border-radius: 12px; background: var(--card2); text-align: left; font-size: .95rem; }
+.sheet-btn svg { color: var(--accent); }
+.sheet-btn.danger, .sheet-btn.danger svg { color: var(--danger); }
+.sheet-cancel { width: 100%; margin-top: 10px; padding: 13px; border-radius: 12px; background: var(--chip); font-weight: 600; }
+.cust-box h3 { font-size: 1.05rem; margin: 4px 6px 2px; }
+.cust-box h4 { font-size: .75rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 16px 6px 6px; }
+.cust-box .note { color: var(--muted); font-size: .8rem; margin: 2px 6px 6px; }
+.cust-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px; }
+.cust-grid label { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 10px; background: var(--card2); font-size: .9rem; }
+.cust-grid input { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
+.cust-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 2px; }
+.gone { position: fixed; inset: 0; z-index: 80; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 30px; text-align: center; line-height: 1.6; }
+.gone h3 { margin-bottom: 10px; }
+.toast { position: fixed; left: 50%; bottom: calc(90px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px); max-width: calc(100% - 28px); background: #2b3043; color: #fff; padding: 10px 16px; border-radius: 12px; font-size: .88rem; box-shadow: 0 6px 20px rgba(0,0,0,.35); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 90; text-align: center; }
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.bad { background: var(--danger); }
+@media (min-width: 740px) { .toast { bottom: 24px; } }
+
+/* ---- portrait "player + queue together" on the Now screen.
+   Player at the bottom (default): the queue on top, the player held at the bottom of the screen just above the menu bar.
+   Player on top: the player held under the top bar, the queue below it. */
+@media (max-width: 739px) {
+  body.combo.on-now .panes > .view[data-view="queue"] { display: block; margin-top: 14px; }
+  body.combo.on-now .view.now { position: sticky; z-index: 5; max-height: 62vh; max-height: 62dvh; overflow-y: auto; overscroll-behavior: contain; }
+  /* player on top: held right under the top bar, full width */
+  body.combo.on-now.dock-top .view.now { top: var(--toph, 61px); margin: -14px -14px 0; border-radius: 0 0 18px 18px; border-top: none; box-shadow: 0 10px 28px rgba(0,0,0,.45); }
+  /* player at the bottom: held right on the menu bar, full width; the queue scrolls above it */
+  body.combo.on-now:not(.dock-top) .layout { display: flex; flex-direction: column; padding-bottom: var(--navh, 66px);
+    min-height: calc(100vh - var(--toph, 61px)); min-height: calc(100dvh - var(--toph, 61px)); }
+  body.combo.on-now:not(.dock-top) .panes { order: 1; flex: 1 0 auto; }
+  body.combo.on-now:not(.dock-top) .panes > .view[data-view="queue"] { margin-top: 0; margin-bottom: 14px; }
+  body.combo.on-now:not(.dock-top) .view.now { order: 2; bottom: var(--navh, 66px); margin: 0 -14px; border-radius: 18px 18px 0 0; border-bottom: none; box-shadow: 0 -10px 28px rgba(0,0,0,.45); }
+  body.light.combo.on-now .view.now { box-shadow: 0 0 24px rgba(0,0,0,.16); }
+}
+/* ---- tight player (the queue on the same screen, or a short landscape screen): so more of the queue shows
+   and nothing needs scrolling — buttons on one line, speed beside the volume, smaller transport */
+body.tight .view.now { display: flex !important; flex-direction: row; flex-wrap: wrap; align-items: center; align-content: flex-start; align-content: safe center; padding: 10px 16px 8px; }
+body.tight .view.now > * { flex: 0 0 100%; min-width: 0; }
+body.tight .view.now > .volrow { flex: 1 1 60%; }
+body.tight .view.now > .opt-speed { flex: 0 0 auto; margin: 8px 0 0 10px; }
+body.tight .view.now > .opt-speed > span { display: none; }
+body.tight .view.now > .opt-speed select { padding: 7px 10px; }
+body.tight .view.now .transport .t-lg { width: 56px; height: 56px; }
+body.tight .view.now .transport .t-md { width: 46px; height: 46px; }
+body.tight .view.now .transport .t-sm { width: 42px; height: 42px; }
+body.tight:not(.names) .view.now .chips.ctl { flex-wrap: nowrap; gap: 4px; }
+body.tight:not(.names) .view.now .chips.ctl .chip { flex: 0 1 40px; width: auto; min-width: 0; height: 38px; min-height: 0; border-radius: 11px; }
+body.tight .view.now .np-title, body.tight .view.now .next { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.tight .view.now .next { margin-top: 4px; font-size: .8rem; }
+/* ---- compact player (portrait with the queue under it, or a short landscape screen) */
+body.compact-player .view.now { padding: 12px 14px; }
+body.compact-player .np-title { font-size: 1.05rem; min-height: 0; }
+body.compact-player .np-sub { font-size: .78rem; margin-top: 2px; }
+body.compact-player .seek { margin: 8px 0 0; }
+body.compact-player .transport { gap: 8px; margin: 8px 0 4px; }
+body.compact-player .transport .t-lg { width: 62px; height: 62px; }
+body.compact-player .transport .t-lg svg { width: 1.7em; height: 1.7em; }
+body.compact-player .transport .t-md { width: 50px; height: 50px; }
+body.compact-player .transport .t-sm { width: 44px; height: 44px; }
+body.compact-player .transport .t-sm svg { width: 1.6em; height: 1.6em; }
+body.compact-player .chips { gap: 6px; margin-top: 6px; }
+body.compact-player:not(.names) .chips.ctl .chip { width: 42px; height: 42px; border-radius: 12px; }
+body.compact-player .chips.ctl .chip svg { width: 1.25em; height: 1.25em; }
+body.compact-player .volrow { margin-top: 8px; }
+body.compact-player .field.inline { margin-top: 6px; }
+body.compact-player .next { margin-top: 6px; }
+body.compact-player .cue-mini { margin-top: 8px; padding: 8px 10px; }
+
+/* ---- icons only (default); Customize → "Show button names" adds the words */
+.chips.ctl .chip svg { width: 1.45em; height: 1.45em; }
+body:not(.names) .chip .lbl, body:not(.names) .bottom button span, body:not(.names) .tabs button span { display: none; }
+body:not(.names) .chips.ctl .chip { width: 52px; height: 52px; padding: 0; justify-content: center; border-radius: 14px; }
+body:not(.names) .bottom button { padding: 10px 2px; }
+body:not(.names) .bottom button svg { width: 1.6em; height: 1.6em; }
+body:not(.names) .tabs button { padding: 8px 12px; }
+body:not(.names) .tabs button svg { width: 1.35em; height: 1.35em; }
+body.names .chips.ctl .chip svg { width: 1.1em; height: 1.1em; }
+
+/* ---- parts switched off in Customize */
+body.hide-jump .opt-jump, body.hide-stopfade .opt-stopfade, body.hide-loopAll .opt-loopAll, body.hide-loopOne .opt-loopOne,
+body.hide-shuffle .opt-shuffle, body.hide-stopEach .opt-stopEach, body.hide-removePlayed .opt-removePlayed, body.hide-clearEnd .opt-clearEnd,
+body.hide-volume .opt-volume, body.hide-speed .opt-speed, body.hide-next .opt-next, body.hide-cueMini .opt-cueMini { display: none !important; }
+/* pre-listen turned off on the player */
+body.cue-off .cue-field, body.cue-off #cueMini { display: none !important; }
+
+/* ---- a phone plays through the Pi over Bluetooth */
+.bt-now { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 10px 12px; border-radius: 12px; font-size: .85rem; line-height: 1.4;
+  background: color-mix(in srgb, #2F80ED 16%, var(--card2)); border: 1px solid color-mix(in srgb, #2F80ED 55%, transparent); }
+.bt-now[hidden] { display: none; }
+.bt-now .t { flex: 1; min-width: 0; }
+.bt-now .i-bt svg { width: 1.3em; height: 1.3em; color: #2F80ED; }
+.bt-now .btn { flex: none; }
+
+/* ---- no internet time: set the Pi's clock from this phone */
+.banner.clock { background: #b7791f; display: flex; flex-direction: column; gap: 6px; align-items: center; padding: 8px 12px; line-height: 1.4; }
+.banner.clock .clock-btns { display: flex; gap: 8px; }
+.banner.clock .btn { background: rgba(255,255,255,.2); color: #fff; }
+.banner.clock .btn.primary { background: #fff; color: #7a4a00; }
+.banner[hidden] { display: none; }
+
+/* ---- the remote key, typed (a link or QR code without it) */
+.key-form { display: flex; gap: 8px; margin: 16px auto 0; max-width: 320px; }
+.key-form input { flex: 1; text-align: center; font-size: 1.05rem; }
+.key-bad { color: var(--danger); font-weight: 600; margin-top: 10px; }
+.key-bad[hidden] { display: none; }
+
+/* ---- TV screen (the picture on the TV at the Pi's HDMI port) */
+.tv-now { display: flex; gap: 12px; align-items: center; }
+.tv-now .t { flex: 1; min-width: 0; }
+.tv-pic { flex: none; width: 128px; aspect-ratio: 16 / 9; border-radius: 10px; background: #000 center / contain no-repeat; border: 1px solid var(--line); }
+.tv-pic.tall { width: 72px; aspect-ratio: 9 / 16; }
+.tv-err { color: var(--danger); font-size: .82rem; margin-top: 4px; }
+.tv-err[hidden] { display: none; }
+.tv-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.tv-btns .chip { justify-content: center; text-align: center; }
+.tv-btns .chip.on { background: var(--accent); color: #fff; }
+.tv-btns .chip[data-tv="custom"] { grid-column: span 2; }
+.tv-pick { margin-top: 14px; }
+.tv-pick[hidden] { display: none; }
+.tv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.tv-grid button { display: flex; flex-direction: column; gap: 4px; padding: 4px; border-radius: 10px; background: var(--card2); border: 2px solid transparent; font-size: .72rem; color: var(--muted); text-align: center; min-width: 0; }
+.tv-grid button.on { border-color: var(--accent); color: var(--text); }
+.tv-grid img { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; border-radius: 7px; }
+.tv-grid span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-grid .yt-mark { display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; background: #b31217; color: #fff; border-radius: 7px; font-style: normal; font-weight: 600; }
+/* the sound of videos / YouTube: mute; why there is none now */
+.tv-sound { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.tv-sound[hidden] { display: none; }
+.tv-sound .chip.on { background: #b8860b; color: #fff; }
+.tv-sound .muted { font-size: .78rem; color: #e0a800; }
+/* the TV Scheduler's time on now (set in the full page) */
+.tv-sched { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding: 8px 10px; border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent); font-size: .85rem; }
+.tv-sched[hidden] { display: none; }
+.tv-sched span { flex: 1 1 180px; min-width: 0; }
+.tv-yt-add { display: flex; gap: 8px; margin: 0 0 10px; }
+.tv-yt-add[hidden] { display: none; }
+.tv-yt-add input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line, #333); background: var(--card2); color: var(--text); font: inherit; }
+
+/* ---- Raspberry Pi: link to the full page (desktop design) */
+a.iconbtn, a.tile { text-decoration: none; color: var(--text); }
+a.tile svg { color: var(--accent); }
+.full-link { background: none; color: var(--muted); }
+.full-a { color: var(--accent); font-weight: 600; }

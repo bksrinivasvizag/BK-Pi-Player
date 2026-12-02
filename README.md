@@ -1,12 +1,41 @@
-# BK Video Player (PI)
+# BK (Pi) Player
 
-A video player with no screen of its own. A **Raspberry Pi** plays videos and pictures on the **TV on its HDMI port**
-(mpv draws straight on the port — no desktop needed), and you control everything from a browser on the same network:
-a phone, a tablet or a PC. It is built from two parts of the BK players:
+One app for a **Raspberry Pi** with two players in it (one of them active at a time — see below), controlled from a browser on the same network (a phone, a tablet
+or a PC):
 
-- the **queue, library and YouTube** of the desktop **BK Video Player**, and
-- the **headless Pi build** of the **BK Audio Player** — its web server, remote key, NAS and pendrive handling, network
-  settings, and its whole **TV screen (HDMI)** part.
+- the **Audio Player** — the headless BK Audio Player: a music queue and library, playlists, YouTube music, sleep timer,
+  scheduler, Bluetooth speakers and phones, backup to the NAS (see [The audio player](#the-audio-player)), and
+- the **Video player** — the queue, library and YouTube of the desktop BK Video Player, shown on the **TV on the HDMI
+  port** (mpv draws straight on the port — no desktop needed), together with the TV screen's pictures, videos (loop),
+  YouTube link and slideshow.
+
+One install, **one port (8081), one remote key**, one set of network / Wi-Fi / pendrive / NAS settings, one TV screen.
+
+## What this Pi does (Settings › What this Pi does)
+
+Four **profiles** decide which parts run. The audio player and the video player never run together (they would fight over
+the sound output): you switch between them here, in **Settings › What this Pi does**. They are enforced by the server (a part that is off is not even started, and
+its requests are refused); the pages only show what is on. Stored in the settings as `profile`; the default is **Video player + Display** (what an
+already installed video player does — the audio player is opt-in, so upgrading switches nothing on or off). An older stored
+value that no longer exists (such as `all`) also gives the default.
+
+| Profile | Audio player | Video player | TV (HDMI) modes |
+|---|---|---|---|
+| **Audio Player** (`audio`) | yes | off | none — nothing on the HDMI port |
+| **Video player** (`video`) | off | yes | the queue only |
+| **Audio Player + Display** (`audio+display`) | yes | off | pictures, videos (loop), slideshow |
+| **Video player + Display** (`video+display`) | off | yes | queue, pictures, videos, YouTube link, slideshow |
+
+The audio player's own YouTube (music from links) works whenever the audio player is on. Switching a profile is live:
+the audio player's sound engines, scheduler, Bluetooth and backup start or stop at once, the queue's player starts or
+stops, and a TV mode the new profile does not have is changed to the first one it has (`audio` turns the HDMI screen
+off; it comes back with the next profile that has a screen). With only one thing available (`audio`, `video`) the
+Home screen opens it straight away. (In `audio+display` the slideshow's own music and the audio player's music can
+play at the same time: the TV's sound mutes itself while a song plays on the same sound card.)
+
+Where things are: the new pages at `/` (Home, Video player, TV screen, Settings) and `/phone/`; the **audio
+player's own page** — kept as it was — at **`/audio/`**, its phone remote at `/audio/phone/`, its requests at
+`/audio/api/…`. Same key.
 
 ## What it does
 
@@ -42,12 +71,31 @@ a phone, a tablet or a PC. It is built from two parts of the BK players:
 - **This Pi:** Wi-Fi and wired network (automatic or fixed address, with the automatic way back if the new address
   cannot be reached), time zone and country, the clock (set from the phone when there is no internet), updates,
   restart, reboot and shut down.
-- **Remote key:** `videopi` the first time. Settings › Phone and tablet: type your own (4–20 letters or numbers) or
-  make a random one. Links use the Pi's address (IP), e.g. `http://192.168.1.50:8081/?k=videopi`.
+- **Remote key:** `bkpi` the first time. Settings › Phone and tablet: type your own (4–20 letters or numbers) or
+  make a random one. Links use the Pi's address (IP), e.g. `http://192.168.1.50:8081/?k=bkpi`.
 
-Not in this version (they are in the audio player): Bluetooth, the scheduler, backup to the NAS, saved playlists
-(the queue can be exported as `/api/queue.m3u8`), and the Bitfocus Companion module (the simple web commands below
-still work with Companion's generic HTTP module).
+The video player has no Bluetooth, scheduler, NAS backup or saved playlists — those belong to the audio player (below).
+The Bitfocus Companion module is for the audio player; the simple web commands below work with Companion's generic HTTP
+module.
+
+## The audio player
+
+The BK Audio Player's own page, at `/audio/` (open it from the Home screen's "Audio player" tile): a queue with drag and
+drop, library folders on the Pi / pendrives / NAS, playlists (saved in the app or as .m3u8 files), favourites, YouTube
+music (stream, download or save as MP3), a pre-listen output, fade / gap / transitions, sleep timer, the **Scheduler** (play
+at set times, also scheduled YouTube lives), **Bluetooth** (speakers and headphones as sound cards; phones play through the
+Pi), **backup** to a NAS (settings daily, a full SD card image weekly), sound-card choice, the TV screen's settings (shared
+with the video player: one HDMI screen) and the phone remote. What changed in the merge:
+
+- its settings are kept in the same `config.json` under `audio.<name>` keys (the TV, the remote key, the NAS list and
+  the clock are shared, so changing them in either place changes both); its own files are in
+  `/var/lib/bk-video-player/audio/` (durations, playlists, pending downloads); the YouTube tool (yt-dlp) is downloaded once
+  and shared;
+- its music library defaults to **`/srv/pi-audio`** (made by the installer; the video player's is `/srv/pi-video`);
+- the TV screen's folders are one set, in `/srv/pi-video/TV`; the TV's sound can use the audio player's sound cards;
+- the page's own source files are unchanged (`audio/web`, `audio/phone`); the server rewrites their addresses to the
+  `/audio/` prefix while serving them and adds the shared mode bar (`/chrome.js`, `/chrome.css`; a small
+  "⌂ BK (Pi) Player" link is the fallback if they do not load).
 
 ## What you need
 
@@ -61,17 +109,18 @@ still work with Companion's generic HTTP module).
 See **[INSTALL.md](INSTALL.md)** for the step by step. On the Pi, once a release is published:
 
 ```bash
-curl -fsSL https://github.com/bksrinivasvizag/BK-Video-Player-Pi-Releases/releases/latest/download/install.sh | sudo bash
+curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
 Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-video-player-pi-1.0.0.tar.gz`.
-Options: `--port 8081`, `--uninstall`. It can run beside the BK Audio Player on one Pi (own port 8081, own folders,
-own service), but both would then want the same HDMI port — turn the audio player's TV screen off in its Settings.
+Options: `--port 8081`, `--uninstall`. The audio player is part of the app (no second install, no second port). The
+installer also sets up Bluetooth sound (BlueALSA, a pairing agent) — it stays off until turned on in Settings › Bluetooth.
 
 | Where | What |
 |---|---|
 | `/opt/bk-video-player/current` | the player (older versions kept in `versions/`) |
 | `/var/lib/bk-video-player` | settings, queue, thumbnails, the YouTube tool |
+| `/srv/pi-audio` | the audio player's music library (uploads, `YouTube/`, `Scheduled/`) |
 | `/srv/pi-video` | "Videos on the Pi" (uploads go here; `YouTube/` for downloads; `TV/` for the TV screen's own pictures and videos) |
 | `/media/bk/<label>` | pendrives |
 | `/mnt/bk-nas/<name>` | NAS shares |
@@ -89,7 +138,7 @@ On the Pi: `bk-player link` · `status` · `logs` · `restart`.
 
 ```powershell
 npm install
-npm run dev        # the player with a pretend screen: http://localhost:8081/?k=videopi (key in .dev-data/config.json)
+npm run dev        # the player with a pretend screen: http://localhost:8081/?k=bkpi (key in .dev-data/config.json)
 npm test           # automated tests (pretend screen)
 node deploy/make-release.js   # dist/: bk-video-player-pi-<version>.tar.gz, install.sh, SHA256SUMS
 ```
@@ -101,6 +150,10 @@ to use a window instead of the Pi's DRM output).
 
 | Folder | What |
 |---|---|
+| `server/profiles.js` | the four profiles (what each switches on) |
+| `server/audio-mount.js`, `server/audio-cfg.js` | the audio player built around the shared TV / System / Storage, mounted at `/audio/`; its `audio.<key>` settings |
+| `server/audio/` | the audio player's own server code (player, scheduler, Bluetooth, playlists, backup, library, YouTube, requests) |
+| `audio/web/`, `audio/phone/` | the audio player's page and phone remote (as they were) |
 | `server/vplayer.js` | the queue and play modes |
 | `server/tv.js`, `server/engine/screen.js`, `server/tvstart.js` | the TV screen: the HDMI port, mpv, the four modes, the start screen |
 | `server/youtube.js` | the YouTube tool (yt-dlp): resolve, download |

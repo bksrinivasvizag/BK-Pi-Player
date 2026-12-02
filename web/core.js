@@ -1,4 +1,4 @@
-/* BK Video Player (PI) — the page in a browser (PC, tablet, phone).
+/* BK (Pi) Player — the page in a browser (PC, tablet, phone).
    The pictures and videos play on the TV on the Pi's HDMI port (server/ + mpv). This page holds no player at all:
    every button sends a request to the Pi (see API.md) and everything shown comes from the Pi — the live state over
    /api/events, the lists over /api/q/*.
@@ -249,6 +249,8 @@ const S = {
   if (typeof p.remoteNet === 'string') S.remoteNet = p.remoteNet;
   if (['end', 'next'].includes(p.ytWhere)) S.ytWhere = p.ytWhere;
   if (['stream', 'download'].includes(p.ytMode)) S.ytMode = p.ytMode;
+  if (p.libView && typeof p.libView === 'object') S.libView = p.libView;     // the Library's chosen folder / list
+  if (p.split && typeof p.split === 'object') S.split = p.split;             // the Video player's block sizes (split.js)
 })();
 function saveNow() { try { localStorage.setItem(PREF_LS, JSON.stringify(S)); } catch {} }
 const save = debounce(saveNow, 300);
@@ -271,7 +273,7 @@ function applyTheme(t) {
 // ================= WHAT THE PI SAYS =================
 let ST = { q: {}, tv: null };   // the live state: { q, sv, lv, tv, clockWait, netPending }
 let stAt = 0;                   // performance.now() when it came
-const seen = { qv: null, lv: null, sv: null };   // change counters already read
+const seen = { qv: null, lv: null, sv: null, hv: null };   // change counters already read (hv: Favourites / Recently / Most played)
 let connected = false, es = null, reconnectTimer = null, startedAt = Date.now();
 
 // ================= WINDOWS INSIDE THE PAGE (dialogs) =================
@@ -307,7 +309,8 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---- are you sure? ----
-function confirmBox({ message, detail = '', ok = 'OK', cancel = 'Cancel', danger = false, title = 'BK Video Player (PI)' }) {
+// the heading: the player's own title on the Video player page, "BK (Pi) Player" on Home, Settings and the TV modes
+function confirmBox({ message, detail = '', ok = 'OK', cancel = 'Cancel', danger = false, title = (typeof ROUTE !== 'undefined' && ROUTE === 'player' ? 'BK Video Player' : 'BK (Pi) Player') }) {
   return new Promise((resolve) => {
     const m = $('#confirmModal');
     closeModal(m);
@@ -325,13 +328,15 @@ function confirmBox({ message, detail = '', ok = 'OK', cancel = 'Cancel', danger
   });
 }
 // ---- a question with one text box (a start point) → the text, or null ----
-function askBox({ title, message = '', value = '', ok = 'OK', placeholder = '' }) {
+// (pin: a PIN — dots, the number keys on a phone, 8 digits at most)
+function askBox({ title, message = '', value = '', ok = 'OK', placeholder = '', pin = false }) {
   return new Promise((resolve) => {
     const m = $('#askModal');
     closeModal(m);
     $('#askTitle').textContent = title;
     $('#askMsg').textContent = message; $('#askMsg').hidden = !message;
     const inp = $('#askInput'); inp.value = value; inp.placeholder = placeholder;
+    inp.type = pin ? 'password' : 'text'; inp.inputMode = pin ? 'numeric' : ''; inp.maxLength = pin ? 8 : 524288;
     $('#askOk').textContent = ok;
     let answer = null;
     const done = () => { answer = inp.value; closeModal(m); };
@@ -383,8 +388,17 @@ function setConn(ok) {
   // a short moment while the page opens is not "lost"
   $('#connBar').hidden = ok || keyIsGone || Date.now() - startedAt < 2500;
 }
+// a page left, or put in the background, lets go of its live updates (and takes them again when it is shown): a browser
+// keeps only 6 connections to one server — pages kept for the Back button and background tabs holding theirs made the
+// next page wait for a free one (it looked frozen, mostly on phones)
+let livePaused = false;
+function pauseLive() { if (livePaused || keyIsGone) return; livePaused = true; clearTimeout(reconnectTimer); const s = es; es = null; try { s && s.close(); } catch {} }
+function resumeLive() { if (!livePaused) return; livePaused = false; connect(); }
+window.addEventListener('pagehide', pauseLive);
+window.addEventListener('pageshow', (e) => { if (e.persisted) resumeLive(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseLive(); else resumeLive(); });
 function connect() {
-  if (keyIsGone) return;
+  if (keyIsGone || livePaused) return;
   clearTimeout(reconnectTimer);
   try { es && es.close(); } catch {}
   if (!window.EventSource) { poll(); return; }
@@ -429,12 +443,17 @@ setInterval(() => { if (!connected) setConn(false); }, 1000);
 
 // everything shown follows the Pi's state; a list is read again when its change counter moved
 let appVersion = '';
+// what the profile has on (everything, until the Pi has said)
+const feat = (k) => !ST.features || ST.features[k] !== false;
 function onState(s) {
   if (!s || typeof s !== 'object') return;
   const prev = ST;
   ST = { ...s, q: s.q || {}, tv: s.tv || null }; stAt = performance.now();
-  if (ST.q.qv !== seen.qv) loadQueue();
-  if (ST.lv !== seen.lv) loadLibrary();
+  if (profSig(ST) !== profSeen) { profSeen = profSig(ST); profileChanged(); }
+  if (ST.name !== prev.name && typeof showName === 'function') showName();
+  if (ST.q.qv !== seen.qv && feat('video')) loadQueue();
+  if (ST.lv !== seen.lv && feat('video')) loadLibrary();
+  else if (ST.q.hv !== undefined && ST.q.hv !== seen.hv && feat('video')) loadColls();
   if (ST.sv !== seen.sv) { if (!$('#settingsModal').hidden) loadStorage(); else seen.sv = ST.sv; }
   renderPlayer(prev.q || {});
   renderQueueState(prev.q || {});

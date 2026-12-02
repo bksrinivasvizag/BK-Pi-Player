@@ -195,6 +195,7 @@ progress { width: 100%; height: 6px; margin-top: 4px; accent-color: var(--accent
 .home-h { font-size: 1.2rem; margin-bottom: 4px; }
 #homeTiles { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
 .tile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tile-grid > .mode-tile:last-child:nth-child(odd) { grid-column: 1 / -1; flex-direction: row; align-items: center; min-height: 104px; }
 .mode-tile { position: relative; display: flex; align-items: center; gap: 12px; text-align: left; padding: 14px; min-height: 96px; border-radius: var(--radius); background: var(--card2); border: 2px solid var(--line); min-width: 0; }
 .mode-tile:active { transform: scale(.98); }
 .mode-tile.wide { min-height: 104px; }

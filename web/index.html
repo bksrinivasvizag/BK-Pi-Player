@@ -6,20 +6,20 @@
 <meta name="theme-color" content="#0b0d12">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="BK Video Player (PI)">
+<meta name="apple-mobile-web-app-title" content="BK (Pi) Player">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://i.ytimg.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'">
-<title>BK Video Player (PI)</title>
+<title>BK (Pi) Player</title>
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<!-- BK Video Player (PI) on a Raspberry Pi: the videos and pictures play on the TV on the Pi's HDMI port;
+<!-- BK (Pi) Player on a Raspberry Pi: the videos and pictures play on the TV on the Pi's HDMI port;
      this page only shows what the Pi says and sends what you do to it (see API.md). -->
 <div id="app" class="theme-midnight">
 
   <header class="toolbar">
-    <div class="brand" id="tbBrand"><img src="/icon.png" alt="" class="brand-logo" width="28" height="28"><span class="brand-name">BK Video Player (PI)</span></div>
+    <div class="brand" id="tbBrand"><img src="/icon.png" alt="" class="brand-logo" width="28" height="28"><span class="brand-name">BK (Pi) Player</span><span class="brand-pi" id="tbName" hidden title="This player’s name — change it in Settings › This Pi"></span></div>
     <span class="tv-dot" id="tvDot" data-st="unknown" role="status" title="TV"><i></i><span id="tvDotText">TV</span></span>
     <button id="updateBtn" class="update-pill" hidden></button>
     <label class="theme-pick" title="Change the look of the player">
@@ -48,9 +48,9 @@
   <div class="strip browse-strip" id="browseBar" hidden role="status"><i data-icon="tv"></i><span id="browseText"></span><button type="button" id="browseBack">Back to it</button></div>
 
   <!-- HOME: choose how the TV screen works -->
-  <main class="page home" id="homeView">
+  <main class="page home" id="homeView" hidden>
     <div class="home-inner">
-      <h1 class="home-lead">Choose how the TV screen works</h1>
+      <h1 class="home-lead">Choose how the Pi works</h1>
       <div id="homeTiles"></div>
     </div>
   </main>
@@ -60,104 +60,69 @@
     <div class="card dlg-body mode-card"><div id="modeBox" class="bk-box tv-box mode-box"><div class="sub">Reading…</div></div></div>
   </main>
 
-  <main class="page" id="page" hidden>
-    <!-- THE PLAYER -->
-    <section class="card player" id="player" aria-label="Player">
-      <div class="now">
-        <div class="now-thumb" id="nowThumb"></div>
-        <div class="now-text">
-          <div class="now-label" id="nowLabel">On the TV</div>
-          <h2 class="now-title" id="nowTitle">Connecting to the Pi…</h2>
-          <div class="now-sub" id="nowSub"></div>
-          <div class="now-err" id="nowErr" hidden></div>
-        </div>
-      </div>
-
-      <div class="seek-row">
-        <span id="curTime" class="time">0:00</span>
-        <input type="range" id="seek" class="range" min="0" max="1000" value="0" step="1" aria-label="Position in the video" disabled>
-        <span id="durTime" class="time">0:00</span>
-      </div>
-
-      <div class="ctl-row">
-        <div class="transport" role="group" aria-label="Playing">
-          <button id="prevBtn" class="icon-btn big" type="button" title="Previous (P)" aria-label="Previous"><i data-icon="prev"></i></button>
-          <button id="playBtn" class="play" type="button" title="Play / pause (Space)" aria-label="Play"><i data-icon="play"></i></button>
-          <button id="nextBtn" class="icon-btn big" type="button" title="Next (N)" aria-label="Next"><i data-icon="next"></i></button>
-          <button id="stopBtn" class="icon-btn big" type="button" title="Stop" aria-label="Stop"><i data-icon="stop"></i></button>
-        </div>
-        <div class="side-ctl">
-          <button id="blackBtn" class="pill-btn toggle" type="button" title="Black screen — the TV goes dark and the video waits (B)" aria-pressed="false"><i data-icon="black"></i><span>Black</span></button>
-          <label class="speed" title="Playing speed"><i data-icon="speed"></i>
-            <select id="speedSel" aria-label="Speed">
-              <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option>
-              <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
-            </select>
-          </label>
-          <div class="vol-g">
-            <button id="muteBtn" class="icon-btn big" type="button" title="Mute (M)" aria-label="Mute" aria-pressed="false"><i data-icon="vol"></i></button>
-            <input type="range" id="volume" class="range vol" min="0" max="100" value="100" aria-label="TV volume">
-            <span id="volN" class="vol-n">100%</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="modes" role="group" aria-label="Play modes">
-        <button id="loopBtn" class="mode-btn toggle" type="button" title="Repeat: off, the whole queue, or one video" aria-pressed="false"><i data-icon="repeat"></i><span>Repeat off</span></button>
-        <button id="shuffleBtn" class="mode-btn toggle" type="button" title="Play the queue in a random order" aria-pressed="false"><i data-icon="shuffle"></i><span>Shuffle</span></button>
-        <button id="stopAfterBtn" class="mode-btn toggle" type="button" title="Play one item, then stop — press play for the next" aria-pressed="false"><i data-icon="stopEach"></i><span>Stop after each</span></button>
-        <button id="removePlayedBtn" class="mode-btn toggle" type="button" title="Take each item out of the queue after it has played" aria-pressed="false"><i data-icon="removePlayed"></i><span>Remove played</span></button>
-        <button id="clearAtEndBtn" class="mode-btn toggle" type="button" title="Empty the queue when the last item has played" aria-pressed="false"><i data-icon="clearEnd"></i><span>Clear at end</span></button>
-        <label class="mode-secs" title="How long each picture shows on the TV"><i data-icon="picture"></i><span>Pictures show</span><input type="number" id="picSecs" min="1" max="3600" step="1" value="10" inputmode="numeric"><span>s</span></label>
-      </div>
-    </section>
-
-    <div class="columns">
-      <!-- THE LIBRARY: pictures of the videos and pictures -->
-      <section class="card library" id="library" aria-label="Library">
-        <div class="hdr">
-          <h3 class="hdr-title">Library</h3>
-          <div class="seg filter" id="mediaFilter" role="group" aria-label="Show">
-            <button type="button" data-mf="all">All</button><button type="button" data-mf="videos"><i data-icon="video"></i>Videos</button><button type="button" data-mf="pictures"><i data-icon="picture"></i>Pictures</button>
-          </div>
+  <!-- THE VIDEO PLAYER — the same layout as the audio player: Library folders + Videos (left), the queue + the player (right);
+       the three blocks are resized by dragging the bars between them (web/split.js) -->
+  <main class="page vsplit" id="page" hidden>
+    <!-- shown only while the library panel is hidden -->
+    <button type="button" class="lib-tab" id="libTab" title="Show the library panel (Ctrl+B)"><i data-icon="chev"></i><span>Library</span></button>
+    <section class="box left" id="leftBox" aria-label="Library">
+      <div class="pane folders-pane" id="foldersPane">
+        <div class="vhdr">
+          <button type="button" class="icon-btn small collapse-btn" data-collapse="folders" title="Fold away the library folders" aria-label="Fold away the library folders"><i data-icon="chev"></i></button>
+          <span class="vhdr-title">Library Folders</span>
           <div class="hdr-actions">
+            <button id="rescanBtn" class="icon-btn" type="button" title="Rescan all folders" aria-label="Rescan all folders"><i data-icon="refresh"></i></button>
             <button id="uploadBtn" class="icon-btn" type="button" title="Upload videos or pictures from this computer to the Pi" aria-label="Upload from this computer"><i data-icon="upload"></i></button>
-            <button id="libSelectBtn" class="icon-btn toggle" type="button" title="Select several" aria-label="Select several" aria-pressed="false" hidden><i data-icon="selectAll"></i></button>
+            <button id="addFolderBtn" class="text-btn" type="button" title="Add a folder on the Pi, a pendrive or a NAS to the library"><i data-icon="plus"></i><span>Add</span></button>
           </div>
+        </div>
+        <div class="vlist" id="folderList"></div>
+      </div>
+
+      <div class="splitter h" id="leftSplitter" title="Drag to resize"></div>
+
+      <div class="pane search-pane" id="library">
+        <div class="vhdr">
+          <button type="button" class="icon-btn small collapse-btn" data-collapse="results" title="Fold away the list" aria-label="Fold away the list"><i data-icon="chev"></i></button>
+          <span class="vhdr-title" id="resultsTitle">Videos</span>
+          <div class="hdr-actions">
+            <div class="media-filter" id="mediaFilter" role="group" aria-label="Show">
+              <button type="button" data-mf="all" title="Videos and pictures">All</button><button type="button" data-mf="videos" title="Only videos" aria-label="Only videos"><i data-icon="video"></i></button><button type="button" data-mf="pictures" title="Only pictures" aria-label="Only pictures"><i data-icon="picture"></i></button>
+            </div>
+            <button id="addAllBtn" class="text-btn" type="button" title="Add everything in the list to the queue" disabled><i data-icon="plus"></i><span>Add all</span></button>
+          </div>
+        </div>
+        <div class="vlist" id="resultsList"></div>
+        <div class="selbar" id="lSelBar" hidden>
+          <b id="lSelN">2 selected</b>
+          <button type="button" data-sa="end" title="Add them to the end of the queue (Enter)"><i data-icon="plus"></i><span>Add to queue</span></button>
+          <button type="button" data-sa="next" title="Add them right after the playing one"><i data-icon="playNext"></i><span>Play next</span></button>
+          <button type="button" data-sa="now" title="Play them now"><i data-icon="play"></i><span>Play now</span></button>
+          <button type="button" data-sa="done" class="sb-x" title="Clear the selection (Esc)" aria-label="Clear the selection"><i data-icon="x"></i></button>
         </div>
         <div class="search" id="searchBox">
           <i data-icon="search"></i>
-          <input id="searchInput" type="search" placeholder="Search videos and pictures…  ( / )" spellcheck="false" autocomplete="off" enterkeyhint="search" aria-label="Search the library">
+          <input id="searchInput" type="search" placeholder="Search videos and pictures in the library…  ( / )" spellcheck="false" autocomplete="off" enterkeyhint="search" aria-label="Search the library">
           <button id="searchClear" class="icon-btn small search-clear" type="button" title="Clear the search (Esc)" aria-label="Clear the search"><i data-icon="x"></i></button>
         </div>
-        <div class="crumb-row">
-          <nav class="crumbs" id="crumbs" aria-label="Folder"></nav>
-          <span class="sub" id="libCount"></span>
-          <button id="addAllBtn" class="text-btn" type="button" hidden><i data-icon="plus"></i><span>Add all</span></button>
-        </div>
-        <div class="tiles" id="tiles"></div>
-        <div class="selbar" id="lSelBar" hidden>
-          <b id="lSelN">Tap to select</b>
-          <button type="button" data-sa="end"><i data-icon="plus"></i><span>Add to queue</span></button>
-          <button type="button" data-sa="next"><i data-icon="playNext"></i><span>Play next</span></button>
-          <button type="button" data-sa="now"><i data-icon="play"></i><span>Play now</span></button>
-          <button type="button" data-sa="all" class="sb-plain"><span>All</span></button>
-          <button type="button" data-sa="done" class="sb-x" title="Done" aria-label="Done"><i data-icon="x"></i></button>
-        </div>
-      </section>
+      </div>
+    </section>
 
-      <!-- UP NEXT: the queue -->
-      <section class="card queue" id="queue" aria-label="Up next">
-        <div class="hdr">
-          <h3 class="hdr-title" id="queueTitle">Up next</h3>
-          <span class="sub q-count" id="queueCount"></span>
+    <div class="splitter v" id="mainSplitter" title="Drag to resize">
+      <button type="button" class="split-arrow" id="splitArrow" title="Hide the library panel (Ctrl+B)" aria-label="Hide the library panel"><i data-icon="chev"></i></button>
+    </div>
+
+    <section class="box right" id="rightBox">
+      <div class="pane queue-pane" id="queue" aria-label="Queue">
+        <div class="vhdr">
+          <span class="vhdr-title"><span id="queueTitle">Queue</span> <span class="q-count" id="queueCount"></span></span>
           <div class="hdr-actions">
             <button id="ytBtn" class="icon-btn yt-btn" type="button" title="Add from YouTube (Ctrl+Y)" aria-label="Add from YouTube"><i data-icon="yt"></i></button>
             <button id="qSelectBtn" class="icon-btn toggle" type="button" title="Select several" aria-label="Select several"><i data-icon="selectAll"></i></button>
             <button id="clearBtn" class="icon-btn" type="button" title="Clear the queue" aria-label="Clear the queue"><i data-icon="trash"></i></button>
           </div>
         </div>
-        <div class="qlist" id="queueList"></div>
+        <div class="vlist qlist" id="queueList"></div>
         <div class="selbar" id="qSelBar" hidden>
           <b id="qSelN">Tap to select</b>
           <button type="button" data-sa="next"><i data-icon="playNext"></i><span>Play next</span></button>
@@ -167,8 +132,64 @@
           <button type="button" data-sa="all" class="sb-plain"><span>All</span></button>
           <button type="button" data-sa="done" class="sb-x" title="Done" aria-label="Done"><i data-icon="check"></i></button>
         </div>
-      </section>
-    </div>
+      </div>
+
+      <!-- THE PLAYER: what the TV shows now -->
+      <div class="ctrl" id="player" aria-label="Player">
+        <div class="np">
+          <div class="np-art" id="nowThumb"></div>
+          <div class="np-text">
+            <div class="now-label" id="nowLabel" hidden>On the TV</div>
+            <div class="np-title" id="nowTitle">Connecting to the Pi…</div>
+            <div class="sub" id="nowSub"></div>
+            <div class="now-err" id="nowErr" hidden></div>
+          </div>
+          <button id="favBtn" class="icon-btn toggle fav-btn" type="button" title="Favourite (F)" aria-label="Favourite" aria-pressed="false" disabled><i data-icon="heart"></i></button>
+        </div>
+
+        <div class="seek-row">
+          <span id="curTime" class="time">0:00</span>
+          <input type="range" id="seek" class="range" min="0" max="1000" value="0" step="1" aria-label="Position in the video" disabled>
+          <span id="durTime" class="time">0:00</span>
+        </div>
+
+        <div class="btn-row">
+          <div class="group mode-g" role="group" aria-label="Play modes">
+            <button id="shuffleBtn" class="icon-btn toggle" type="button" title="Shuffle — play the queue in a random order" aria-label="Shuffle" aria-pressed="false"><i data-icon="shuffle"></i></button>
+            <button id="loopBtn" class="mode-btn toggle" type="button" title="Repeat: off, the whole queue, or one video" aria-pressed="false"><i data-icon="repeat"></i><span>Repeat off</span></button>
+            <button id="stopAfterBtn" class="icon-btn toggle" type="button" title="Stop after each — play one item, then stop" aria-label="Stop after each" aria-pressed="false"><i data-icon="stopEach"></i></button>
+            <button id="clearAtEndBtn" class="mode-btn toggle" type="button" title="Empty the queue when the last item has played" aria-pressed="false"><i data-icon="clearEnd"></i><span>Clear at end</span></button>
+            <button id="removePlayedBtn" class="mode-btn toggle" type="button" title="Take each item out of the queue after it has played" aria-pressed="false"><i data-icon="removePlayed"></i><span>Remove played</span></button>
+          </div>
+          <div class="group transport" role="group" aria-label="Playing">
+            <button id="prevBtn" class="icon-btn" type="button" title="Previous (P)" aria-label="Previous"><i data-icon="prev"></i></button>
+            <button id="stopBtn" class="icon-btn" type="button" title="Stop" aria-label="Stop"><i data-icon="stop"></i></button>
+            <button id="playBtn" class="play" type="button" title="Play / pause (Space)" aria-label="Play"><i data-icon="play"></i></button>
+            <button id="nextBtn" class="icon-btn" type="button" title="Next (N)" aria-label="Next"><i data-icon="next"></i></button>
+          </div>
+          <div class="group vol-g">
+            <button id="muteBtn" class="icon-btn" type="button" title="Mute (M)" aria-label="Mute" aria-pressed="false"><i data-icon="vol"></i></button>
+            <input type="range" id="volume" class="range vol" min="0" max="100" value="100" aria-label="TV volume">
+            <span id="volN" class="vol-n">100%</span>
+          </div>
+        </div>
+
+        <div class="out-row">
+          <button id="blackBtn" class="mode-btn toggle" type="button" title="Black screen — the TV goes dark and the video waits (B)" aria-pressed="false"><i data-icon="black"></i><span>Black</span></button>
+          <span class="out-sep"></span>
+          <label class="mini" title="Playing speed"><i data-icon="speed"></i>
+            <select id="speedSel" aria-label="Speed">
+              <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option>
+              <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+            </select>
+          </label>
+          <span class="out-sep"></span>
+          <label class="mini mode-secs" title="How long each picture shows on the TV"><i data-icon="picture"></i><span class="out-label">Pictures</span><input type="number" id="picSecs" min="1" max="3600" step="1" value="10" inputmode="numeric" aria-label="Seconds each picture shows"><span>s</span></label>
+        </div>
+        <!-- the TV screen settings (on / off, HDMI port, size, horizontal / vertical, sound): web/tv.js tvScreenPanel -->
+        <div id="playerScreenBox" class="bk-box tv-box player-screen"></div>
+      </div>
+    </section>
   </main>
 
   <input type="file" id="tvFiles" accept="image/jpeg,image/png,image/webp,image/bmp,image/gif,.jpg,.jpeg,.png,.webp,.bmp,.gif" multiple hidden>
@@ -178,6 +199,11 @@
     <div class="dialog settings-dialog" role="dialog" aria-modal="true" aria-label="Settings">
       <div class="dlg-hdr"><span>Settings</span><button class="icon-btn" data-close title="Close (Esc)" aria-label="Close"><i data-icon="x"></i></button></div>
       <div class="dlg-body">
+        <h4>What this Pi does</h4>
+        <div class="set-note flush">Choose which parts of BK (Pi) Player run on this Pi. Only what is on shows on the Home screen and in Settings.</div>
+        <div id="profileBox" class="prof-cards" role="radiogroup" aria-label="What this Pi does"><div class="sub">Reading…</div></div>
+        <div id="profLockBox" class="set-row prof-lock"></div>
+
         <h4>Theme</h4>
         <div class="theme-cards" id="themeCards">
           <button type="button" data-theme="midnight"><div class="sw sw-midnight"><b></b><b></b></div><span>Midnight</span><small>Modern dark</small></button>
@@ -186,10 +212,6 @@
           <button type="button" data-theme="serene-dark"><div class="sw sw-serene-dark"><b></b><b></b></div><span>Serene Dark</span><small>Soft dark</small></button>
         </div>
         <div class="set-note flush">The theme is kept in this browser only — every computer, tablet or phone can have its own.</div>
-
-        <h4>TV screen — common</h4>
-        <div class="set-note flush">What every mode shares: switch the TV screen on or off, the HDMI port, how the picture fits, turning the screen, and the TV’s sound. Choose what the TV shows (<b>Player</b>, <b>Pictures</b>, <b>Videos (loop)</b>, <b>YouTube link</b> or <b>Slideshow</b>) on the Home screen.</div>
-        <div id="tvBox" class="bk-box tv-box"><div class="sub">Reading…</div></div>
 
         <h4>Start screen</h4>
         <div class="set-note flush">Shown on the TV only when the Pi is switched on, for the time chosen — meanwhile the Pi gets the internet and sets its date and time, so the picture, video or YouTube link that follows is the right one. It is not shown again when a TV is plugged in later.</div>
@@ -206,17 +228,35 @@
         <div class="set-note flush">Uploads accept videos and pictures only. You can also drop files anywhere on the page.</div>
 
         <h4>YouTube</h4>
-        <div class="set-note flush">Press the YouTube button above the queue, <span class="mod">Ctrl</span>+Y, or just paste or drag a link anywhere on the page. Each video can be <b>streamed</b> (the TV plays it from YouTube — needs internet the whole time) or <b>downloaded</b> (saved as an MP4 on the Pi first, then it plays like any file).</div>
+        <div class="set-note flush">One section for both players. Press the YouTube button above the queue, <span class="mod">Ctrl</span>+Y, or just paste or drag a link anywhere on the page. Each video can be <b>streamed</b> (the TV plays it from YouTube — needs internet the whole time) or <b>downloaded</b> (saved as an MP4 on the Pi first, then it plays like any file).</div>
+
+        <div class="yt-part">Live channels <span class="sub">— one list for both players</span></div>
+        <div class="set-note flush">Kept by the channel’s live page — <b>youtube.com/channel/UC…/live</b> or <b>youtube.com/@name/live</b> — so they always play what the channel streams live now. The same list is in the library (<b>YouTube live</b>) of both players.</div>
+        <div id="ytChList" class="yt-ch-list"></div>
+        <form class="set-row inline yt-ch-add" id="ytChForm"><input id="ytChUrl" type="text" inputmode="url" placeholder="Channel’s live page: youtube.com/@name/live" spellcheck="false" autocomplete="off" aria-label="Channel’s live page"><input id="ytChName" type="text" placeholder="Name (optional)" maxlength="80" spellcheck="false" autocomplete="off" aria-label="Name"><button id="ytChAdd" type="submit">Add</button></form>
+
+        <div class="yt-part">Video player <span class="sub">— downloads (MP4)</span></div>
         <div class="pl-folder">
           <i data-icon="folder"></i>
           <div class="t"><div>Download folder on the Pi</div><div class="sub" id="ytFolderPath"></div></div>
-        </div>
-        <div class="set-row inline">
           <button id="ytFolderChoose" type="button" title="A folder on the Pi, a pendrive or a NAS">Choose folder…</button>
         </div>
-        <label class="set-row">Download quality
+        <label class="set-row">Quality
           <select id="ytQualitySet"><option value="2160">2160p (4K)</option><option value="1440">1440p</option><option value="1080">1080p (Full HD)</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option><option value="best">The best available</option></select>
         </label>
+
+        <div class="yt-part">Audio player <span class="sub">— saves (MP3)</span> <span class="sub" id="ytAudioOff" hidden>· used when the Pi is an audio player</span></div>
+        <div class="pl-folder">
+          <i data-icon="folder"></i>
+          <div class="t"><div>Save folder on the Pi</div><div class="sub" id="ytAudioFolderPath"></div></div>
+          <button id="ytAudioFolderChoose" type="button" title="A folder on the Pi, a pendrive or a NAS">Choose folder…</button>
+        </div>
+        <label class="set-row">Quality
+          <select id="ytAudioQualitySet"><option value="128">MP3 128 kbps (smaller files)</option><option value="192">MP3 192 kbps (recommended)</option><option value="256">MP3 256 kbps</option><option value="320">MP3 320 kbps</option><option value="original">Original sound — M4A, no conversion</option></select>
+        </label>
+        <div class="set-note flush" id="ytAudioMore" hidden>Copy to a NAS and “Add the save folder to the library” are in the audio player’s Settings › YouTube.</div>
+
+        <div class="yt-part">Both players</div>
         <div class="set-row">YouTube tool (yt-dlp): <span id="ytToolInfo" class="yt-tool"></span> <button id="ytUpdateBtn" class="link-btn" type="button">Update now</button></div>
         <div class="yt-status" id="ytJobsBox" hidden>
           <div class="yt-list-hdr">
@@ -228,7 +268,7 @@
         </div>
         <div class="set-note flush legal">Download only your own videos, or videos you have permission to download. Downloading may be against the rules of the video’s owner or of YouTube.</div>
 
-        <h4>Phone and tablet</h4>
+        <h4>Phone, tablet and Companion</h4>
         <div class="remote-info pi-remote" id="remoteInfo">
           <div class="set-row rq-key-row" id="remoteKeyView">Remote key: <b id="remoteKey" class="rkey"></b>
             <span class="rq-key-btns"><button type="button" id="remoteKeyEdit" title="Type a key of your own (4 to 20 letters or numbers)">Type my own key</button><button type="button" id="remoteNewKey" title="Make a random key">New random key</button></span></div>
@@ -370,7 +410,7 @@
   <!-- Are you sure? -->
     <div class="modal" id="confirmModal" hidden>
     <div class="dialog confirm-dialog" role="dialog" aria-modal="true">
-      <div class="dlg-hdr"><span id="confirmTitle">BK Video Player (PI)</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-hdr"><span id="confirmTitle">BK (Pi) Player</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
       <div class="dlg-body">
         <div class="confirm-msg" id="confirmMsg"></div>
         <div class="set-note flush" id="confirmDetail"></div>
@@ -429,7 +469,7 @@
     <div class="key-gone" id="keyGone" hidden>
     <div class="kg-box">
       <img src="/icon.png" alt="" class="kg-logo">
-      <h3>Can’t open BK Video Player (PI)</h3>
+      <h3>Can’t open BK (Pi) Player</h3>
       <p>The remote key is missing or was changed — open the link from Settings › Phone, tablet and Companion, or ask for the new QR code.</p>
       <div class="kg-row"><input id="kgKey" type="text" placeholder="Or type the remote key" maxlength="20" spellcheck="false" autocomplete="off"><button type="button" id="kgTry" class="primary">Open</button></div>
     </div>
@@ -442,6 +482,7 @@
 <script src="/core.js"></script>
 <script src="/player.js"></script>
 <script src="/library.js"></script>
+<script src="/split.js"></script>
 <script src="/youtube.js"></script>
 <script src="/tv.js"></script>
 <script src="/settings.js"></script>

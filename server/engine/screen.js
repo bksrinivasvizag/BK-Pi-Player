@@ -35,6 +35,8 @@ function ipcPath(name = 'tv') {
 const rotation = (r) => ([90, 180, 270].includes(+r) ? +r : 0);
 const vol = (v) => (Number.isFinite(+v) ? Math.min(100, Math.max(0, Math.round(+v))) : 100);
 const isUrl = (f) => /^https?:\/\//i.test(String(f));
+// a picture (the start / default screen, a picture by the date, a chosen one) — or the slideshow's list of pictures
+const IMAGE_RE = /\.(jpe?g|png|webp|bmp|gif|m3u)$/i;
 // mpv's memory cache, ahead and behind each: a file on the Pi (kept whole for the loop) · a YouTube link
 const CACHE = { file: '400MiB', url: '75MiB' };
 // mpv's short codec names → as people know them
@@ -106,7 +108,7 @@ class MpvScreen extends EventEmitter {
 
   async start(port, look) {
     await this.quit();
-    this.quitting = false; this.errors = [];
+    this.quitting = false; this.errors = []; this.stillOn = false;
     try { if (process.platform !== 'win32') fs.unlinkSync(this.sock); } catch {}
     const p = spawn(this.mpvPath, [...this.argsPrefix, ...this.args(port, look)], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     this.proc = p;
@@ -229,6 +231,13 @@ class MpvScreen extends EventEmitter {
       await this.send(['set_property', 'pause', !!(queue && paused)]).catch(() => {});
     }
     if (this.audioOnly) return this.play(file, loop);
+    // a picture after a picture: the screen is cleared first (a moment of black). Without it a big picture after
+    // another of the same kind sometimes never reached the TV — mpv said it showed it, the TV kept the one before
+    // (seen on a Pi 4, mpv 0.40: the start screen stayed instead of the murli page; red → blue → murli page stayed
+    // blue; with a moment of black between, the murli page came every time)
+    const still = !this.isUrl && (IMAGE_RE.test(file) || imageSecs > 0);
+    if (still && this.stillOn) await this.send(['stop']).catch(() => {});
+    this.stillOn = false;
     await this.send(['set_property', 'image-display-duration', imageSecs > 0 ? imageSecs : 'inf']).catch(() => {});
     // the memory cache: a video on the Pi is kept whole (its loop starts again without a break — a 1–2 min video
     // is only its own size); a YouTube link keeps 75 MB ahead and 75 MB behind (a long video or a live stream
@@ -243,6 +252,7 @@ class MpvScreen extends EventEmitter {
     loaded.catch(() => {});
     const t = setTimeout(() => { if (this.loadWait) { this.loadWait.reject(new Error(this.isUrl ? 'YouTube: the link did not open in time' : 'The picture did not open')); this.loadWait = null; } }, this.isUrl ? 120000 : 15000);
     try { await this.send(['loadfile', file, 'replace']); await loaded; } finally { clearTimeout(t); }
+    this.stillOn = still;
     for (let i = 0; i < 20; i++) { if (await this.get('vo-configured') === true) return; await wait(250); }
     throw new Error(this.lastErr || 'The picture could not be drawn on the screen');
   }
@@ -260,7 +270,7 @@ class MpvScreen extends EventEmitter {
       await loaded;
     } finally { clearTimeout(t); }
   }
-  async blank() { this.isUrl = false; this.queueFile = false; if (this.conn) await this.send(['stop']).catch(() => {}); }
+  async blank() { this.isUrl = false; this.stillOn = false; this.queueFile = false; if (this.conn) await this.send(['stop']).catch(() => {}); }
   // ---- the video player's transport (the queue's item on the screen) ----
   async setPause(on) { if (this.conn) await this.send(['set_property', 'pause', !!on]).catch(() => {}); }
   async seekTo(s) { if (this.conn) await this.send(['seek', Math.max(0, +s || 0), 'absolute+exact']).catch(() => {}); }

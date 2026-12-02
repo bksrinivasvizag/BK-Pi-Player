@@ -19,7 +19,13 @@
 // the card chosen (the TV itself by default, through HDMI) — never on a card the music or pre-listen uses (a card
 // plays one sound at a time: the music must not go silent). A TV that is plugged in or switched on later is found
 // within 10 seconds.
+//
+// The TV Scheduler: times of their own on the TV — 07:00–08:00 the pictures, 19:00–20:00 the videos, 22:00–05:00 a
+// black screen — each every day, today only, on a date or on selected days. Between them the TV shows the tab chosen in
+// Settings › TV screen (the normal screen). A Pi switched on during a time shows it at once. A choice by hand (a tab, the
+// default picture, a black screen…) lasts until the next scheduled change, then the schedule takes over again.
 const { EventEmitter } = require('events');
+const crypto = require('crypto');
 const fs = require('fs');
 const fsp = fs.promises;
 const os = require('os');
@@ -44,13 +50,17 @@ const VID_TYPES = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/qui
 //   volume 0…100, mute
 // slide*: the slideshow — each picture shows slideSecs seconds, by name or shuffled; slideMusic: the background
 //   music ('' none), slideLoop: again and again without a break
-// The video player: mode 'queue' (the main one) shows what the queue plays (vplayer.js); the four tabs of Settings ›
-// TV screen (pictures, videos, youtube, slideshow) take the screen over until 'Play from the queue' is chosen again.
+// BK (Pi) Player: this is the audio player's TV (with the TV Scheduler) plus the video player's mode 'queue' (the main
+// one: it shows what the queue plays, vplayer.js); the four tabs of Settings › TV screen (pictures, videos, youtube,
+// slideshow) take the screen over until 'Play from the queue' is chosen again. Which modes may be used, and whether the
+// screen may be on at all, is decided by the profile (Settings › What this Pi does): opts.modeOk(mode), opts.screenOk().
 const DEFAULTS = { enabled: true, mode: 'queue', port: 'auto', fit: 'fit', rotate: 0, defaultName: '', defaultVideo: '', keepDays: 0,
   startOn: true, startSecs: 60, startShow: 'screen', startText: '', startQr: 'key', startPath: true,
+  bootMode: 'last',      // when the Pi is switched on: 'last' (the mode it had; the queue plays on) or a mode (queue, pictures …)
   ytLink: '', ytTitle: '', ytLinks: [], ytQuality: 1080, sound: 'tv', soundName: '', volume: 100, mute: false,
   slideSecs: 10, slideOrder: 'name', slideMusic: '', slideLoop: true };
 const MODES = ['queue', 'pictures', 'videos', 'youtube', 'slideshow'];
+const BOOT_LABELS = { queue: 'the Video player', pictures: 'Pictures', videos: 'Videos (loop)', youtube: 'the YouTube link', slideshow: 'the Slideshow' };
 const SLIDE_MIN = 1, SLIDE_MAX = 3600;          // seconds each picture shows
 const SLIDE_ORDERS = ['name', 'shuffle'];
 const MUSIC_EXT = ['.mp3', '.m4a', '.aac', '.ogg', '.opus', '.flac', '.wav'];
@@ -78,6 +88,7 @@ function ytLinkOf(text) {
 const cardOf = (id) => { const m = /CARD=([^,]+)/.exec(String(id || '')); return m ? m[1] : ''; };
 const START_SHOW = ['screen', 'video', 'black'];
 const START_MIN = 5, START_MAX = 900;          // the start screen's time: any number of seconds in between
+const NO_NET_SECS = 10;                        // power-on with no internet (the clock chip's date): "No internet" this long
 // the QR codes on the start / default screen: key — with the remote key (scan and control: for the first setup, or
 // a private hall); nokey — without it (the phone asks for the key: a TV the public sees); off — none.
 // (Before: true / false.)
@@ -93,6 +104,14 @@ const VIDEO_LIMIT = 2 * 1024 * 1024 * 1024;   // a video from a page: 2 GB at mo
 const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const pad = (n) => String(n).padStart(2, '0');
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+// the TV Scheduler (cfg tvSchedules: [{ id, name, from, until, show, file, link, title, repeat, date, days, enabled }],
+// tvSchedOn). show: the four tabs (pictures and videos by the date, the YouTube link of that time, the slideshow), or
+// picture / video (one chosen file), default (the default picture), black
+const SCHED_SHOWS = ['pictures', 'videos', 'youtube', 'slideshow', 'picture', 'video', 'default', 'black'];
+const SCHED_MAX = 60;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const nextMidnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0);
 const isImage = (name) => !String(name).startsWith('.') && IMG_EXT.includes(path.extname(String(name)).toLowerCase());
 const stemOf = (name) => path.basename(String(name), path.extname(String(name))).trim();
@@ -160,6 +179,9 @@ function readPorts(dir) {
   }
   return out.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
 }
+// a clock chip that kept the time while the Pi was off: the Pi 5's with a battery (its reading), or one on I2C like a
+// DS3231 (its own coin cell, no reading: it holds a date of this year — a flat cell starts it again at 2000)
+const rtcKept = (c) => !!(c && c.rtc && ((c.battery !== null && c.battery !== undefined && c.battery > 2) || ((c.battery === null || c.battery === undefined) && c.rtcOk)));
 // yt-dlp's words (through mpv) → a short reason
 function ytWhy(msg) {
   const m = String(msg || '').replace(/^YouTube:\s*/, '');
@@ -207,6 +229,8 @@ class Tv extends EventEmitter {
     this.clock = opts.clock || null;
     this.makeStart = opts.makeStart || makeStart;
     this.startUntil = 0; this.startShownAt = 0; this.startErr = ''; this.startTimer = null;
+    this.noNetSecs = NO_NET_SECS;     // (tests: shorter)
+    this.startNote = '';              // a message line on the start screen ("No internet — today's date from the clock chip …")
     this.screens = {}; this.making = {}; this.screenGen = 0; this.linkSig = ''; this.picsV = 1; this.lastWait = false;
     this.clockOk = null;              // the Pi's clock can be trusted for "today" (internet time, or a clock chip with a battery)
     this.log = opts.log || (() => {});
@@ -219,6 +243,9 @@ class Tv extends EventEmitter {
     this.screen.on?.('ended', (why) => this.ytEnded(why));
     this.screen.on?.('finished', () => this.emit('finished'));      // the queue's video played to its end
     this.queue = opts.queue || null;                                // the video player: current() → what the queue plays now
+    this.modeOk = opts.modeOk || (() => true);                      // the profile: may this mode be used?
+    this.screenOk = opts.screenOk || (() => true);                  // the profile: may the screen be on at all?
+    this.pathsOf = opts.pathsOf || (() => [['Videos', this.musicDir]]);   // the start screen's last line: [[label, folder], …] — "Music: …", "Videos: …"
     // the slideshow's background music: its own mpv with no screen (stopped while nothing needs it)
     this.music = (opts.makeMusic || (() => new MockScreen()))();
     this.musicSig = ''; this.musicErr = ''; this.musicRetry = null;
@@ -235,12 +262,14 @@ class Tv extends EventEmitter {
     this.applying = null; this.applyAgain = false;
     this.cleanDay = ''; this.thumbsRunning = 0; this.thumbWait = [];
     this.timers = [];
+    this.schedTimer = null; this.lastSched = '';       // the TV Scheduler: the next start / end; the time on now (log)
   }
   opts() {
     const o = { ...DEFAULTS, ...this.cfg.get('tv', {}) };
     o.startQr = qrMode(o.startQr);
     if (!MODES.includes(o.mode)) o.mode = 'queue';
     if (!START_SHOW.includes(o.startShow)) o.startShow = 'screen';
+    if (o.bootMode !== 'last' && !MODES.includes(o.bootMode)) o.bootMode = 'last';
     o.startSecs = Math.min(START_MAX, Math.max(START_MIN, Math.round(+o.startSecs) || 60));
     if (!YT_QUALITY.includes(+o.ytQuality)) o.ytQuality = 1080; else o.ytQuality = +o.ytQuality;
     if (!Array.isArray(o.ytLinks)) o.ytLinks = [];
@@ -253,14 +282,23 @@ class Tv extends EventEmitter {
     o.slideMusic = typeof o.slideMusic === 'string' ? o.slideMusic : '';
     return o;
   }
+  // Settings › TV screen › When the Pi is switched on: a default mode (not the last one) — set before anything shows
+  bootModeApply() {
+    const o = this.opts(), m = o.bootMode;
+    if (m === 'last' || !MODES.includes(m) || !this.modeOk(m) || o.mode === m) return;
+    this.cfg.set({ tv: { ...this.cfg.get('tv', {}), mode: m }, tvHold: null });
+    this.log(`tv: the Pi was just switched on — the default mode: ${m}`);
+  }
   start() {
     fs.mkdirSync(this.folder, { recursive: true });
+    if (this.uptime() < 300) this.bootModeApply();
     const o = this.opts();
     this.checkLinks();
     // the Pi was just switched on: the start screen first, and internet time meanwhile — not with the slideshow: it
     // starts at once (it needs no date). Internet time is asked for all the same, also with the TV screen off or no
     // start screen (the Scheduler needs the clock)
-    if (o.enabled && o.startOn && o.mode !== 'slideshow' && this.uptime() < 300) this.beginStart(true);
+    // (a TV Scheduler time on now counts: a slideshow then starts at once too)
+    if (o.enabled && o.startOn && this.live(o).mode !== 'slideshow' && this.uptime() < 300) this.beginStart(true);
     else if (this.uptime() < 300) this.bootClock();
     else this.checkClock().then(() => this.apply());
     this.apply();
@@ -268,10 +306,12 @@ class Tv extends EventEmitter {
     every(10000, () => this.check());           // a TV plugged in / switched on, or unplugged
     every(60000, () => this.minute());          // the date (also after the clock was set), new pictures
     this.armMidnight();
+    this.armSched();
   }
   async stop() {
     for (const t of this.timers) clearInterval(t);
     this.timers = []; clearTimeout(this.midTimer); clearTimeout(this.startTimer); clearTimeout(this.ytRetry); clearTimeout(this.soundTimer); clearTimeout(this.musicRetry);
+    clearTimeout(this.schedTimer);
     await this.screen.quit().catch(() => {});
     await this.music.quit().catch(() => {});
   }
@@ -294,7 +334,7 @@ class Tv extends EventEmitter {
   // something on these screens changed (the text, the QR codes, the default picture, the turn, the address)
   screensChanged() { this.screenGen++; }
   // the last line: where the music and the pictures are kept on the Pi's SD card
-  pathsLine() { return `${this.musicDir ? `Videos: ${this.musicDir}   ·   ` : ''}Pictures: ${this.folder}`; }
+  pathsLine() { return `${this.pathsOf().filter(p => p[1]).map(p => `${p[0]}: ${p[1]}   ·   `).join('')}Pictures: ${this.folder}`; }
   // kind 'start' | 'default': the picture (made again only when something on it changed)
   screenPicture(kind, note = '') {
     const key = `${kind}|${note}|${this.screenGen}`;
@@ -324,7 +364,9 @@ class Tv extends EventEmitter {
     const s = this.screens[info.kind];
     if (s && s.note === info.note && s.gen === this.screenGen && fs.existsSync(s.file)) return s.file;
     this.screenPicture(info.kind, info.note).then((f) => { if (f) this.apply(); });
-    return fallback;
+    // meanwhile the one made before (another message line — "No internet …"), not a flash of the plain picture; the new
+    // one replaces it in one go (made under another name, then renamed)
+    return s && fs.existsSync(s.file) ? s.file : fallback;
   }
   // the address changed (the network started after the player, a new address): the QR codes follow
   checkLinks() {
@@ -334,12 +376,40 @@ class Tv extends EventEmitter {
     this.linkSig = sig;
     return true;
   }
-  // boot: also set the clock from internet time meanwhile (a Pi 4 has no clock chip; a Pi 5 only with a battery)
-  // just switched on: ask for internet time at once (a Pi 4 has no clock chip; the time service alone can take many
-  // minutes to try again — seen: 22 minutes), then look whether the clock is right
+  // just switched on:
+  // 1. the clock chip first — one that kept the time (a DS3231, the Pi 5's with a battery) set the Pi's clock as it
+  //    started: today's date is known at once; the start screen shows its date and time ("checking the internet…");
+  // 2. then the internet — internet time at once (the time service alone can take many minutes to try again — seen:
+  //    22 minutes); it also writes the time into the clock chip;
+  // 3. no internet, but the clock chip kept the time: "No internet" on the start screen for a few seconds, then
+  //    today's picture by the chip's date; internet: the start screen for its time as usual. No internet and no chip
+  //    (a Pi 4 has none) / a chip that lost its time: the start screen for its time, then the default screen asks for
+  //    the time to be set (as before).
   bootClock() {
     return (async () => {
-      if (this.syncTime) { try { const r = await this.syncTime(); this.log(`tv: internet time — ${r.ok ? r.msg : r.error}`); } catch {} }
+      let c = null;
+      if (this.clock) { try { c = await this.clock(); } catch {} }
+      const kept = rtcKept(c);
+      const when = () => { const d = this.now(); return `${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
+      if (kept) {
+        this.log(`tv: the clock chip kept the time (${c.rtcName || 'clock chip'}) — today's date from it`);
+        this.clockOk = true; this.waitChanged();
+        if (this.starting()) this.startNote = `Clock chip: ${when()} — checking the internet…`;
+        this.apply();
+      }
+      let net = !this.syncTime;
+      if (this.syncTime) {
+        try { const r = await this.syncTime(); net = !!(r && r.ok && r.synced); this.log(`tv: internet time — ${r.ok ? r.msg : r.error}`); } catch {}
+      }
+      if (kept && this.starting()) {
+        if (net) this.startNote = `Clock chip: ${when()} — internet time: connected`;
+        else {
+          this.startNote = `Clock chip: ${when()} — No internet`;
+          this.log(`tv: ${this.startNote} — on the start screen for ${this.noNetSecs} s, then today's picture`);
+          // (counted from now; the start screen's own time is not made longer)
+          if (this.startUntil - Date.now() > this.noNetSecs * 1000) { this.startShownAt = this.startShownAt || Date.now(); this.armStart(this.noNetSecs * 1000); }
+        }
+      }
       await this.checkClock();
       this.apply();
     })();
@@ -348,7 +418,7 @@ class Tv extends EventEmitter {
     const o = this.opts();
     clearTimeout(this.startTimer);
     // counted from when it is on the TV (a just-started Pi takes a while to open the screen); at most 30 s more
-    this.startShownAt = 0;
+    this.startShownAt = 0; this.startNote = '';
     this.armStart((o.startSecs + 30) * 1000);
     this.startPicture().then(() => this.apply());
     if (boot) {
@@ -363,17 +433,21 @@ class Tv extends EventEmitter {
   armStart(ms) {
     clearTimeout(this.startTimer);
     this.startUntil = Date.now() + ms;
-    this.startTimer = setTimeout(() => { this.startUntil = 0; this.checkClock().then(() => this.apply()); }, ms);
+    this.startTimer = setTimeout(() => {
+      this.startUntil = 0;
+      this.checkClock().then(() => this.apply()).then(() => this.log(`tv: start screen over — now ${this.cur.what}${this.cur.name ? ` (${this.cur.name})` : ''}${this.cur.note ? ` — ${this.cur.note}` : ''}`));
+    }, ms);
     this.startTimer.unref?.();
   }
-  // "today" needs a right clock: internet time, or a clock chip with a battery. Until then the default picture
-  // shows (a Pi without either starts with the time it was switched off).
+  // "today" needs a right clock: internet time, or a clock chip with a battery — the Pi 5's (its battery reading), or
+  // one on I2C like a DS3231 (no reading: its time tells — this year's date, not 2000). Until then the default
+  // picture shows (a Pi without either starts with the time it was switched off).
   // (or set by hand from a phone / the page: Settings › This Pi, or the "set the clock" message)
   async checkClock() {
     if (this.clockOk === true || !this.clock) { if (!this.clock) this.clockOk = true; return this.clockOk; }
     try {
       const c = await this.clock();
-      const ok = !c.available || c.synced || c.manual || (c.rtc && c.battery !== null && c.battery > 2);
+      const ok = !c.available || c.synced || c.manual || rtcKept(c);
       if (ok && this.clockOk === false) this.log('tv: the clock is right now — the picture of the day');
       this.clockOk = !!ok;
     } catch { this.clockOk = true; }
@@ -383,7 +457,7 @@ class Tv extends EventEmitter {
   // the clock was just set (by hand, or internet time): today's picture at once
   clockChanged() {
     if (this.clockOk !== true) this.clockOk = null;
-    return this.checkClock().then(() => { this.armMidnight(); return this.apply(); }).then(() => this.emit('change'));
+    return this.checkClock().then(() => { this.armMidnight(); this.armSched(); return this.apply(); }).then(() => this.emit('change'));
   }
   // the pages ask for the time (no internet since the Pi started, and no clock chip with a battery): after the
   // first two minutes — internet time usually comes within seconds of the network
@@ -397,7 +471,7 @@ class Tv extends EventEmitter {
   netChanged() {
     const o = this.opts();
     this.checkLinks();
-    if (!o.enabled || o.startQr === 'off' || o.mode === 'slideshow') return Promise.resolve();     // (the slideshow goes on)
+    if (!o.enabled || o.startQr === 'off' || this.live(o).mode === 'slideshow') return Promise.resolve();     // (the slideshow goes on)
     this.log('tv: a new network address — the start screen shows it');
     this.beginStart(false);
     return this.apply();
@@ -552,9 +626,234 @@ class Tv extends EventEmitter {
     if (now.getTime() >= h.until) { this.cfg.set({ tvHold: null }); return null; }
     return h;
   }
+
+  // ---------- the TV Scheduler ----------
+  schedItems() { const l = this.cfg.get('tvSchedules', []); return Array.isArray(l) ? l : []; }
+  schedOn() { return this.cfg.get('tvSchedOn', true) !== false; }
+  // does it start on that day
+  runsOn(it, day) {
+    if (it.repeat === 'date') return it.date === ymd(day);
+    if (it.repeat === 'days') return (it.days || []).includes(day.getDay());
+    return true;
+  }
+  // its time that starts on day → [start, end]; an end at or before the start is the next day (22:00 – 05:00)
+  spanOn(it, day) {
+    const [h, m] = String(it.from).split(':').map(Number), [eh, em] = String(it.until).split(':').map(Number);
+    const a = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m);
+    const b = new Date(day.getFullYear(), day.getMonth(), day.getDate(), eh, em);
+    if (b <= a) b.setDate(b.getDate() + 1);
+    return [a, b];
+  }
+  // the scheduled time on now → { it, from, until } (Dates), or null
+  schedNow(now = this.now()) {
+    // (a wrong clock — no internet time, no clock chip: no scheduled time is on until the clock is right)
+    if (!this.schedOn() || this.clockOk === false) return null;
+    for (const it of this.schedItems()) {
+      if (it.enabled === false || !TIME_RE.test(it.from) || !TIME_RE.test(it.until)) continue;
+      for (const d of [-1, 0]) {
+        const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d);
+        if (!this.runsOn(it, day)) continue;
+        const [a, b] = this.spanOn(it, day);
+        if (a <= now && now < b) return { it, from: a, until: b };
+      }
+    }
+    return null;
+  }
+  // the next start or end of a scheduled time after now (in the next 8 days) → a Date, or null
+  schedNext(now = this.now()) {
+    if (!this.schedOn() || this.clockOk === false) return null;
+    let best = null;
+    for (const it of this.schedItems()) {
+      if (it.enabled === false || !TIME_RE.test(it.from) || !TIME_RE.test(it.until)) continue;
+      for (let d = -1; d <= 8; d++) {
+        const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d);
+        if (!this.runsOn(it, day)) continue;
+        for (const t of this.spanOn(it, day)) if (t > now && (!best || t < best)) best = t;
+      }
+    }
+    return best;
+  }
+  // its next start after now → { at, until } (Dates), or null (a date gone by)
+  schedNextOf(it, now = this.now()) {
+    if (it.repeat === 'date') {
+      const [y, m, d] = String(it.date || '').split('-').map(Number);
+      if (!y) return null;
+      const [a, b] = this.spanOn(it, new Date(y, m - 1, d));
+      return a > now ? { at: a, until: b } : null;
+    }
+    for (let d = 0; d <= 7; d++) {
+      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d);
+      if (!this.runsOn(it, day)) continue;
+      const [a, b] = this.spanOn(it, day);
+      if (a > now) return { at: a, until: b };
+    }
+    return null;
+  }
+  // set aside by hand (a tab chosen, or "Show … now", during a scheduled time): until that time's end
+  schedSkipped(now = this.now()) {
+    const s = this.cfg.get('tvSchedSkip', null);
+    if (!s) return null;
+    if (now.getTime() >= s.until) { this.cfg.set({ tvSchedSkip: null }); return null; }
+    return s;
+  }
+  // what the TV shows now: the scheduled time (unless set aside by hand), else the tab chosen → the options with the
+  // mode (and the YouTube link) of that time; fixed: picture | video | default | black (fixedName: the file);
+  // sched: the time on now
+  live(o = this.opts(), now = this.now()) {
+    const s = this.schedNow(now), skip = this.schedSkipped(now);       // (an old "set aside" is cleared here too)
+    if (!s || skip) return { ...o, fixed: '', fixedName: '', fixedSrc: '', sched: null };
+    const it = s.it;
+    const mode = MODES.includes(it.show) ? it.show : it.show === 'video' ? 'videos' : 'pictures';
+    if (!this.modeOk(mode)) return { ...o, fixed: '', fixedName: '', fixedSrc: '', sched: null };      // (a time for a mode this profile does not have)
+    return { ...o, mode, ...(it.show === 'youtube' ? { ytLink: it.link || '', ytTitle: it.title || '' } : {}),
+      fixed: MODES.includes(it.show) ? '' : it.show, fixedName: it.file || '', fixedSrc: it.src || '',
+      sched: { id: it.id, name: it.name || '', show: it.show, label: this.showLabel(it), from: hm(s.from), until: hm(s.until), untilAt: s.until.getTime() } };
+  }
+  // a choice by hand lasts until the next scheduled change, or midnight (whichever is first)
+  holdEnd(now = this.now()) {
+    const mid = nextMidnight(now).getTime(), n = this.schedNext(now);
+    return n && n.getTime() < mid ? n.getTime() : mid;
+  }
+  untilText(ms) { return !ms || ms >= nextMidnight(this.now()).getTime() ? 'midnight' : hm(new Date(ms)); }
+  showLabel(it) {
+    const f = it.file ? ` “${it.file}”` : '';
+    const short = String(it.link || '').replace(/^https?:\/\/(www\.)?/, '');
+    return { pictures: 'Pictures (by the date)', videos: 'Videos (by the date)', youtube: `YouTube: ${it.title || short || 'a link'}`, slideshow: 'The slideshow',
+      picture: `${it.src === 'slide' ? 'The slideshow picture' : 'The picture'}${f}`, video: `The video${f}`, default: 'The default picture', black: 'Black screen' }[it.show] || String(it.show);
+  }
+  schedWhen(it) {
+    if (it.repeat === 'date') return it.date === ymd(this.now()) ? 'today only' : `on ${String(it.date).split('-').reverse().join('-')}`;
+    if (it.repeat === 'days') return (it.days || []).length === 7 ? 'every day' : (it.days || []).slice().sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map(d => DAY_NAMES[d]).join(' ');
+    return 'every day';
+  }
+  // the next start or end: the TV changes right then (and it is looked at once a minute anyway)
+  armSched() {
+    clearTimeout(this.schedTimer);
+    const n = this.now(), next = this.schedNext(n);
+    if (!next) return;
+    this.schedTimer = setTimeout(() => { this.apply(); this.armSched(); }, Math.min(next - n + 500, 6 * 3600000));
+    this.schedTimer.unref?.();
+  }
+  // another TV time at the same time as it (looked at over the coming week and the dates of the one-day times) →
+  // that one, or null
+  schedClash(item, list = this.schedItems()) {
+    const now = this.now(), days = new Set();
+    for (let d = -1; d <= 8; d++) days.add(ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + d)));
+    const yesterday = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+    for (const x of [item, ...list]) if (x.repeat === 'date' && DATE_RE.test(x.date || '') && x.date >= yesterday) days.add(x.date);
+    const dayOf = (s, k = 0) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d + k); };
+    for (const b of list) {
+      if (b.id === item.id || b.enabled === false) continue;
+      for (const s of days) {
+        if (!this.runsOn(item, dayOf(s))) continue;
+        const [a1, a2] = this.spanOn(item, dayOf(s));
+        for (const k of [-1, 0, 1]) {
+          if (!this.runsOn(b, dayOf(s, k))) continue;
+          const [b1, b2] = this.spanOn(b, dayOf(s, k));
+          if (a1 < b2 && b1 < a2) return b;
+        }
+      }
+    }
+    return null;
+  }
+  clashText(b) { return `It is at the same time as “${b.name || this.showLabel(b)}” (${b.from}–${b.until}, ${this.schedWhen(b)}) — the TV shows one thing at a time`; }
+  // a TV time from the page → { item } or { error }
+  schedCheck(x, id) {
+    const name = String(x.name || '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const from = String(x.from || ''), until = String(x.until || '');
+    if (!TIME_RE.test(from)) return { error: 'Choose the start time' };
+    if (!TIME_RE.test(until)) return { error: 'Choose the end time (“until”)' };
+    if (from === until) return { error: 'The end time is the same as the start' };
+    const show = String(x.show || '');
+    if (!SCHED_SHOWS.includes(show)) return { error: 'Choose what the TV shows' };
+    let file = '', link = '', title = '', src = '';
+    if (show === 'picture' || show === 'video') {
+      // a picture from the TV's pictures, or from the slideshow's (src 'slide'); a video from Videos (loop)
+      src = show === 'picture' && x.src === 'slide' ? 'slide' : '';
+      file = path.basename(String(x.file || ''));
+      const have = show === 'video' ? this.videoFiles() : src ? this.slideFiles() : this.files();
+      if (!file || !have.some(f => f.name === file)) return { error: show === 'video' ? 'Choose the video' : 'Choose the picture' };
+    }
+    if (show === 'youtube') {
+      const yt = ytLinkOf(x.link);
+      if (!yt) return { error: 'Paste a YouTube link — a video, a live stream, a playlist, or a channel’s …/live page' };
+      link = yt.url;
+      const known = this.opts().ytLinks.find(l => l && l.link === link);
+      title = String(x.title || (known && known.title) || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 200);
+    }
+    const repeat = ['daily', 'date', 'days'].includes(x.repeat) ? x.repeat : 'daily';
+    let date = '', days = [];
+    if (repeat === 'date') { date = String(x.date || ''); if (!DATE_RE.test(date) || !dateOf(date)) return { error: 'Choose the date' }; }
+    if (repeat === 'days') {
+      days = [...new Set((Array.isArray(x.days) ? x.days : []).map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
+      if (!days.length) return { error: 'Choose at least one day' };
+    }
+    const item = { id, name, from, until, show, ...(file ? { file } : {}), ...(src ? { src } : {}), ...(link ? { link, title } : {}), repeat, ...(date ? { date } : {}), ...(days.length ? { days } : {}), enabled: x.enabled !== false };
+    if (item.enabled) { const b = this.schedClash(item); if (b) return { error: this.clashText(b) }; }
+    return { item };
+  }
+  async schedSave(x = {}) {
+    const list = this.schedItems();
+    const old = x.id ? list.find(i => i.id === x.id) : null;
+    if (!old && list.length >= SCHED_MAX) return { ok: false, error: `${SCHED_MAX} TV times at most — delete one first` };
+    const c = this.schedCheck(x, old ? old.id : crypto.randomBytes(6).toString('hex'));
+    if (c.error) return { ok: false, error: c.error };
+    this.cfg.set({ tvSchedules: old ? list.map(i => (i.id === old.id ? c.item : i)) : [...list, c.item] });
+    await this.schedChanged();
+    const it = c.item;
+    return { ok: true, id: it.id, msg: `TV Scheduler: ${it.from}–${it.until} ${this.showLabel(it)}, ${this.schedWhen(it)}${it.enabled ? '' : ' (off)'} — saved` };
+  }
+  async schedDelete(id) {
+    const list = this.schedItems(), it = list.find(i => i.id === id);
+    if (!it) return { ok: false, error: 'That TV time was not found' };
+    this.cfg.set({ tvSchedules: list.filter(i => i.id !== id) });
+    await this.schedChanged();
+    return { ok: true, msg: `TV Scheduler: ${it.from}–${it.until} ${this.showLabel(it)} — deleted` };
+  }
+  async schedEnable(id, on) {
+    const list = this.schedItems(), it = list.find(i => i.id === id);
+    if (!it) return { ok: false, error: 'That TV time was not found' };
+    if (on) { const b = this.schedClash({ ...it, enabled: true }); if (b) return { ok: false, error: this.clashText(b) }; }
+    this.cfg.set({ tvSchedules: list.map(i => (i.id === id ? { ...i, enabled: !!on } : i)) });
+    await this.schedChanged();
+    return { ok: true, msg: `TV Scheduler: ${it.from}–${it.until} ${this.showLabel(it)} — ${on ? 'on' : 'off'}` };
+  }
+  async schedSetOn(on) {
+    this.cfg.set({ tvSchedOn: !!on });
+    await this.schedChanged();
+    return { ok: true, msg: on ? 'TV Scheduler on' : 'TV Scheduler off — the TV shows the tab chosen in Settings › TV screen' };
+  }
+  // the TV Scheduler changed: what was set aside by hand ends; the TV follows at once; the pages read it again (sv)
+  async schedChanged() {
+    this.cfg.set({ tvSchedSkip: null });
+    // a choice by hand lasts until the next scheduled change — also one made before this change
+    const h = this.hold(), end = this.holdEnd();
+    if (h && h.until > end) this.cfg.set({ tvHold: { ...h, until: end } });
+    this.schedV = (this.schedV || 0) + 1;
+    this.armSched();
+    this.emit('saved');
+    await this.apply();
+    this.emit('change');
+  }
+  // the TV Scheduler window
+  schedList() {
+    const now = this.now(), cur = this.schedNow(now), skip = cur ? this.schedSkipped(now) : null, o = this.opts();
+    const pics = new Set(this.files().map(f => f.name)), vids = new Set(this.videoFiles().map(f => f.name)), slides = new Set(this.slideFiles().map(f => f.name));
+    const items = this.schedItems().map((it) => {
+      const on = !!(cur && cur.it.id === it.id);
+      const n = it.enabled === false ? null : this.schedNextOf(it, now);
+      return { ...it, label: this.showLabel(it), when: this.schedWhen(it), now: on, skipped: on && !!skip,
+        next: n ? { date: ymd(n.at), time: hm(n.at), today: ymd(n.at) === ymd(now) } : null,
+        over: it.repeat === 'date' && !on && !n,
+        missing: (it.show === 'picture' && !(it.src === 'slide' ? slides : pics).has(it.file)) || (it.show === 'video' && !vids.has(it.file)) };
+    }).sort((a, b) => a.from.localeCompare(b.from) || String(a.date || '').localeCompare(String(b.date || '')));
+    return { ok: true, on: this.schedOn(), enabled: o.enabled, normal: o.mode, items, now: hm(now), today: ymd(now), max: SCHED_MAX,
+      current: cur ? { id: cur.it.id, label: this.showLabel(cur.it), from: hm(cur.from), until: hm(cur.until), skipped: !!skip } : null };
+  }
   // what should be on the screen now
   pick(now = this.now(), files = this.files()) {
-    const o = this.opts();
+    // (a TV Scheduler time on now: its mode, link, file)
+    const o = this.live(this.opts(), now);
     if (!o.enabled) return { what: 'off' };
     const def = this.defaultFile(files, o);
     // the default screen (the default picture with the text and QR codes; a dark one without a default picture)
@@ -565,22 +864,32 @@ class Tv extends EventEmitter {
       if (o.startShow === 'black') return { what: 'start', name: '', blank: true };
       const v = o.startShow === 'video' ? this.defaultVideoFile(undefined, o) : null;
       if (v) return { what: 'start', name: v.name, video: true };
-      return { what: 'start', name: def ? def.name : '', info: { kind: 'start', note: '' } };
+      return { what: 'start', name: def ? def.name : '', info: { kind: 'start', note: this.startNote || '' } };
     }
     if (o.mode === 'queue') return this.pickQueue(dflt);
-    if (o.mode === 'videos') return this.pickVideo(now, dflt);
+    if (o.mode === 'videos') return this.pickVideo(now, dflt, o);
     if (o.mode === 'youtube') return this.pickYoutube(now, o, dflt);
     if (o.mode === 'slideshow') return this.pickSlides(now, o, dflt);
     const h = this.hold(now);
     if (h && h.what === 'blank') return { what: 'blank', held: true };
     if (h && h.what === 'default') return dflt('', { held: true });
     if (h && h.what === 'image') { const f = files.find(x => x.name === h.name); if (f) return { what: 'image', name: f.name, date: f.date || '', held: true }; }
+    // the TV Scheduler: a black screen, the default picture, one chosen picture
+    if (o.fixed === 'black') return { what: 'blank', sched: true };
+    if (o.fixed === 'default') return dflt('', { sched: true });
+    if (o.fixed === 'picture') {
+      // (from the TV's pictures, or one of the slideshow's)
+      const slide = o.fixedSrc === 'slide', f = (slide ? this.slideFiles() : files).find(x => x.name === o.fixedName);
+      return f ? { what: 'image', name: f.name, date: f.date || '', sched: true, ...(slide ? { slide: true } : {}) }
+        : dflt(`The scheduled ${slide ? 'slideshow ' : ''}picture “${o.fixedName}” was not found`, { sched: true });
+    }
     // the clock is not right yet (no internet time since the Pi started): "today" is not known
     if (this.clockOk === false) return dflt('Today’s date is not known (no internet) — set the Pi’s clock from a phone', { waitClock: true });
     const day = ymd(now), today = this.dayFile(day, files);
     if (today) return { what: 'today', name: today.name, date: today.date };
     return dflt(`Today’s picture not found (${day.split('-').reverse().join('-')})`, { missing: day });
   }
+  // videos: the video of the day in a loop, else the default video; neither: the default screen says so
   // the video player's queue: the item playing now (a video, a picture, a YouTube link), a black screen on demand,
   // or the default screen while nothing plays
   pickQueue(dflt) {
@@ -590,14 +899,19 @@ class Tv extends EventEmitter {
     return { what: 'queue', queue: true, name: c.name, file: c.file, kind: c.kind, seq: c.seq, start: c.start || 0, speed: c.speed || 1,
       paused: !!c.paused, loop: !!c.loop, video: c.kind === 'video', youtube: false };
   }
-  // videos: the video of the day in a loop, else the default video; neither: the default screen says so
-  pickVideo(now, dflt) {
+  pickVideo(now, dflt, o = {}) {
     const files = this.videoFiles(), dv = this.defaultVideoFile(files);
     const vid = (f, what, extra = {}) => ({ what, name: f.name, date: f.date || '', day: f.day || 0, video: true, ...extra });
     const h = this.hold(now);
     if (h && h.what === 'blank') return { what: 'blank', held: true };
     if (h && h.what === 'default' && dv) return vid(dv, 'default', { held: true });
     if (h && h.what === 'video') { const f = files.find(x => x.name === h.name); if (f) return vid(f, 'image', { held: true }); }
+    // the TV Scheduler: one chosen video (in a loop)
+    if (o.fixed === 'video') {
+      const f = files.find(x => x.name === o.fixedName), why = `The scheduled video “${o.fixedName}” was not found`;
+      if (f) return vid(f, 'image', { sched: true });
+      return dv ? vid(dv, 'default', { note: why, sched: true }) : dflt(why, { sched: true });
+    }
     const day = ymd(now), dmy = day.split('-').reverse().join('-');
     // the clock is not right yet: the default video (the date is not known)
     if (this.clockOk === false) return dv ? vid(dv, 'default', { waitClock: true, note: 'Today’s date is not known (no internet)' }) : dflt('Today’s date is not known (no internet) — set the Pi’s clock from a phone', { waitClock: true });
@@ -611,6 +925,8 @@ class Tv extends EventEmitter {
     const h = this.hold(now);
     if (h && h.what === 'blank') return { what: 'blank', held: true };
     if (h && h.what === 'default') return dflt('', { held: true });
+    // another link chosen by hand during a TV Scheduler time (until its end)
+    if (h && h.what === 'link' && h.name) { const k = o.ytLinks.find(l => l && l.link === h.name); o = { ...o, ytLink: h.name, ytTitle: (k && k.title) || '' }; }
     const yt = ytLinkOf(o.ytLink);
     if (!yt) return dflt('No YouTube link yet — paste one in Settings › TV screen', { noLink: true });
     if (this.ytTool && !this.ytTool.ready()) {
@@ -622,7 +938,7 @@ class Tv extends EventEmitter {
       return dflt('Getting the YouTube tool — the first time only, a minute or two', { ytWait: true });
     }
     if (this.ytFail && this.ytFail.link === o.ytLink && Date.now() < this.ytFail.until) return dflt(`${this.ytFail.why} — trying again in a minute`, { ytWait: true });
-    return { what: 'youtube', name: o.ytTitle || '', url: yt.url, kind: yt.kind, youtube: true };
+    return { what: 'youtube', name: o.ytTitle || '', url: yt.url, kind: yt.kind, youtube: true, ytLink: o.ytLink, ...(h && h.what === 'link' ? { held: true } : {}) };
   }
   // the link did not play (no internet, a private video, a channel not live now): the default screen says why,
   // and the link is tried again in a minute
@@ -638,13 +954,16 @@ class Tv extends EventEmitter {
   // a YouTube video / live stream stopped by itself (the stream ended, the internet went away): again in a moment
   ytEnded(why) {
     if (!this.cur.youtube || !this.cur.shown) return;
-    this.ytFailed(this.opts().ytLink, /end/i.test(why) ? 'The YouTube video stopped' : `The YouTube video stopped (${ytWhy(why)})`, 15000);
+    this.ytFailed(this.cur.ytLink || this.opts().ytLink, /end/i.test(why) ? 'The YouTube video stopped' : `The YouTube video stopped (${ytWhy(why)})`, 15000);
   }
   // played: its title is kept with the link (the links played before, to choose again)
   rememberLink(link, title) {
     const o = this.opts();
     const list = [{ link, title: title || '' }, ...o.ytLinks.filter(l => l && l.link !== link)].slice(0, YT_KEEP);
     this.cfg.set({ tv: { ...o, ytLinks: list, ...(o.ytLink === link && title ? { ytTitle: title } : {}) } });
+    // a TV Scheduler time with that link: its title too
+    const sch = this.schedItems();
+    if (title && sch.some(i => i.link === link && i.title !== title)) this.cfg.set({ tvSchedules: sch.map(i => (i.link === link ? { ...i, title } : i)) });
   }
 
   // ---------- the screen ----------
@@ -685,7 +1004,7 @@ class Tv extends EventEmitter {
   // auto: muted by itself — the music, pre-listen or a phone uses that card now (a card plays one sound at a time)
   soundPlan(o = this.opts(), port = null) {
     const none = (note = '', auto = false, label = '') => ({ device: null, label, note, auto });
-    if (o.mode === 'pictures' || o.sound === 'off') return none();          // (the queue, videos, YouTube and the slideshow's music have sound)
+    if (o.mode === 'pictures' || o.sound === 'off') return none();
     const list = this.devices() || [];
     let d;
     if (o.sound === 'tv') {
@@ -727,7 +1046,7 @@ class Tv extends EventEmitter {
   }
   // the player started / stopped (pages' updates): the TV's sound follows a moment later
   soundCheck() {
-    const o = this.opts();
+    const o = this.live();
     if (!o.enabled || o.mode === 'pictures') return;
     let sig = '';
     try { sig = JSON.stringify((this.soundInUse() || []).map(u => this.cardKey(u.id))); } catch {}
@@ -752,6 +1071,13 @@ class Tv extends EventEmitter {
   async doApply() {
     const before = JSON.stringify(this.brief());
     const o = this.opts();
+    // what shows now: a TV Scheduler time, or the tab chosen
+    const eo = this.live(o);
+    const sk = o.enabled && eo.sched ? `${eo.sched.id}|${eo.sched.from}` : '';
+    if (sk !== this.lastSched) {
+      this.log(sk ? `tv: TV Scheduler — ${eo.sched.label}, ${eo.sched.from}–${eo.sched.until}` : `tv: TV Scheduler — back to the tab chosen (${o.mode})`);
+      this.lastSched = sk;
+    }
     let sp = { device: null };          // where sound goes now (videos, YouTube, the slideshow's music)
     if (!o.enabled) {
       // disabled: the TV's own mpv stops (its memory and processor time are free) and nothing waits to try again
@@ -777,7 +1103,7 @@ class Tv extends EventEmitter {
         const state = `${port.status}|${port.mode}`;
         // the sound of videos and YouTube: the card chosen — off while the player uses it (kept for a new start too).
         // The slideshow's pictures have none: its music plays from its own mpv (musicFor)
-        sp = this.soundPlan(o, port);
+        sp = this.soundPlan(eo, port);
         this.soundNote = sp.note; this.soundAuto = sp.auto; this.soundLabel = sp.label || '';
         const sdev = want.slideshow ? null : sp.device;
         const ss = JSON.stringify([sdev, o.volume, o.mute]);
@@ -810,14 +1136,14 @@ class Tv extends EventEmitter {
             file = this.slideList;
             sig = this.slideSig(want.slides, o);
           } else {
-            const plain = want.blank || !want.name ? '' : path.join(want.video ? this.videoFolder : this.folder, want.name);
+            const plain = want.blank || !want.name ? '' : path.join(want.video ? this.videoFolder : want.slide ? this.slideFolder : this.folder, want.name);
             file = want.info ? this.screenFile(want.info, plain) : plain;
             if (file) { try { const st = fs.statSync(file); sig = `${file}|${st.mtimeMs}|${st.size}`; } catch { sig = file; } }
           }
           if (sig !== this.shownSig) {
             if (want.queue && want.file) {
               this.cur = { ...want, shown: false, opening: true }; this.emit('change');
-              const url = /^https?:\/\//i.test(file);
+              const url = /^https?:///i.test(file);
               await this.screen.show(file, { queue: true, start: want.start, speed: want.speed, paused: want.paused, loop: want.loop ? 'file' : false,
                 ...(url ? { format: ytFormat(o.ytQuality, o.sound !== 'off') } : {}) });
               this.emit('opened', want.seq);
@@ -827,7 +1153,7 @@ class Tv extends EventEmitter {
               await this.screen.show(file, { loop: want.kind === 'list' ? 'playlist' : want.kind === 'video' ? 'file' : false, format: ytFormat(o.ytQuality, o.sound !== 'off') });
               this.ytFail = null;
               const title = await this.screen.title().catch(() => '');
-              if (title && title !== file) { want.name = title; if (want.kind !== 'list') this.rememberLink(o.ytLink, title); }
+              if (title && title !== file) { want.name = title; if (want.kind !== 'list') this.rememberLink(want.ytLink || o.ytLink, title); }
             } else if (want.slideshow) {
               this.writeSlideList(want.slides, o);
               await this.screen.show(file, { loop: 'playlist', imageSecs: o.slideSecs });
@@ -843,7 +1169,7 @@ class Tv extends EventEmitter {
           // the YouTube link did not play: the screen stays open — the default screen says why (again in a minute)
           if (want.youtube && /^YouTube:/.test(e.message) && this.screen.running()) {
             this.shownSig = null; this.cur = { ...want, shown: false };
-            this.ytFailed(o.ytLink, ytWhy(e.message));
+            this.ytFailed(want.ytLink || o.ytLink, ytWhy(e.message));
             if (JSON.stringify(this.brief()) !== before) this.emit('change');
             return;
           }
@@ -875,17 +1201,32 @@ class Tv extends EventEmitter {
   // what 'start': the start screen; note: why the default picture shows instead of today's
   // v: changes when pictures are added or removed (lists of the pictures — phone remote, Companion — read again)
   // mode: pictures | videos; video: a video plays now (in a loop)
+  // mode: what shows now (a TV Scheduler time's) — base: the tab chosen; sched: the TV Scheduler time on now
+  // { name, label, from, until }; skipped: set aside by hand until …; next: the next scheduled change (HH:MM, today);
+  // holdUntil: a choice by hand lasts until … ('midnight' or HH:MM); sv: the TV Scheduler's version (pages read it again)
   brief() {
     const o = this.opts();
-    if (!o.enabled) return { on: false, what: 'off', name: '', held: false, shown: false, error: '', v: this.picsV, mode: o.mode };
+    if (!o.enabled) return { on: false, what: 'off', name: '', held: false, shown: false, error: '', v: this.picsV, mode: o.mode, sv: this.schedV || 0 };
+    const now = this.now(), eo = this.live(o, now);
     const note = (this.cur.info && this.cur.info.note) || this.cur.note || '';
     // the sound of videos and YouTube: mute (chosen), auto (off by itself: the player uses that card), why none
-    const sound = o.mode === 'pictures' ? {} : { mute: o.mute, sound: o.sound !== 'off', autoMuted: !!this.soundAuto, ...(this.soundNote ? { soundNote: this.soundNote } : {}) };
+    const sound = eo.mode === 'pictures' ? {} : { mute: o.mute, sound: o.sound !== 'off', autoMuted: !!this.soundAuto, ...(this.soundNote ? { soundNote: this.soundNote } : {}) };
+    const s = eo.sched, raw = s ? null : this.schedNow(now), skip = raw ? this.schedSkipped(now) : null;
+    const next = this.schedNext(now), h = this.cur.held ? this.hold(now) : null;
+    const cu = next ? this.untilText(this.holdEnd(now)) : 'midnight';        // a choice by hand now lasts until …
+    const sched = {
+      ...(s ? { sched: { name: s.name, label: s.label, show: s.show, from: s.from, until: s.until } } : {}),
+      ...(skip ? { skipped: { label: this.showLabel(raw.it), until: hm(raw.until) } } : {}),
+      ...(next && next - now < 86400000 ? { next: hm(next) } : {}),
+      ...(h ? { holdUntil: this.untilText(h.until) } : {}),
+      ...(cu !== 'midnight' ? { choiceUntil: cu } : {}),
+    };
     return { on: true, what: this.cur.what || 'none', name: this.cur.name || '', held: !!this.cur.held, shown: !!this.cur.shown, error: this.err || '', v: this.picsV,
-      mode: o.mode, video: !!this.cur.video, ...(this.cur.queue ? { queue: true } : {}), ...sound,
+      mode: eo.mode, base: o.mode, sv: this.schedV || 0, ...sched, video: !!this.cur.video, ...(this.cur.queue ? { queue: true } : {}), ...sound,
       ...(this.cur.youtube ? { youtube: true, link: this.cur.url || '', opening: !!this.cur.opening } : {}),
       // the slideshow: its first picture (a small copy for the pages), the music playing now
       ...(this.cur.slideshow ? { slideshow: true, first: this.cur.first || '', music: this.musicSig ? o.slideMusic : '' } : {}),
+      ...(this.cur.slide ? { slide: true } : {}),         // (a TV Scheduler time: one of the slideshow's pictures)
       ...(note ? { note } : {}),
       ...(this.cur.what === 'start' ? { left: Math.max(0, Math.round((this.startUntil - Date.now()) / 1000)) } : {}) };
   }
@@ -915,7 +1256,7 @@ class Tv extends EventEmitter {
     const videos = vfiles.map(f => ({ name: f.name, date: f.date || '', day: f.day || 0, isDefault: !!(dv && f.name === dv.name), size: f.size, mtime: Math.round(f.mtime) }))
       .sort((a, b) => { const x = vorder(a), y = vorder(b); return x[0] - y[0] || x[1] - y[1] || x[2].localeCompare(y[2]); });
     return {
-      ok: true, ...o, folder: this.folder, videoFolder: this.videoFolder, musicDir: this.musicDir, today, now: this.brief(), defaultFile: def ? def.name : '',
+      ok: true, ...o, modes: MODES.filter(m => this.modeOk(m)), folder: this.folder, videoFolder: this.videoFolder, musicDir: this.musicDir, today, now: this.brief(), defaultFile: def ? def.name : '',
       hold: hold ? { what: hold.what, name: hold.name || '' } : null,
       ports: (this.ports() || []).map(p => ({ id: p.id, label: p.label, status: p.status, mode: p.mode, pretend: !!p.pretend })),
       days, files: list.slice(0, 500), count: list.length,
@@ -930,7 +1271,16 @@ class Tv extends EventEmitter {
       slides: this.slideFiles().slice(0, 1000).map(f => ({ name: f.name, size: f.size, mtime: Math.round(f.mtime) })),
       musicFiles: this.musicFiles().map(f => ({ name: f.name, size: f.size, mtime: Math.round(f.mtime) })),
       musicNow: this.musicSig ? o.slideMusic : '', musicErr: this.musicErr,
+      // the TV Scheduler (Settings › TV screen's line): on, how many times, the next two
+      sched: this.schedSummary(now),
     };
+  }
+  schedSummary(now = this.now()) {
+    const list = this.schedItems();
+    const coming = list.filter(i => i.enabled !== false).map(i => ({ i, n: this.schedNextOf(i, now) })).filter(x => x.n)
+      .sort((a, b) => a.n.at - b.n.at).slice(0, 2)
+      .map(({ i, n }) => ({ from: hm(n.at), until: hm(n.until), label: this.showLabel(i), name: i.name || '', date: ymd(n.at), today: ymd(n.at) === ymd(now) }));
+    return { on: this.schedOn(), count: list.length, coming };
   }
   // how the TV's own player is doing (Settings › TV screen, asked every few seconds while that section is open)
   async stats() {
@@ -948,8 +1298,12 @@ class Tv extends EventEmitter {
   }
   async set(x = {}) {
     const o = this.opts(), was = { ...o };
-    if (x.enabled !== undefined) o.enabled = !!x.enabled;
-    if (x.mode !== undefined) { if (!MODES.includes(x.mode)) return { ok: false, error: 'unknown setting' }; o.mode = x.mode; }
+    if (x.enabled !== undefined) { o.enabled = !!x.enabled; if (o.enabled && !this.screenOk()) return { ok: false, error: 'The TV screen is switched off in Settings › What this Pi does' }; }
+    if (x.mode !== undefined) {
+      if (!MODES.includes(x.mode)) return { ok: false, error: 'unknown setting' };
+      if (!this.modeOk(x.mode)) return { ok: false, error: 'That TV mode is switched off in Settings › What this Pi does' };
+      o.mode = x.mode;
+    }
     if (x.port !== undefined) { const p = String(x.port); if (p !== 'auto' && !/^HDMI-A-\d$/.test(p)) return { ok: false, error: 'unknown port' }; o.port = p; }
     if (x.fit !== undefined) { if (!FITS.includes(x.fit)) return { ok: false, error: 'unknown setting' }; o.fit = x.fit; }
     if (x.rotate !== undefined) { if (!ROTATIONS.includes(+x.rotate)) return { ok: false, error: 'unknown setting' }; o.rotate = +x.rotate; }
@@ -966,6 +1320,12 @@ class Tv extends EventEmitter {
       o.startSecs = s;
     }
     if (x.startShow !== undefined) { if (!START_SHOW.includes(x.startShow)) return { ok: false, error: 'unknown setting' }; o.startShow = x.startShow; }
+    if (x.bootMode !== undefined) {
+      const m = String(x.bootMode);
+      if (m !== 'last' && !MODES.includes(m)) return { ok: false, error: 'unknown setting' };
+      if (m !== 'last' && !this.modeOk(m)) return { ok: false, error: 'That TV mode is switched off in Settings › What this Pi does' };
+      o.bootMode = m;
+    }
     if (x.startText !== undefined) {
       const t = String(x.startText || '').replace(/\r/g, '').replace(/[\x00-\x09\x0b-\x1f\x7f]/g, '').slice(0, 300);
       if (t.split('\n').length > 6) return { ok: false, error: 'Four lines at most' };
@@ -1018,7 +1378,11 @@ class Tv extends EventEmitter {
       o.slideMusic = n;
     }
     if (x.slideLoop !== undefined) o.slideLoop = !!x.slideLoop;
+    // a tab chosen during a TV Scheduler time: that tab shows now — the scheduled time is set aside until its end
+    // (a choice by hand lasts until the next scheduled change)
+    const during = x.mode !== undefined && o.enabled ? this.live(was).sched : null;
     this.cfg.set({ tv: o });
+    if (during) this.cfg.set({ tvSchedSkip: { id: during.id, until: during.untilAt }, tvHold: null });
     // pictures ⇄ videos ⇄ YouTube: a choice for the other kind ends; a new link plays at once (also after black)
     if (o.mode !== was.mode || newLink) this.cfg.set({ tvHold: null });
     if (newLink || x.ytLink !== undefined) { this.ytFail = null; this.shownSig = null; }
@@ -1036,6 +1400,7 @@ class Tv extends EventEmitter {
     const what = o.mode === 'videos' ? 'videos (in a loop)' : o.mode === 'youtube' ? 'the YouTube link' : o.mode === 'slideshow' ? 'the slideshow' : 'pictures';
     const soundName = (s, n) => (s === 'off' ? 'no sound' : s === 'tv' ? 'the TV (through the HDMI cable)' : s === 'default' ? 'the system default sound card' : `“${n || s}”`);
     if (o.enabled !== was.enabled) msg = !o.enabled ? 'TV screen off — nothing plays on the HDMI port' : this.err ? `TV screen on — ${this.err}` : `TV screen on — ${what} on the HDMI port`;
+    else if (during) msg = `TV screen: ${what} now — the TV Scheduler’s ${during.label} is set aside until ${during.until}${this.err ? ` — ${this.err}` : ''}`;
     else if (o.mode !== was.mode && o.enabled) msg = `TV screen: ${what}${this.err ? ` — ${this.err}` : ''}`;
     else if (newLink) msg = o.enabled && o.mode === 'youtube' ? 'TV: the YouTube link opens on the TV (a few seconds)' : 'YouTube link saved';
     else if (x.ytLink !== undefined && !o.ytLink) msg = 'YouTube link removed';
@@ -1049,6 +1414,7 @@ class Tv extends EventEmitter {
     else if (o.slideLoop !== was.slideLoop) msg = o.slideLoop ? 'Slideshow music: again and again, without a break' : 'Slideshow music: once';
     else if (o.startSecs !== was.startSecs) msg = `The start screen shows for ${secsText(o.startSecs)}`;
     else if (o.startShow !== was.startShow) msg = { screen: 'The start screen: the default picture with the text and QR codes', video: 'The start screen: the default video', black: 'The start screen: a black screen' }[o.startShow];
+    else if (o.bootMode !== was.bootMode) msg = o.bootMode === 'last' ? 'When the Pi is switched on: the last played mode' : `When the Pi is switched on: ${BOOT_LABELS[o.bootMode] || o.bootMode}`;
     else if (x.startText !== undefined && o.startText !== was.startText) msg = 'Start screen text saved';
     else if (o.keepDays !== was.keepDays) msg = o.keepDays ? `Pictures of past days are removed after ${o.keepDays} day${o.keepDays === 1 ? '' : 's'}` : 'Pictures of past days are kept';
     else if (o.startQr !== was.startQr) msg = { key: 'QR codes on the TV: with the remote key (scan and control)', nokey: 'QR codes on the TV: without the remote key (the phone asks for it)', off: 'No QR codes on the TV' }[o.startQr];
@@ -1070,25 +1436,49 @@ class Tv extends EventEmitter {
     const f = await this.startPicture();
     return f && fs.existsSync(f) ? { file: f, type: 'image/jpeg' } : null;
   }
-  // what: auto (the picture of the day) · default · blank · blanktoggle · image (name) — until midnight;
-  //       start — the start screen for its time (then what was there before)
+  // what: auto (the picture of the day) · default · blank · blanktoggle · image (name) — until midnight, or the next
+  //       TV Scheduler change before it;
+  //       start — the start screen for its time (then what was there before);
+  //       skip — during a TV Scheduler time: the tab chosen instead, until that time's end · sched — the TV Scheduler again
   async show(what, name) {
     const o = this.opts();
     if (!o.enabled) return { ok: false, error: 'The TV screen is off — turn it on in Settings › TV screen' };
     if (what === 'start') return this.showStart();
-    const now = this.now(), until = nextMidnight(now).getTime();
+    const now = this.now(), until = this.holdEnd(now), untilTxt = this.untilText(until);
     if (what === 'blanktoggle') what = (this.hold(now) || {}).what === 'blank' ? 'auto' : 'blank';
     if (what === 'mute') return this.set({ mute: !o.mute });           // the sound of videos and YouTube on / off
-    const vids = o.mode === 'videos', yt = o.mode === 'youtube';
+    // the TV Scheduler: set aside until the end of the time on now, or back to it
+    const e = this.live(o, now);
+    if (what === 'skip') {
+      if (!e.sched) return { ok: false, error: 'No TV Scheduler time is on now' };
+      this.cfg.set({ tvSchedSkip: { id: e.sched.id, until: e.sched.untilAt }, tvHold: null });
+      await this.apply(); this.emit('change');
+      return { ok: true, msg: `TV: the tab chosen in Settings › TV screen until ${e.sched.until} — then the TV Scheduler again` };
+    }
+    if (what === 'sched') {
+      if (!this.schedSkipped(now)) return { ok: false, error: 'The TV Scheduler is not set aside now' };
+      this.cfg.set({ tvSchedSkip: null, tvHold: null });
+      await this.apply(); this.emit('change');
+      const s = this.live(o, now).sched;
+      return { ok: true, msg: s ? `TV: back to the TV Scheduler — ${s.label} until ${s.until}` : 'TV: back to the TV Scheduler' };
+    }
+    const vids = e.mode === 'videos', yt = e.mode === 'youtube';
     if (vids && what === 'image') what = 'video';          // (a chosen one: a video while videos play)
-    // YouTube: another link (one played before) plays at once
+    // YouTube: another link (one played before) plays at once — during a TV Scheduler time until its end (the
+    // scheduled time keeps its own link)
     if (what === 'link') {
       if (!yt) return { ok: false, error: 'YouTube is not playing — choose YouTube link in Settings › TV screen' };
-      return this.set({ ytLink: name });
+      if (!e.sched) return this.set({ ytLink: name });
+      const l = ytLinkOf(name);
+      if (!l) return { ok: false, error: 'That is not a YouTube link — a video, a live stream, a playlist, or a channel’s …/live page' };
+      this.cfg.set({ tvHold: { what: 'link', name: l.url, until } });
+      this.ytFail = null; this.shownSig = null;
+      await this.apply(); this.emit('change');
+      return { ok: true, msg: `TV: that YouTube link until ${untilTxt}` };
     }
     if (yt && (what === 'image' || what === 'video')) return { ok: false, error: 'The YouTube link plays — choose another link instead' };
     // the slideshow: the next picture now; one picture or video is not chosen while it plays
-    const slides = o.mode === 'slideshow';
+    const slides = e.mode === 'slideshow';
     if (what === 'next') {
       if (!slides || !this.cur.slideshow || !this.cur.shown) return { ok: false, error: 'The slideshow is not on the TV' };
       await this.screen.next?.();
@@ -1097,24 +1487,24 @@ class Tv extends EventEmitter {
     if (slides && (what === 'image' || what === 'video')) return { ok: false, error: 'The slideshow plays — add or remove its pictures in Settings › TV screen' };
     let hold = null, msg;
     if (what === 'auto' && yt) { this.ytFail = null; this.shownSig = null; }          // tried again at once
-    if (what === 'auto') msg = vids ? 'TV: the video of the day' : yt ? 'TV: the YouTube link' : slides ? 'TV: the slideshow' : 'TV: the picture of the day';
-    else if (what === 'blank') { hold = { what, until }; msg = 'TV: black screen until midnight'; }
+    if (what === 'auto') msg = e.sched && e.fixed ? `TV: ${e.sched.label} (TV Scheduler, until ${e.sched.until})` : vids ? 'TV: the video of the day' : yt ? 'TV: the YouTube link' : slides ? 'TV: the slideshow' : 'TV: the picture of the day';
+    else if (what === 'blank') { hold = { what, until }; msg = `TV: black screen until ${untilTxt}`; }
     else if (what === 'default' && vids) {
       if (!this.defaultVideoFile()) return { ok: false, error: 'There is no default video yet — add one in Settings › TV screen' };
-      hold = { what, until }; msg = 'TV: the default video until midnight';
+      hold = { what, until }; msg = `TV: the default video until ${untilTxt}`;
     } else if (what === 'video') {
       const n = path.basename(String(name || ''));
       if (!vids) return { ok: false, error: 'Videos are not playing — choose Play videos in Settings › TV screen' };
       if (!this.videoFiles().some(f => f.name === n)) return { ok: false, error: 'That video was not found' };
-      hold = { what, name: n, until }; msg = `TV: “${n}” until midnight`;
+      hold = { what, name: n, until }; msg = `TV: “${n}” until ${untilTxt}`;
     } else if (what === 'default') {
       const def = this.defaultFile();
       if (!def) return { ok: false, error: 'There is no default picture yet — add one in Settings › TV screen' };
-      hold = { what, until }; msg = 'TV: the default picture until midnight';
+      hold = { what, until }; msg = `TV: the default picture until ${untilTxt}`;
     } else if (what === 'image') {
       const n = path.basename(String(name || ''));
       if (!this.files().some(f => f.name === n)) return { ok: false, error: 'That picture was not found' };
-      hold = { what, name: n, until }; msg = `TV: “${n}” until midnight`;
+      hold = { what, name: n, until }; msg = `TV: “${n}” until ${untilTxt}`;
     } else return { ok: false, error: 'unknown' };
     this.cfg.set({ tvHold: hold });
     if (this.starting()) { this.startUntil = 0; clearTimeout(this.startTimer); }     // a choice ends the start screen
@@ -1280,12 +1670,14 @@ class Tv extends EventEmitter {
     if (o.keepDays > 0) {
       const n = this.now();
       const before = ymd(new Date(n.getFullYear(), n.getMonth(), n.getDate() - o.keepDays));
+      // (never one a TV Scheduler time shows)
+      const keep = new Set(this.schedItems().filter(i => i.file).map(i => `${i.show}/${i.file}`));
       for (const f of this.files()) {
-        if (f.date && f.date < before && f.name !== o.defaultName) { await fsp.unlink(path.join(this.folder, f.name)).catch(() => {}); removed++; }
+        if (f.date && f.date < before && f.name !== o.defaultName && !keep.has(`picture/${f.name}`)) { await fsp.unlink(path.join(this.folder, f.name)).catch(() => {}); removed++; }
       }
       // videos for one date only, too (never those for a day of the month, or the default)
       for (const f of this.videoFiles()) {
-        if (f.date && f.date < before && f.name !== o.defaultVideo) { await fsp.unlink(path.join(this.videoFolder, f.name)).catch(() => {}); removed++; }
+        if (f.date && f.date < before && f.name !== o.defaultVideo && !keep.has(`video/${f.name}`)) { await fsp.unlink(path.join(this.videoFolder, f.name)).catch(() => {}); removed++; }
       }
       if (removed) { this.log(`tv: removed ${removed} picture(s) / video(s) of days before ${before}`); this.picsV++; this.emit('change'); }
     }

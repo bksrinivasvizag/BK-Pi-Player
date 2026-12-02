@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// BK Audio Player for Raspberry Pi — start the player.
+// BK (Pi) Player for Raspberry Pi — start the player.
 //   node server/index.js [--port 8081] [--data DIR] [--videos DIR] [--engine mpv|mock] [--print-link]
 // On the Pi it runs as the systemd service "bk-video-player" (see deploy/). On a PC, `--engine mock` runs it
 // without a real screen for trying the pages.
@@ -27,6 +27,15 @@ function args(argv) {
     const r = c.get('remote', {}); const port = a.port || r.port || 8081;
     const ip = (lanNets()[0] || {}).ip;
     console.log(!r.key ? '(start the player once to make its key)' : ip ? `http://${ip}:${port}/?k=${r.key}` : '(the Pi has no network address yet — connect the cable or Wi-Fi, then run: bk-player link)');
+    return;
+  }
+  if (a.unlock) {
+    // a forgotten PIN of Settings › What this Pi does (`bk-player unlock`, with the player stopped): the lock is removed
+    const { Config, defaultDataDir } = require('./config');
+    const c = new Config(a.data || defaultDataDir()); c.load();
+    const had = !!c.get('modeLock', null);
+    c.set({ modeLock: null }); c.saveNow();
+    console.log(had ? 'The PIN lock of “What this Pi does” is removed.' : '“What this Pi does” was not locked.');
     return;
   }
   const app = await createApp({ port: a.port, dataDir: a.data, videoDir: a.videos, engine: a.engine });

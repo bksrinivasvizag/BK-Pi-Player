@@ -29,6 +29,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'p') { e.preventDefault(); $('#prevBtn').onclick(); }
   else if (k === 'b') { e.preventDefault(); $('#blackBtn').click(); }
   else if (k === 'm') { e.preventDefault(); toggleMute(); }
+  else if (k === 'f') { e.preventDefault(); if (!$('#favBtn').disabled) $('#favBtn').click(); }
   else if (k === '/') { e.preventDefault(); $('#searchInput').focus(); }
 });
 
@@ -65,14 +66,32 @@ document.addEventListener('drop', (e) => {
 });
 
 // ================= START =================
-hydrateIcons();
-applyTheme(S.theme);
-renderLibrary();
-renderQueue();
-renderYtList();
-renderPlayer();
-showRoute();
-if (!KEY) { $('#keyGone').hidden = false; setTimeout(() => $('#kgKey')?.focus(), 50); }
-else { connect(); loadTv(); }
+async function boot() {
+  hydrateIcons();
+  applyTheme(S.theme);
+  // the profile first (the audio player only opens its own page; the video player only has its own screen)
+  if (KEY) {
+    try {
+      const r = await fetch('/api/status', { cache: 'no-store', headers: { 'X-Key': KEY } });
+      if (r.status === 403) { keyGone(); } else { const s = await r.json(); if (s && s.profile) { ST = { ...s, q: s.q || {}, tv: s.tv || null }; profSeen = profSig(ST); } }
+    } catch {}
+  }
+  // (except "#settings": the audio page's "What this Pi does" button — Settings opens here, to change the profile back)
+  const wantSettings = location.hash === '#settings';
+  if (directTo() === 'audio' && !wantSettings) { location.replace(audioUrl()); return; }
+  renderLibrary();
+  renderQueue();
+  renderYtList();
+  renderPlayer();
+  if (typeof applyProfileUi === 'function') applyProfileUi();
+  showRoute();
+  if (wantSettings && KEY) {
+    openSettings('What this Pi does');
+    try { history.replaceState(null, '', location.pathname + location.search + '#home'); } catch {}   // (used once, at the start)
+  }
+  if (!KEY) { $('#keyGone').hidden = false; setTimeout(() => $('#kgKey')?.focus(), 50); }
+  else { connect(); loadTv(); pollAudio(true); }
+}
+boot();
 // back from the background: the TV's volume may have been changed on another page
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !keyIsGone) loadTv(); });

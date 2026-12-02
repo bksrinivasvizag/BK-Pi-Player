@@ -20,5 +20,5 @@ jobs:
         run: |
           bash -n deploy/install.sh deploy/bk-helper deploy/bk-player
           shellcheck -S warning deploy/install.sh deploy/bk-helper deploy/bk-player
-      - name: Server tests (pretend screen)
+      - name: Server tests (pretend screen and sound engines)
         run: npm ci && npm test

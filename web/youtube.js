@@ -245,4 +245,56 @@ $('#ytUpdateBtn').onclick = async () => {
   else toast(r.msg || 'YouTube tool is up to date');
   loadYtTool();
 };
-function openYtSettings() { loadYtTool(); loadYtJobs(); }
+// ---- Settings › YouTube › Live channels: one list for both players (also the library's "YouTube live") ----
+function renderYtChannels() {
+  const el = $('#ytChList'); if (!el) return;
+  const list = LIVE || [];
+  el.innerHTML = LIVE === null ? '<div class="set-note flush">Reading…</div>' : list.length ? list.map((c, i) => `
+    <div class="yt-ch" data-url="${esc(c.url)}">
+      <i class="yt-ch-ic">${icon('yt')}</i>
+      <div class="t"><div>${esc(c.name)}</div><div class="sub">${esc(c.url)}</div></div>
+      <button type="button" class="icon-btn small" data-act="up" title="Move up" aria-label="Move up" ${i ? '' : 'disabled'}>${icon('up')}</button>
+      <button type="button" class="icon-btn small" data-act="rename" title="Rename" aria-label="Rename">${icon('edit')}</button>
+      <button type="button" class="icon-btn small" data-act="rm" title="Remove" aria-label="Remove">${icon('x')}</button>
+    </div>`).join('') : '<div class="set-note flush">No live channels yet — paste a channel’s live page below.</div>';
+}
+$('#ytChForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const url = $('#ytChUrl').value.trim(), name = $('#ytChName').value.trim();
+  if (!url) { toast('Paste the channel’s live page (youtube.com/@name/live)', true); return; }
+  const b = $('#ytChAdd'); b.disabled = true;
+  const r = await q('ytChannelSave', { url, name }, true);
+  b.disabled = false;
+  if (r.ok) { $('#ytChUrl').value = ''; $('#ytChName').value = ''; loadLive(); }
+});
+$('#ytChList').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-act]'), row = e.target.closest('.yt-ch'); if (!b || !row) return;
+  const url = row.dataset.url, c = (LIVE || []).find(x => x.url === url); if (!c) return;
+  let r = null;
+  if (b.dataset.act === 'up') r = await q('ytChannelMove', { url, to: 'up' }, true);
+  if (b.dataset.act === 'rm' && await confirmBox({ message: `Remove the live channel “${c.name}”?`, detail: 'It goes from both players.', ok: 'Remove', danger: true })) r = await q('ytChannelDelete', { url }, true);
+  if (b.dataset.act === 'rename') {
+    const name = prompt('Name of this live channel', c.name); if (name === null || !name.trim() || name.trim() === c.name) return;
+    r = await q('ytChannelSave', { url, name: name.trim(), old: url }, true);
+  }
+  if (r && r.ok) loadLive();
+});
+// ---- Settings › YouTube › Audio player — saves (MP3): the audio player's settings, also while it is off ----
+let YTA = null;
+const loadYtAudio = loader(async () => {
+  const r = await q('ytAudio', {}, true);
+  if (!r.ok) return;
+  YTA = r;
+  $('#ytAudioFolderPath').textContent = r.folder || '';
+  setSelect($('#ytAudioQualitySet'), r.quality);
+  $('#ytAudioOff').hidden = r.running; $('#ytAudioMore').hidden = !r.running;
+});
+$('#ytAudioFolderChoose').onclick = async () => {
+  const path = await pickFolder({ title: 'YouTube save folder (audio player)', ok: 'Save YouTube sound here', start: (YTA && YTA.folder) || '',
+    note: 'The audio player saves the sound of YouTube links (MP3) in this folder — on the Pi, a pendrive or a NAS.' });
+  if (!path) return;
+  const r = await q('ytAudioFolder', { path }, true);
+  if (r.ok) loadYtAudio();
+};
+$('#ytAudioQualitySet').addEventListener('change', (e) => q('ytAudioQuality', { quality: e.target.value }, { okMsg: 'Sound quality saved' }));
+function openYtSettings() { loadYtTool(); loadYtJobs(); loadLive(); loadYtAudio(); renderYtChannels(); }

@@ -8,19 +8,31 @@ Object.assign(ICONS, {
   loopvideo: '<rect x="2.5" y="5" width="12" height="11" rx="2.2"/><path d="M14.5 9.2 20 6.5v8l-5.5-2.7z"/><path d="M5 19.5h9M12 17.5l2 2-2 2" stroke-width="1.8"/>',
 });
 const MODES = [
-  { id: 'queue', route: 'player', label: 'Player', short: 'Player', icon: 'player', blurb: 'Videos, pictures and YouTube links in a queue' },
+  { id: 'queue', route: 'player', tile: 'video', label: 'Video player', short: 'Video', icon: 'player', blurb: 'Videos, pictures and YouTube links in a queue' },
   { id: 'pictures', route: 'pictures', label: 'Pictures', short: 'Pictures', icon: 'picture' },
   { id: 'videos', route: 'videos', label: 'Videos (loop)', short: 'Videos', icon: 'loopvideo' },
   { id: 'youtube', route: 'youtube', label: 'YouTube link', short: 'YouTube', icon: 'yt' },
   { id: 'slideshow', route: 'slideshow', label: 'Slideshow', short: 'Slideshow', icon: 'slides' },
 ];
+// the audio player is not a TV mode: its tile / tab opens the audio page (/audio/)
+const AUDIO = { id: 'audio', tile: 'audio', label: 'Audio player', short: 'Audio', icon: 'note', blurb: 'Songs, playlists and the schedule' };
+const audioUrl = () => '/audio/' + (KEY ? '?k=' + encodeURIComponent(KEY) : '');
+// what the server says is on (profile): tiles / features / direct — everything on, until the Pi has said
+const tileIds = () => (Array.isArray(ST.tiles) && ST.tiles.length ? ST.tiles.map(t => t.id) : ['audio', 'video', 'pictures', 'videos', 'youtube', 'slideshow']);
+const hasTile = (id) => tileIds().includes(id);
+const activeModes = () => MODES.filter(m => hasTile(m.tile || m.id));
+const directTo = () => ST.direct || '';
 const modeById = (id) => MODES.find(m => m.id === id) || null;
 const modeByRoute = (r) => MODES.find(m => m.route === r) || null;
 let ROUTE = 'home';
 const modeScreen = () => ROUTE !== 'home' && ROUTE !== 'player';
 
 // ---- routes (the address' #part: the back button works) ----
-function routeFromHash() { const h = location.hash.replace(/^#/, ''); return modeByRoute(h) ? h : 'home'; }
+function routeFromHash() {
+  const h = location.hash.replace(/^#/, ''), m = modeByRoute(h);
+  if (directTo() === 'video') return 'player';                     // one mode only: no Home
+  return m && hasTile(m.tile || m.id) ? h : 'home';
+}
 function go(route) { if (location.hash === '#' + route) showRoute(); else location.hash = route; }
 function showRoute() {
   ROUTE = routeFromHash();
@@ -28,18 +40,29 @@ function showRoute() {
   $('#homeView').hidden = ROUTE !== 'home';
   $('#page').hidden = ROUTE !== 'player';
   $('#modeView').hidden = !modeScreen();
-  $('#modeBar').hidden = ROUTE === 'home';
-  document.title = m ? `${m.label} — BK Video Player (PI)` : 'BK Video Player (PI)';
+  $('#modeBar').hidden = ROUTE === 'home' || directTo() === 'video';
+  showName();
   extDismissed = '';
   hideMenu();
   renderModeBar(); renderChrome();
   if (modeScreen() && TV) drawTv(TV, $('#modeBox'), ROUTE);
   else if (modeScreen()) $('#modeBox').innerHTML = '<div class="sub">Reading…</div>';
+  // the Video player's Screen panel (the TV screen settings)
+  if (ROUTE === 'player' && TV && typeof tvScreenPanel === 'function') { const ps = $('#playerScreenBox'); if (ps) ps.innerHTML = tvScreenPanel(TV); }
   const v = ROUTE === 'home' ? $('#homeView') : ROUTE === 'player' ? $('#page') : $('#modeView');
   v.scrollTop = 0;
   if (ROUTE === 'player') { renderPlayer(); renderLibrary(); renderQueue(); }
 }
 window.addEventListener('hashchange', showRoute);
+// this Pi's name (Settings › This Pi): beside the brand at the top and first in the browser tab — like the audio player
+function showName() {
+  const n = ST.name || '', m = modeByRoute(ROUTE);
+  const el = $('#tbName'); if (el) { el.hidden = !n; el.textContent = n; }
+  // each player its own title (the audio player's page says "BK Audio Player"); Home and the TV screen modes: BK (Pi) Player
+  const brand = ROUTE === 'player' ? 'BK Video Player' : 'BK (Pi) Player';
+  const bn = $('#tbBrand .brand-name'); if (bn) bn.textContent = brand;
+  document.title = [n, ROUTE === 'player' ? '' : m ? m.label : '', brand].filter(Boolean).join(' — ');
+}
 // ---- never take the TV from what it shows without asking ----
 // "something is on the TV": a queue item (also a picture), a picture / video of the Pictures / Videos modes, a YouTube link, a slideshow.
 // Not content: the default screen, the start screen, a black screen, TV off, a stopped queue.
@@ -47,7 +70,7 @@ function tvBusy() {
   const tv = ST.tv; if (!tv || !tv.on || !tv.shown) return null;
   const w = tv.what, n = tv.name || '';
   const slides = TV && TV.slides ? TV.slides.length : 0;
-  if (tv.mode === 'queue' && w === 'queue') return `Player — ${n || 'the queue'}`;
+  if (tv.mode === 'queue' && w === 'queue') return `Video player — ${n || 'the queue'}`;
   if (tv.mode === 'pictures' && (w === 'today' || w === 'image') && !tv.video) return `Pictures — ${n || 'a picture'}`;
   if (tv.mode === 'videos' && tv.video && w !== 'blank') return `Videos (loop) — ${n || 'a video'}`;
   if (tv.mode === 'youtube' && tv.youtube) return `YouTube — ${(TV && TV.ytTitle) || n || (tv.link || '').replace(/^https?:\/\/(www\.)?/, '') || 'a link'}`;
@@ -59,6 +82,7 @@ function tvAsk({ busy, target, look }) {
   return new Promise((resolve) => {
     const m = $('#guardModal');
     closeModal(m);
+    $('#guardTitle').textContent = 'The TV is playing now'; $('#guardSwitch').textContent = 'Switch and stop it';
     $('#guardWhat').textContent = busy;
     $('#guardQ').textContent = `Switch the TV to ${target}?`;
     $('#guardLook').hidden = !look;
@@ -68,6 +92,23 @@ function tvAsk({ busy, target, look }) {
     modalHooks.set(m, () => resolve(ans));
     openModal(m);
     setTimeout(() => ($('#guardLook').hidden ? $('#guardCancel') : $('#guardLook')).focus(), 90);   // (the safe answer has the focus)
+  });
+}
+// Settings › What this Pi does: [Switch] [Cancel] → true / false
+function profileAsk(label, what) {
+  return new Promise((resolve) => {
+    const m = $('#guardModal');
+    closeModal(m);
+    $('#guardTitle').textContent = 'Something is playing';
+    $('#guardWhat').textContent = `${what} will stop.`;
+    $('#guardQ').textContent = `Switch to ${label}?`;
+    $('#guardSwitch').textContent = 'Switch';
+    $('#guardLook').hidden = true;
+    let ans = false;
+    $('#guardSwitch').onclick = () => { ans = true; closeModal(m); };
+    modalHooks.set(m, () => resolve(ans));
+    openModal(m);
+    setTimeout(() => $('#guardCancel').focus(), 90);
   });
 }
 // → 'same' (the TV is in that mode) · 'switch' (nothing is on the TV, or the user agreed) · 'look' · 'cancel'
@@ -104,12 +145,14 @@ async function chooseMode(id) {
 function renderModeBar() {
   const cur = modeByRoute(ROUTE), live = ST.tv && ST.tv.on ? ST.tv.mode : '';
   $('#modeBar').innerHTML = `<button type="button" class="home-btn" data-home="1" title="Home — choose another mode" aria-label="Home">${icon('home')}</button>` +
-    MODES.map(m => `<button type="button" data-mode="${m.id}" class="${cur && cur.id === m.id ? 'on' : ''}${live === m.id ? ' live' : ''}"${cur && cur.id === m.id ? ' aria-current="page"' : ''} title="${esc(m.label)}">${icon(m.icon)}<span>${esc(m.short)}</span></button>`).join('');
+    (hasTile('audio') ? `<button type="button" data-audio="1" class="${AUD.playing ? 'live' : ''}" title="${esc(AUDIO.label)} — opens the audio page">${icon(AUDIO.icon)}<span>${esc(AUDIO.short)}</span></button>` : '') +
+    activeModes().map(m => `<button type="button" data-mode="${m.id}" class="${cur && cur.id === m.id ? 'on' : ''}${live === m.id ? ' live' : ''}"${cur && cur.id === m.id ? ' aria-current="page"' : ''} title="${esc(m.label)}">${icon(m.icon)}<span>${esc(m.short)}</span></button>`).join('');
   const on = $('#modeBar button.on'); if (on && on.scrollIntoView) on.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 $('#modeBar').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.home) { go('home'); return; }
+  if (b.dataset.audio) { location.href = audioUrl(); return; }
   const cur = modeByRoute(ROUTE);
   if (cur && cur.id === b.dataset.mode) { ensureMode(cur.id); return; }
   chooseMode(b.dataset.mode);
@@ -119,7 +162,7 @@ $('#modeBar').addEventListener('click', (e) => {
 let extDismissed = '';
 function renderChrome() {
   const tv = ST.tv;
-  $('#offBar').hidden = !(tv && !tv.on);
+  $('#offBar').hidden = !(tv && !tv.on && (feat('video') || feat('display')));
   // another mode than this screen's (never moves the page by itself)
   const cur = modeByRoute(ROUTE), bar = $('#extBar');
   const key = cur && tv ? ROUTE + '|' + tv.mode : '';
@@ -149,8 +192,34 @@ $('#browseBack').onclick = () => { const m = modeById(ST.tv && ST.tv.mode); if (
 $('#extOpen').onclick = () => go($('#extBar').dataset.other);
 $('#extX').onclick = () => { extDismissed = $('#extBar').dataset.key; renderChrome(); };
 
-// ---- Home: five big tiles, each with one live line ----
+// ---- the audio player's live line (its own API: /audio/api/status) ----
+let AUD = { on: true, playing: false, title: '', text: 'Reading…' };
+let audAt = 0;
+async function pollAudio(force) {
+  if (!feat('audio') || !KEY) return;
+  if (!force && Date.now() - audAt < 2500) return;
+  audAt = Date.now();
+  let a;
+  if (ST.audioOn === false) a = { on: false, playing: false, title: '', text: 'Switched off' };
+  else {
+    try {
+      const r = await fetch('/audio/api/status', { cache: 'no-store', headers: { 'X-Key': KEY } });
+      const j = await r.json();
+      if (!j || j.ok === false) a = { on: false, playing: false, title: '', text: j && j.error ? 'Switched off' : 'Not available' };
+      else {
+        const n = +j.queue || 0, playing = !!j.playing;
+        a = { on: true, playing, title: j.title || '', text: playing || (j.title && n) ? `${playing ? 'Playing' : 'Paused'} ${j.title || ''}`.trim() : n ? `Queue · ${n} song${n === 1 ? '' : 's'}` : 'Nothing playing' };
+        if (playing && n > 1) a.text += ` · ${n} in the queue`;
+      }
+    } catch { a = { on: false, playing: false, title: '', text: 'Not available' }; }
+  }
+  if (JSON.stringify(a) !== JSON.stringify(AUD)) { AUD = a; homeSig = ''; if (ROUTE === 'home') renderHome(); if (ROUTE !== 'home' && !$('#modeBar').hidden) renderModeBar(); }
+}
+setInterval(() => { if (!document.hidden && connected) pollAudio(); }, 3000);
+
+// ---- Home: the players on top, the TV displays below, each with one live line ----
 function modeStatus(id) {
+  if (id === 'audio') return AUD.text;
   const s = ST.q || {}, t = TV;
   if (id === 'queue') {
     const n = s.count || 0, cur = qPlaying() ? curItem() : null;
@@ -175,17 +244,39 @@ let homeSig = '';
 function renderHome() {
   if (ROUTE !== 'home') return;
   const tv = ST.tv, live = tv && tv.on ? tv.mode : '';
-  const tile = (m, cls) => `<button type="button" class="mode-tile ${cls}${live === m.id ? ' active' : ''}" data-mode="${m.id}">
-      ${live === m.id ? '<span class="badge">Active</span>' : ''}
+  const ids = tileIds();
+  const tile = (m, cls) => {
+    const audio = m.id === 'audio', on = audio ? AUD.playing : live === m.id;
+    return `<button type="button" class="mode-tile ${cls}${on ? ' active' : ''}" ${audio ? 'data-audio="1"' : `data-mode="${m.id}"`}>
+      ${on ? '<span class="badge">Active</span>' : ''}
       <span class="mt-ic">${icon(m.icon)}</span>
-      <span class="mt-t"><span class="mt-name">${esc(m.label)}</span>${m.blurb ? `<span class="mt-blurb">${esc(m.blurb)}</span>` : ''}<span class="mt-status">${esc(modeStatus(m.id))}</span></span>
+      <span class="mt-t"><span class="mt-name">${esc(m.label)}</span>${m.blurb && cls.includes('wide') ? `<span class="mt-blurb">${esc(m.blurb)}</span>` : ''}<span class="mt-status">${esc(modeStatus(m.id))}</span></span>
     </button>`;
-  const html = tile(MODES[0], 'wide') + `<div class="tile-grid">${MODES.slice(1).map(m => tile(m, '')).join('')}</div>`;
+  };
+  const players = [hasTile('audio') && AUDIO, hasTile('video') && MODES[0]].filter(Boolean);
+  const disp = MODES.slice(1).filter(m => ids.includes(m.tile || m.id));
+  const html = (players.length ? `<div class="tile-row n${players.length}">${players.map(m => tile(m, players.length === 1 ? 'wide' : 'tall')).join('')}</div>` : '') +
+    (disp.length ? `<div class="tile-grid">${disp.map(m => tile(m, '')).join('')}</div>` : '');
   if (html === homeSig) return;
   homeSig = html;
   $('#homeTiles').innerHTML = html;
 }
-$('#homeTiles').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) chooseMode(b.dataset.mode); });
+$('#homeTiles').addEventListener('click', (e) => {
+  const a = e.target.closest('[data-audio]'); if (a) { location.href = audioUrl(); return; }      // not a TV mode: no change on the TV
+  const b = e.target.closest('[data-mode]'); if (b) chooseMode(b.dataset.mode);
+});
 
-// ---- start: always on Home ----
-history.replaceState(null, '', location.pathname + location.search + '#home');
+// ---- the profile (Settings › What this Pi does) changed, or came with the first state ----
+let profSeen = null;
+// the profile and its tiles (a display mode ticked on / off in Settings › What this Pi does changes the tiles, not the profile)
+const profSig = (s) => (s && s.profile ? s.profile + '|' + (Array.isArray(s.tiles) ? s.tiles.map(t => t.id).join(',') : '') : null);
+function profileChanged() {
+  // the audio player only: straight into its page (also right after it was chosen in Settings — no second choice on Home)
+  if (directTo() === 'audio') { location.replace(audioUrl()); return; }
+  if (typeof applyProfileUi === 'function') applyProfileUi();
+  homeSig = '';
+  showRoute();                                                               // (a screen the profile no longer has → Home / the one mode)
+  if (feat('audio')) pollAudio(true);
+  if (feat('video')) { loadQueue(); loadLibrary(); }
+  if (feat('video') || feat('display')) loadTv();
+}

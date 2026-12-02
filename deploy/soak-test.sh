@@ -1,5 +1,5 @@
 #!/bin/bash
-# BK Video Player — long test run on the Pi. Every 10 minutes for 24 hours it writes one line to
+# BK (Pi) Player — long test run on the Pi. Every 10 minutes for 24 hours it writes one line to
 # ~/bk-soak/soak.csv: temperature, power/throttling, fan, load, free memory, the memory of the player
 # (node + mpv) and of Companion, what is playing, and how often a live stream had to reconnect.
 #   start:   nohup setsid bash soak-test.sh >/dev/null 2>&1 &

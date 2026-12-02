@@ -211,3 +211,49 @@ test('the queue is remembered after a restart (not playing)', async () => {
   assert.equal(again.V.S.queue[1].start, 12);
   assert.equal(again.V.state().playing, false);
 });
+
+// Settings › Start screen › When the Pi is switched on: "Last played mode" (the default) — the video that was playing
+// plays on from its place after the start screen; Stop forgets it; a player restart later (not a power-on) does not.
+test('switched on with "Last played mode": the video playing before plays on from its place', async () => {
+  const env = await setup();
+  await env.H.play({ id: ids(env)[1] }); await settle();
+  env.V.pos = 95; env.V.keepResume(true);
+  assert.deepEqual(env.app.cfg.get('vresume'), { id: ids(env)[1], pos: 95 });
+  env.app.cfg.set({ tv: { ...env.app.cfg.get('tv', {}), startOn: false } });      // (no start screen to wait for)
+  env.V.save(); env.app.cfg.saveNow(); await env.app.stop();
+  const again = await makeApp({ root: env.root, resumeOnBoot: true });
+  for (let i = 0; i < 100 && !again.V.playing; i++) await wait(20);
+  assert.equal(again.V.playing, true, 'plays on');
+  assert.deepEqual([again.V.cur().name, again.V.startAt], ['b', 95], 'the same video, from its place');
+  await again.V.stop();
+  assert.equal(again.app.cfg.get('vresume'), null, 'Stop: nothing plays on next time');
+  await again.app.stop();
+  // a restart long after power-on: not played on
+  const env2 = await setup();
+  await env2.H.play({ id: ids(env2)[0] }); await settle();
+  env2.app.cfg.saveNow(); await env2.app.stop();
+  const later = await makeApp({ root: env2.root, resumeOnBoot: true, uptime: () => 4000 });
+  await wait(150);
+  assert.equal(later.V.playing, false, 'not a power-on');
+  await later.app.stop();
+});
+
+test('switched on with a default mode: the TV starts in it, whatever was on before; nothing plays on', async () => {
+  const env = await setup();
+  await env.H.play({ id: ids(env)[0] }); await settle();
+  assert.equal((await env.H.tvSet({ bootMode: 'nope' })).ok, false);
+  const r = await env.H.tvSet({ bootMode: 'pictures' });
+  assert.equal(r.ok, true); assert.match(r.msg, /When the Pi is switched on: Pictures/);
+  assert.equal((await env.H.tv()).bootMode, 'pictures');
+  assert.ok((await env.H.tv()).modes.includes('queue'));
+  env.app.cfg.saveNow(); await env.app.stop();
+  const again = await makeApp({ root: env.root, resumeOnBoot: true });
+  await wait(150);
+  assert.equal(again.tv.opts().mode, 'pictures');
+  assert.equal(again.V.playing, false);
+  await again.app.stop();
+  // a mode the profile does not have is refused
+  const a = await makeApp({ profile: 'audio+display' });
+  assert.equal((await a.app.tv.set({ bootMode: 'queue' })).ok, false);
+  await a.app.stop();
+});

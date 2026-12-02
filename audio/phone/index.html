@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BK Remote">
+<title>BK Audio Player — remote</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/phone/app.css">
+</head>
+<body>
+<!-- BK Audio Player on the Raspberry Pi — phone / tablet remote (the desktop app's remote-ui, served at /phone/).
+     Everything here is driven by app.js; the Pi pushes its state live. The full page (desktop design) is at /. -->
+<div id="app">
+  <header class="top">
+    <div class="top-left"><img src="/icon.png" alt="" class="logo"><span class="brand">BK Audio Player</span><span class="pname" id="pName" hidden></span></div>
+    <!-- section buttons: in the top bar, centred, on a tablet / phone held sideways (the phone upright uses the bottom bar) -->
+    <nav class="tabs" id="tabs"></nav>
+    <div class="top-right"><span id="conn" class="conn" title="Connected"></span><a id="fullLink" class="iconbtn full-link" href="/" title="Open the full page (as on a computer)" aria-label="Open the full page"></a><button id="custBtn" class="iconbtn" aria-label="Customize this remote"></button></div>
+  </header>
+  <div id="banner" class="banner" hidden>Connection lost — reconnecting…</div>
+  <!-- no internet time: the Pi doesn't know today's date — set its clock from this phone -->
+  <div id="clockBanner" class="banner clock" hidden>
+    <div><b>The Pi doesn’t know today’s date</b> (no internet). This phone: <b id="clockNow"></b></div>
+    <div class="clock-btns"><button id="clockSet" class="btn small primary">Set the Pi’s clock to this</button><button id="clockLater" class="btn small">Later</button></div>
+  </div>
+
+  <main class="layout">
+    <!-- NOW PLAYING (its own box beside the sections on a tablet) -->
+    <section class="view now active" data-view="now">
+      <!-- a phone plays through the Pi over Bluetooth (the music is paused meanwhile) -->
+      <div class="bt-now" id="btNow" hidden><span class="i-bt"></span><span class="t" id="btNowText"></span><button class="btn small" id="btBack">Back to the player</button></div>
+      <div class="np-title" id="title">Connecting…</div>
+      <div class="np-sub" id="sub"></div>
+      <input type="range" id="seek" class="seek" min="0" max="1000" value="0" aria-label="Position">
+      <div class="times"><span id="cur">0:00</span><span id="left"></span></div>
+      <div class="transport">
+        <button data-p="jump" data-a="-10" class="t-sm opt-jump" aria-label="Back 10 seconds"></button>
+        <button data-p="prev" class="t-md" aria-label="Previous"></button>
+        <button data-p="playpause" class="t-lg" id="pp" aria-label="Play or pause"></button>
+        <button data-p="next" class="t-md" aria-label="Next"></button>
+        <button data-p="jump" data-a="10" class="t-sm opt-jump" aria-label="Forward 10 seconds"></button>
+      </div>
+      <!-- icons only (as in the player); Customize → "Show button names" adds the words -->
+      <div class="chips ctl">
+        <button data-p="stop" class="chip opt-stopfade" data-ico="stop" title="Stop" aria-label="Stop"><span class="lbl">Stop</span></button>
+        <button data-p="fade" class="chip opt-stopfade" data-ico="fade" title="Fade out and stop" aria-label="Fade out"><span class="lbl">Fade out</span></button>
+        <button data-t="shuffle" class="chip opt-shuffle" data-ico="shuffle" title="Shuffle" aria-label="Shuffle"><span class="lbl">Shuffle</span></button>
+        <button data-t="loopAll" class="chip opt-loopAll" data-ico="repeat" title="Loop all (repeat the whole queue)" aria-label="Loop all"><span class="lbl">Loop all</span></button>
+        <button data-t="loopOne" class="chip opt-loopOne" data-ico="repeat1" title="Loop one (repeat the current song)" aria-label="Loop one"><span class="lbl">Loop one</span></button>
+        <button data-t="stopEach" class="chip opt-stopEach" data-ico="stopEach" title="Stop after each song" aria-label="Stop after each song"><span class="lbl">Stop after each</span></button>
+        <button data-t="removePlayed" class="chip opt-removePlayed" data-ico="removePlayed" title="Remove played: each song leaves the queue after it has played" aria-label="Remove played"><span class="lbl">Remove played</span></button>
+        <button data-t="clearEnd" class="chip opt-clearEnd" data-ico="clearEnd" title="Clear the queue when the last song has finished" aria-label="Clear at end"><span class="lbl">Clear at end</span></button>
+      </div>
+      <div class="volrow opt-volume">
+        <button id="mute" class="iconbtn" aria-label="Mute"></button>
+        <input type="range" id="vol" min="0" max="100" value="80" aria-label="Volume">
+        <span id="volNum" class="volnum"></span>
+      </div>
+      <label class="field inline opt-speed"><span>Speed</span><select id="speed"></select></label>
+      <div class="next opt-next" id="next"></div>
+      <button class="cue-mini opt-cueMini" id="cueMini" hidden><span class="i-cue"></span><span id="cueMiniName"></span><span class="cue-mini-t" id="cueMiniT"></span></button>
+    </section>
+
+    <section class="panes">
+
+      <!-- QUEUE -->
+      <section class="view" data-view="queue">
+        <div class="pane-head"><h2>Queue</h2><span id="qCount" class="muted"></span><span class="grow"></span>
+          <button id="qFind" class="btn small">Playing song</button><button id="qClear" class="btn small danger">Clear</button></div>
+        <div id="qList" class="list"></div>
+        <button id="qMore" class="btn wide" hidden>Show more</button>
+      </section>
+
+      <!-- LIBRARY -->
+      <section class="view" data-view="library">
+        <div class="pane-head"><h2>Library</h2></div>
+        <div class="search"><input id="libQ" type="search" placeholder="Search songs" autocomplete="off" enterkeyhint="search"><button id="libX" class="iconbtn" aria-label="Clear search" hidden></button></div>
+        <div class="seg" id="libSeg">
+          <button data-c="folders" class="on">Folders</button><button data-c="fav">Favourites</button><button data-c="recent">Recent</button><button data-c="most">Most played</button><button data-c="live">Live</button>
+        </div>
+        <div id="libCrumbs" class="crumbs"></div>
+        <div id="libActions" class="row-actions"></div>
+        <div id="libList" class="list"></div>
+      </section>
+
+      <!-- PLAYLISTS -->
+      <section class="view" data-view="playlists">
+        <div class="pane-head"><h2>Playlists</h2></div>
+        <div class="inline-form"><input id="plName" placeholder="Name for the queue" autocomplete="off"><button id="plSave" class="btn primary">Save queue</button></div>
+        <div id="plList" class="list"></div>
+      </section>
+
+      <!-- YOUTUBE -->
+      <section class="view" data-view="youtube">
+        <div class="pane-head"><h2>YouTube</h2></div>
+        <textarea id="ytText" rows="4" placeholder="Paste YouTube links here (videos, Shorts or whole playlists)"></textarea>
+        <div class="seg" id="ytMode"><button data-v="stream" class="on">Stream</button><button data-v="download">Download as MP3</button></div>
+        <div class="seg" id="ytWhere"><button data-v="end" class="on">End of the queue</button><button data-v="next">After the current song</button></div>
+        <button id="ytAdd" class="btn primary wide">Add to the queue</button>
+        <p class="hint">In the YouTube app tap <b>Share → Copy link</b>, then paste it here.</p>
+      </section>
+
+      <!-- PRE-LISTEN -->
+      <section class="view" data-view="cue">
+        <div class="pane-head"><h2>Pre-listen</h2><span class="muted">plays on the Pi's headphones card</span></div>
+        <div class="cue-card" id="cueCard"><span class="i-cue"></span><span id="cueCardName"></span><button id="cueCardChange" class="link">change</button></div>
+        <div id="cueNone" class="empty">Nothing in pre-listen.<br>Tap a song in the Queue or Library and choose <b>Pre-listen</b>.
+          <button id="cueNextBtn" class="btn">Pre-listen the next song in the queue</button></div>
+        <div id="cueBox" hidden>
+          <div class="np-title small" id="cueTitle"></div>
+          <input type="range" id="cueSeek" class="seek" min="0" max="1000" value="0" aria-label="Pre-listen position">
+          <div class="times"><span id="cueCur">0:00</span><span id="cueDur">0:00</span></div>
+          <div class="transport small">
+            <button data-c="back" class="t-sm" aria-label="Back 10 seconds"></button>
+            <button data-c="play" class="t-md" id="cuePlay" aria-label="Play"></button>
+            <button data-c="pause" class="t-md" id="cuePause" aria-label="Pause"></button>
+            <button data-c="stop" class="t-md" aria-label="Stop"></button>
+            <button data-c="fwd" class="t-sm" aria-label="Forward 10 seconds"></button>
+            <button data-c="next" class="t-sm" aria-label="Pre-listen the next song"></button>
+          </div>
+          <div class="volrow"><span class="i-cue"></span><input type="range" id="cueVol" min="0" max="100" aria-label="Pre-listen volume"><span id="cueVolNum" class="volnum"></span></div>
+          <label class="field inline"><span>Speed</span><select id="cueSpeed"></select></label>
+          <div class="chips ctl"><button data-c="toMain" class="chip" data-ico="toMain" title="Play this song in the main player" aria-label="Play in the main player"><span class="lbl">Play in main player</span></button>
+            <button data-c="close" class="chip" data-ico="x" title="Close pre-listen" aria-label="Close pre-listen"><span class="lbl">Close pre-listen</span></button></div>
+        </div>
+      </section>
+
+      <!-- SOUND -->
+      <section class="view" data-view="sound">
+        <div class="pane-head"><h2>Sound on the Pi</h2></div>
+        <p class="hint" style="margin-top:0">The sound always plays on the Pi. This phone / tablet is only the remote control.</p>
+        <label class="field"><span>Pi sound card for the player</span><select id="sOut"></select></label>
+        <label class="field cue-field"><span>Pi sound card for pre-listen (headphones)</span><select id="sCue"></select></label>
+        <label class="switch"><input type="checkbox" id="sLevel"><span>Even out loudness</span></label>
+        <label class="field"><span>Between songs</span><select id="sTrans"></select></label>
+        <label class="field"><span>Fade-out length</span><select id="sFade"></select></label>
+      </section>
+
+      <!-- TIMER -->
+      <section class="view" data-view="timer">
+        <div class="pane-head"><h2>Sleep timer</h2></div>
+        <div class="big-time" id="tLeft">Off</div>
+        <label class="field"><span>Stop playing</span><select id="tSleep"></select></label>
+        <div class="chips"><button id="tEnd" class="chip">After this song</button><button id="tOff" class="chip">Timer off</button></div>
+      </section>
+
+      <!-- TV SCREEN: the picture on the TV at the Pi's HDMI port (shown while the TV screen is turned on) -->
+      <section class="view" data-view="tv">
+        <div class="pane-head"><h2>TV screen</h2></div>
+        <div class="tv-now">
+          <span class="tv-pic" id="tvPic"></span>
+          <div class="t"><div class="muted">Now on the TV</div><div class="np-title small" id="tvTitle"></div><div class="muted" id="tvSub"></div><div class="tv-err" id="tvErr" hidden></div></div>
+        </div>
+        <!-- the TV Scheduler (set in the full page): the time on now — the tab's screen instead, or back to it -->
+        <div class="tv-sched" id="tvSched" hidden><span id="tvSchedText"></span><button class="chip" id="tvSchedBtn"></button></div>
+        <div class="tv-btns" id="tvBtns">
+          <button class="chip" data-tv="auto">Picture of the day</button>
+          <button class="chip" data-tv="default">Default picture</button>
+          <button class="chip" data-tv="blank">Black screen</button>
+          <button class="chip" data-tv="start">Start screen</button>
+          <button class="chip" data-tv="custom">Custom picture…</button>
+        </div>
+        <!-- the sound of videos and YouTube: mute; muted by itself while the music plays on the same sound card -->
+        <div class="tv-sound" id="tvSound" hidden><button class="chip" id="tvMute">🔊 Sound on</button><span class="muted" id="tvSoundNote"></span></div>
+        <p class="hint" id="tvHint">A choice lasts until midnight; then the picture of the day shows again. The start screen (QR codes, address) shows for its time.</p>
+        <div id="tvPick" class="tv-pick" hidden>
+          <div class="pane-head"><b id="tvPickTitle">Choose a picture</b><span class="grow"></span><button class="btn small primary" id="tvAdd">Add from this phone…</button></div>
+          <div class="tv-yt-add" id="tvYtAdd" hidden><input type="url" id="tvYtLink" placeholder="Paste a YouTube link" autocomplete="off" spellcheck="false"><button class="btn small primary" id="tvYtPlay">Play</button></div>
+          <div class="tv-grid" id="tvGrid"></div>
+        </div>
+        <input type="file" id="tvFile" accept="image/*" hidden>
+      </section>
+
+      <!-- MORE (phone): the other sections -->
+      <section class="view" data-view="more">
+        <div class="pane-head"><h2>More</h2></div>
+        <div class="tiles" id="moreGrid"></div>
+      </section>
+    </section>
+  </main>
+  <nav class="bottom" id="bottom"></nav>
+</div>
+
+<div id="sheet" class="sheet" hidden><div class="sheet-box"><div class="sheet-title" id="sheetTitle"></div><div id="sheetBody" class="sheet-body"></div><button class="sheet-cancel" data-close>Cancel</button></div></div>
+<div id="cust" class="sheet" hidden><div class="sheet-box cust-box" id="custBox"></div></div>
+<div id="gone" class="gone" hidden><div><h3>Type the remote key</h3><p>The link has no remote key, or the key was changed. Type the key, or scan the QR code in the full page (Settings › Phone, tablet and Companion).</p>
+  <form class="key-form" id="keyForm"><input id="keyIn" type="text" placeholder="Remote key" maxlength="20" spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="go"><button class="btn primary" type="submit">Open</button></form>
+  <p class="key-bad" id="keyBad" hidden>That key is not right</p></div></div>
+<div id="toast" class="toast"></div>
+<script src="/phone/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+[Unit]
+Description=BK (Pi) Player - Bluetooth pairing without a code (phones and speakers)
+Documentation=file:///opt/bk-video-player/current/README.md
+After=bluetooth.service
+Requires=bluetooth.service
+
+# bt-agent (bluez-tools) answers BlueZ's pairing questions with "yes", so a phone or speaker pairs without a
+# code. New phones can find and pair with the Pi only while Settings > Bluetooth > "Let a new phone pair" is on
+# (3 minutes); the rest of the time the Pi is not pairable.
+[Service]
+Type=forking
+ExecStart=/usr/bin/bt-agent --capability=NoInputNoOutput --daemon
+Restart=on-failure
+RestartSec=5
+# bt-agent does not stop on SIGTERM: systemd waited its full 90 s (seen on the test Pi, the installer looked
+# stuck). It keeps nothing, so it is simply ended.
+KillSignal=SIGKILL
+SuccessExitStatus=SIGKILL
+TimeoutStopSec=5
+
+[Install]
+WantedBy=bluetooth.target

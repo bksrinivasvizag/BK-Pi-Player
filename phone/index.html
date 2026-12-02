@@ -8,18 +8,18 @@
 <meta name="color-scheme" content="dark light">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="BK Video Player (PI)">
-<title>BK Video Player (PI)</title>
+<meta name="apple-mobile-web-app-title" content="BK (Pi) Player">
+<title>BK (Pi) Player</title>
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
 <link rel="stylesheet" href="/phone/app.css">
 </head>
 <body class="theme-midnight">
-<!-- BK Video Player (PI) on the Raspberry Pi — phone / tablet remote (served at /phone/). Everything here is driven by app.js;
+<!-- BK (Pi) Player on the Raspberry Pi — phone / tablet remote (served at /phone/). Everything here is driven by app.js;
      the Pi pushes its state live. The full page (desktop design) is at /. -->
 <header class="top">
   <img src="/icon.png" alt="" class="logo" width="26" height="26">
-  <span class="brand">BK Video Player (PI)</span>
+  <span class="brand">BK (Pi) Player</span>
   <span id="conn" class="conn" role="img" aria-label="Connected" title="Connected"></span>
 </header>
 <div id="banner" class="banner" role="status" hidden>Connection lost — reconnecting…</div>
@@ -38,7 +38,7 @@
 <!-- HOME: choose how the TV screen works -->
 <main class="page" id="homeView">
   <section class="card" aria-labelledby="hHome">
-    <h1 id="hHome" class="home-h">Choose how the TV screen works</h1>
+    <h1 id="hHome" class="home-h">Choose how the Pi works</h1>
     <p class="muted">Pick a mode first. You can change the mode at any time.</p>
     <div id="homeTiles"></div>
   </section>

@@ -1,4 +1,4 @@
-// BK Video Player (PI) on the Raspberry Pi — phone / tablet remote (served at /phone/)
+// BK (Pi) Player on the Raspberry Pi — phone / tablet remote (served at /phone/)
 // The Pi pushes its state live (/api/events: state, toast, yt); lists and actions go through POST /api/q/NAME.
 // One column, top to bottom: NOW · UP NEXT · ADD (library, YouTube) · TV SCREEN · footer.
 (() => {
@@ -57,6 +57,7 @@
     slides: '<rect x="6" y="3.5" width="15" height="11" rx="2"/><path d="M3 8v10a2 2 0 0 0 2 2h12"/><circle cx="11" cy="8" r="1.4" fill="currentColor"/><path d="M21 12l-4-3.5L9 14.5"/>',
     player: '<rect x="2.5" y="4.5" width="19" height="12.5" rx="2.5"/><path d="M10 8.5v4.5l4-2.25z" fill="currentColor"/><path d="M8 20.5h8"/>',
     loopvideo: '<rect x="2.5" y="5" width="12" height="11" rx="2.2"/><path d="M14.5 9.2 20 6.5v8l-5.5-2.7z"/><path d="M5 19.5h9M12 17.5l2 2-2 2" stroke-width="1.8"/>',
+    audio: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
     tv: '<rect x="2.5" y="6" width="19" height="13" rx="2"/><path d="M8.5 2.5 12 6l3.5-3.5M8 22h8"/>',
   };
   const ic = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n] || ''}</svg>`;
@@ -96,8 +97,8 @@
       if (!quiet) { if (j.msg) toast(j.msg, j.ok === false); else if (j.ok === false && j.error) toast(j.error, true); }
       return j;
     } catch {
-      if (!quiet) toast('Not connected to BK Video Player (PI) on the Pi', true);
-      return { ok: false, error: 'Not connected to BK Video Player (PI) on the Pi' };
+      if (!quiet) toast('Not connected to BK (Pi) Player on the Pi', true);
+      return { ok: false, error: 'Not connected to BK (Pi) Player on the Pi' };
     }
   }
   const cmd = (name, arg) => q('cmd', { name, arg }, true);
@@ -111,7 +112,7 @@
 
   // ---------------- live state ----------------
   let st = {}, stAt = 0, es = null, connected = false, ROUTE = 'home';
-  const seen = { qv: -1, lv: -1, tvSig: '' };
+  const seen = { qv: -1, lv: -1, tvSig: '', prof: '' };
   function setConn(ok) {
     connected = ok;
     const c = $('#conn');
@@ -119,17 +120,29 @@
     $('#banner').hidden = ok;
     if (!ok) renderNow();
   }
+  // a page left (the audio player's remote opened, Back), or put in the background, lets go of its live updates and takes
+  // them again when it is shown: a phone keeps only 6 connections to one server — the pages kept for the Back button
+  // holding theirs made the next page wait for a free one after 2–3 switches (it looked frozen)
+  let livePaused = false, pollTimer = 0;
+  function pauseLive() { if (livePaused) return; livePaused = true; const s = es; es = null; try { s && s.close(); } catch {} }
+  function resumeLive() { if (!livePaused) return; livePaused = false; connect(); }
+  window.addEventListener('pagehide', pauseLive);
+  window.addEventListener('pageshow', (e) => { if (e.persisted) resumeLive(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pauseLive(); else resumeLive(); });
   function connect() {
-    if (!window.EventSource) { poll(); setInterval(poll, 1000); return; }
-    es = new EventSource(`/api/events?k=${KQ}`);
-    es.addEventListener('state', (e) => { try { onState(JSON.parse(e.data)); } catch {} setConn(true); });
+    if (livePaused || $('#gone').hidden === false) return;
+    if (!window.EventSource) { poll(); if (!pollTimer) pollTimer = setInterval(poll, 1000); return; }
+    try { es && es.close(); } catch {}
+    const src = es = new EventSource(`/api/events?k=${KQ}`);
+    src.addEventListener('state', (e) => { try { onState(JSON.parse(e.data)); } catch {} setConn(true); });
     // messages from the Pi ("Added 3 items…"), also for what other pages do
-    es.addEventListener('toast', (e) => { try { const t = JSON.parse(e.data); toast(t.msg, !!t.error); } catch {} });
-    es.addEventListener('yt', (e) => { try { onYtJob(JSON.parse(e.data)); } catch {} });
-    es.onopen = () => setConn(true);
-    es.onerror = () => {
+    src.addEventListener('toast', (e) => { try { const t = JSON.parse(e.data); toast(t.msg, !!t.error); } catch {} });
+    src.addEventListener('yt', (e) => { try { onYtJob(JSON.parse(e.data)); } catch {} });
+    src.onopen = () => setConn(true);
+    src.onerror = () => {
+      if (es !== src) return;
       setConn(false);
-      if (es.readyState === 2) {               // closed for good (e.g. the player restarted): check the key, try again
+      if (src.readyState === 2) {              // closed for good (e.g. the player restarted): check the key, try again
         fetch(`/api/status?k=${KQ}`).then((r) => { if (r.status === 403) keyGone(); else setTimeout(connect, 2000); }, () => setTimeout(connect, 3000));
       }
     };
@@ -137,14 +150,24 @@
   async function poll() {   // old browsers without live updates
     try { const r = await fetch(`/api/status?k=${KQ}`); if (r.status === 403) return keyGone(); onState(await r.json()); setConn(true); } catch { setConn(false); }
   }
+  // ---- what this Pi does (Settings › What this Pi does, in the full page): the server says which tiles / parts are on ----
+  const ALL_TILES = ['audio', 'video', 'pictures', 'videos', 'youtube', 'slideshow'];
+  let gotState = false;
+  const tileIds = () => (Array.isArray(st.tiles) ? st.tiles.map((t) => t.id) : ALL_TILES);
+  const tileOn = (id) => tileIds().includes(id);
+  const feat = () => st.features || { audio: true, video: true, display: true, youtube: true };
+  const hasTv = () => feat().video || feat().display;
+  const profSig = () => [st.profile, tileIds().join(','), st.direct || '', JSON.stringify(feat())].join('|');
   function onState(s) {
-    st = s || {}; stAt = performance.now();
+    st = s || {}; stAt = performance.now(); gotState = true;
+    if (profSig() !== seen.prof) { seen.prof = profSig(); applyProfile(); }      // first state, or the profile changed
     const t = st.tv || {}, sig = [t.on, t.mode, t.mute, t.v, t.link].join('|');
-    if (sig !== seen.tvSig) { seen.tvSig = sig; loadTvInfo(); }
-    if (st.q && st.q.qv !== seen.qv) loadQueue(); else markCurrent();
-    if (st.lv !== undefined && st.lv !== seen.lv) { const first = seen.lv < 0; seen.lv = st.lv; if (!first) libReload(); }
+    if (sig !== seen.tvSig) { seen.tvSig = sig; if (hasTv()) loadTvInfo(); }
+    if (feat().video && st.q && st.q.qv !== seen.qv) loadQueue(); else markCurrent();
+    if (st.lv !== undefined && st.lv !== seen.lv) { const first = seen.lv < 0; seen.lv = st.lv; if (!first && feat().video) libReload(); }
     renderNow(); renderModes(); clockBanner();
   }
+  const playerTitle = () => (st.name ? `${st.name} — ` : '') + 'BK Video Player';
   const Q = () => st.q || {};
   const curItem = () => (Q().curId && queue.items.find((e) => e.id === Q().curId)) || null;
   const livePos = () => {
@@ -218,7 +241,7 @@
     $('#bMute').setAttribute('aria-pressed', String(muted)); $('#bMute').setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
     const sn = t && t.on ? (t.sound === false ? 'No sound: choose the TV’s sound card in Settings' : t.soundNote || '') : '';
     $('#soundNote').hidden = !sn; $('#soundNote').textContent = sn;
-    if (ROUTE === 'player') document.title = active && it ? `${running ? '▶' : '❚❚'} ${it.name} — BK Video Player (PI)` : 'Player — BK Video Player (PI)';
+    if (ROUTE === 'player') document.title = playerTitle();
     tick();
   }
   function tick() {
@@ -536,7 +559,7 @@
   // Same behaviour as the full page (web/modes.js): picking a mode switches the TV at once ONLY when nothing is on it;
   // otherwise one question (the guard) decides: switch · just look (the screen opens, the TV is not touched) · cancel.
   const MODES = [
-    { id: 'queue', route: 'player', label: 'Player', short: 'Player', icon: 'player', blurb: 'Videos, pictures and YouTube links in a queue' },
+    { id: 'queue', route: 'player', label: 'Video player', short: 'Video', icon: 'player', blurb: 'Videos, pictures and YouTube links in a queue' },
     { id: 'pictures', route: 'pictures', label: 'Pictures', short: 'Pictures', icon: 'picture' },
     { id: 'videos', route: 'videos', label: 'Videos (loop)', short: 'Videos', icon: 'loopvideo' },
     { id: 'youtube', route: 'youtube', label: 'YouTube link', short: 'YouTube', icon: 'yt' },
@@ -544,6 +567,30 @@
   ];
   const modeById = (id) => MODES.find((m) => m.id === id) || null;
   const modeByRoute = (r) => MODES.find((m) => m.route === r) || null;
+  // the profile's tiles: the Video player is the tile 'video' (TV mode 'queue'); the others have their own ids
+  const modeOn = (m) => tileOn(m.id === 'queue' ? 'video' : m.id);
+  const visibleModes = () => MODES.filter(modeOn);
+  // the Audio player is not a TV mode: it is its own phone remote (no TV change, no question)
+  const AUDIO_URL = () => `/audio/phone/?k=${KQ}`;
+  function openAudio(replace) { nlog('open the audio player'); if (replace) location.replace(AUDIO_URL()); else location.assign(AUDIO_URL()); }
+  const audioSt = { loaded: false, text: 'Reading…', playing: false };
+  async function loadAudioStatus() {
+    if (!tileOn('audio')) return;
+    let text = 'Not available', playing = false;
+    try {
+      const r = await fetch(`/audio/api/status?k=${KQ}`);
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j || j.ok === false) text = r.status === 503 || (j && /switched off/i.test(j.error || '')) ? 'Switched off' : (j && j.error) || 'Not available';
+      else {
+        playing = !!j.playing;
+        const n = +j.queue || 0;
+        text = j.title ? `${playing ? 'Playing' : 'Paused'} · ${j.title}` : n ? `${plural(n, 'song')} in the queue` : 'Nothing playing';
+      }
+    } catch { text = 'Not reachable'; }
+    audioSt.loaded = true; audioSt.text = text; audioSt.playing = playing;
+    homeSig = ''; renderHome();
+  }
+  setInterval(() => { if (ROUTE === 'home' && !document.hidden && tileOn('audio')) loadAudioStatus(); }, 5000);
   const items = (n) => plural(n, 'item');
   const modeScreen = () => ROUTE !== 'home' && ROUTE !== 'player';
 
@@ -568,16 +615,22 @@
   try { const nav = performance.getEntriesByType('navigation')[0]; nlog('page loaded (' + (nav ? nav.type : '?') + ') ' + (navigator.userAgent.match(/(iPad|iPhone|Android|Windows|Macintosh)/) || ['?'])[0]); } catch {}
 
   // ---- routes (the address' #part: the back button works) ----
-  const routeFromHash = () => { const h = location.hash.replace(/^#/, ''); return modeByRoute(h) ? h : 'home'; };
+  // (a screen the profile has switched off is not a route; under "Video player" only, the one screen is the Video player)
+  const routeFromHash = () => {
+    const h = location.hash.replace(/^#/, ''), m = modeByRoute(h);
+    if (gotState && st.direct === 'video' && tileOn('video')) return 'player';
+    return m && (!gotState || modeOn(m)) ? h : 'home';
+  };
+  const noBar = () => gotState && st.direct === 'video';
   const go = (route) => { nlog('go(' + route + ')'); if (location.hash === '#' + route) showRoute(); else location.hash = route; };
   let extDismissed = '';
   // Stay put (seen on an iPad: a mode screen opened and was back on Home within a second, with no tap on Home): a jump to
   // Home that nobody asked for — no tap on the Home button, and the screen opened less than 3 seconds ago — is ignored.
   let enteredAt = 0, homeTapAt = 0;
   const NAV_KEY = 'bkv-nav';
-  function showRoute() {
+  function showRoute(force) {
     const next = routeFromHash();
-    if (next === 'home' && ROUTE !== 'home' && Date.now() - enteredAt < 3000 && Date.now() - homeTapAt > 3000) {
+    if (!force && next === 'home' && ROUTE !== 'home' && Date.now() - enteredAt < 3000 && Date.now() - homeTapAt > 3000) {
       nlog('ignored a jump to Home (nobody tapped Home) — staying on ' + ROUTE);
       try { history.replaceState(null, '', location.pathname + location.search + '#' + ROUTE); } catch {}
       return;
@@ -590,17 +643,47 @@
     $('#homeView').hidden = ROUTE !== 'home';
     $('#playerView').hidden = ROUTE !== 'player';
     $('#modeView').hidden = !modeScreen();
-    $('#modeBar').hidden = ROUTE === 'home';
+    $('#modeBar').hidden = ROUTE === 'home' || noBar();
     $$('.mode-panel').forEach((p) => { p.hidden = !(modeScreen() && m && p.dataset.mode === m.id); });
-    document.title = m ? `${m.label} — BK Video Player (PI)` : 'BK Video Player (PI)';
+    // each player its own title: the Video player screen says "BK Video Player" (no song name in the tab); Home and the TV modes "BK (Pi) Player"
+    const br = $('.top .brand'); if (br) br.textContent = ROUTE === 'player' ? 'BK Video Player' : 'BK (Pi) Player';
+    document.title = ROUTE === 'player' ? playerTitle() : m ? `${m.label} — BK (Pi) Player` : 'BK (Pi) Player';
+    if (location.hash !== '#' + ROUTE) { try { history.replaceState(null, '', location.pathname + location.search + '#' + ROUTE); } catch {} }
     extDismissed = '';
     document.documentElement.style.setProperty('--toph', $('.top').offsetHeight + 'px');
     renderModeBar(); renderModes();
     window.scrollTo(0, 0);
     if (ROUTE === 'player') { renderNow(); renderQueue(); }
-    if (ROUTE !== 'player') loadTvInfo();
+    if (ROUTE !== 'player' && hasTv()) loadTvInfo();
+    if (ROUTE === 'home' && tileOn('audio')) loadAudioStatus();
   }
-  window.addEventListener('hashchange', showRoute);
+  window.addEventListener('hashchange', () => showRoute());
+  // the profile (first state, or changed while the page is open): the parts that are off disappear, "direct" opens straight in
+  let libLoaded = false;
+  // "?choose=pictures": a mode tapped in the audio player's phone remote (its mode bar, phone/audio-bar.js) — the same as
+  // tapping it in this page's mode bar (it asks before the TV changes); once, then taken out of the address
+  let chooseDone = false;
+  function chooseFromLink() {
+    if (chooseDone) return; chooseDone = true;
+    const c = new URLSearchParams(location.search).get('choose'); if (!c) return;
+    try { const u = new URL(location.href); u.searchParams.delete('choose'); history.replaceState(null, '', u.pathname + u.search + u.hash); } catch {}
+    const m = modeById(c); if (!m || !modeOn(m)) return;
+    Promise.resolve(hasTv() ? loadTvInfo() : null).catch(() => {}).then(() => chooseMode(c));
+  }
+  function applyProfile() {
+    nlog(`profile ${st.profile || '?'} · tiles ${tileIds().join(',')} · direct ${st.direct || '-'}`);
+    if (st.direct === 'audio') { openAudio(true); return; }
+    const f = feat();
+    // the Video player's Add box: the YouTube window only with the YouTube feature
+    $('#addTabs [data-tab="yt"]').hidden = !f.youtube; $('#addTabs').hidden = !f.youtube;
+    if (!f.youtube) { $('#tabYt').hidden = true; $('#tabLib').hidden = false; }
+    homeSig = '';
+    showRoute(true);
+    chooseFromLink();
+    if (f.video && !libLoaded) { libLoaded = true; libRender(); }
+    if (hasTv()) loadTvInfo();
+    renderModes();
+  }
 
   // ---- never take the TV from what it shows without asking ----
   // "something is on the TV": a queue item (also a picture), a picture / video of the Pictures / Videos modes, a YouTube link, a slideshow.
@@ -609,7 +692,7 @@
     const tv = st.tv; if (!tv || !tv.on || !tv.shown) return null;
     const w = tv.what, n = tv.name || '';
     const slides = (tvInfo.slides || []).length;
-    if (tv.mode === 'queue' && w === 'queue') return `Player — ${n || 'the queue'}`;
+    if (tv.mode === 'queue' && w === 'queue') return `Video player — ${n || 'the queue'}`;
     if (tv.mode === 'pictures' && (w === 'today' || w === 'image') && !tv.video) return `Pictures — ${n || 'a picture'}`;
     if (tv.mode === 'videos' && tv.video && w !== 'blank') return `Videos (loop) — ${n || 'a video'}`;
     if (tv.mode === 'youtube' && tv.youtube) return `YouTube — ${tvInfo.ytTitle || n || (tv.link || '').replace(/^https?:\/\/(www\.)?/, '') || 'a link'}`;
@@ -686,12 +769,14 @@
   function renderModeBar() {
     const cur = modeByRoute(ROUTE), live = st.tv && st.tv.on ? st.tv.mode : '';
     $('#modeBar').innerHTML = `<button type="button" class="home-btn" data-home="1" aria-label="Home: choose another mode">${ic('home')}<span>Home</span></button>` +
-      MODES.map((m) => `<button type="button" data-mode="${m.id}" class="${cur && cur.id === m.id ? 'on' : ''}${live === m.id ? ' live' : ''}"${cur && cur.id === m.id ? ' aria-current="page"' : ''} aria-label="${esc(m.label)}${live === m.id ? ' (on the TV)' : ''}">${ic(m.icon)}<span>${esc(m.short)}</span></button>`).join('');
+      (tileOn('audio') ? `<button type="button" data-audio="1" class="${audioSt.playing ? 'live' : ''}" aria-label="Audio player (opens its own remote)">${ic('audio')}<span>Audio</span></button>` : '') +
+      visibleModes().map((m) => `<button type="button" data-mode="${m.id}" class="${cur && cur.id === m.id ? 'on' : ''}${live === m.id ? ' live' : ''}"${cur && cur.id === m.id ? ' aria-current="page"' : ''} aria-label="${esc(m.label)}${live === m.id ? ' (on the TV)' : ''}">${ic(m.icon)}<span>${esc(m.short)}</span></button>`).join('');
     const on = $('#modeBar button.on'); if (on && on.scrollIntoView) on.scrollIntoView({ inline: 'center', block: 'nearest' });
   }
   $('#modeBar').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.home) { homeTapAt = Date.now(); go('home'); return; }
+    if (b.dataset.audio) { openAudio(); return; }
     const cur = modeByRoute(ROUTE);
     if (cur && cur.id === b.dataset.mode) { ensureMode(cur.id); return; }
     chooseMode(b.dataset.mode);
@@ -700,7 +785,7 @@
   // ---- the TV is off · the TV is in another mode · something is on the TV and this screen only looks ----
   function renderChrome() {
     const tv = st.tv;
-    $('#offBar').hidden = !(tv && !tv.on);
+    $('#offBar').hidden = !(tv && !tv.on && hasTv());
     const cur = modeByRoute(ROUTE), bar = $('#extBar');
     const key = cur && tv ? ROUTE + '|' + tv.mode : '';
     const differs = !!(cur && tv && tv.on && tv.mode !== cur.id && modeById(tv.mode));
@@ -754,17 +839,28 @@
   function renderHome() {
     if (ROUTE !== 'home') return;
     const tv = st.tv, live = tv && tv.on ? tv.mode : '';
-    const tile = (m, cls) => `<button type="button" class="mode-tile ${cls}${live === m.id ? ' active' : ''}" data-mode="${m.id}">
-        ${live === m.id ? '<span class="badge">Active</span>' : ''}
+    const AUDIO = { id: 'audio', label: 'Audio player', icon: 'audio', blurb: 'Songs, playlists and music from YouTube' };
+    const tile = (m) => {
+      const isAudio = m.id === 'audio', active = isAudio ? audioSt.playing : live === m.id;
+      return `<button type="button" class="mode-tile" ${isAudio ? 'data-audio="1"' : `data-mode="${m.id}"`}${active ? ' aria-label="' + esc(m.label) + ' (active)"' : ''}>
+        ${active ? '<span class="badge">Active</span>' : ''}
         <span class="mt-ic">${ic(m.icon)}</span>
-        <span class="mt-t"><span class="mt-name">${esc(m.label)}</span>${m.blurb ? `<span class="mt-blurb">${esc(m.blurb)}</span>` : ''}<span class="mt-status">${esc(modeStatus(m.id))}</span></span>
+        <span class="mt-t"><span class="mt-name">${esc(m.label)}</span>${m.blurb ? `<span class="mt-blurb">${esc(m.blurb)}</span>` : ''}<span class="mt-status">${esc(isAudio ? audioSt.text : modeStatus(m.id))}</span></span>
       </button>`;
-    const html = tile(MODES[0], 'wide') + `<div class="tile-grid">${MODES.slice(1).map((m) => tile(m, '')).join('')}</div>`;
+    };
+    // the two players side by side on top, then the TV's display modes (a tile left alone spans the row)
+    const players = [tileOn('audio') ? AUDIO : null, tileOn('video') ? MODES[0] : null].filter(Boolean);
+    const display = MODES.slice(1).filter(modeOn);
+    const grid = (list) => (list.length ? `<div class="tile-grid">${list.map(tile).join('')}</div>` : '');
+    const html = gotState ? grid(players) + grid(display) : '<div class="empty">Reading…</div>';
     if (html === homeSig) return;
     homeSig = html;
     $('#homeTiles').innerHTML = html;
   }
-  $('#homeTiles').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) chooseMode(b.dataset.mode); });
+  $('#homeTiles').addEventListener('click', (e) => {
+    if (e.target.closest('[data-audio]')) { openAudio(); return; }
+    const b = e.target.closest('[data-mode]'); if (b) chooseMode(b.dataset.mode);
+  });
 
   // ---- Pictures · Videos (loop) · YouTube link · Slideshow: the phone-sized controls of each ----
   const panelSig = {};
@@ -884,10 +980,10 @@
     if (!r.ok) return;
     const ip = (r.ips && r.ips[0]) || '', port = location.port ? ':' + location.port : '';
     $('#piAddr').textContent = ip ? `${r.hostname ? r.hostname + ' · ' : ''}${ip}${port}` : (r.hostname ? `${r.hostname} · ${location.host}` : location.host);
-    $('#piVer').textContent = r.version ? `BK Video Player (PI) ${r.version}` : '';
+    $('#piVer').textContent = r.version ? `BK (Pi) Player ${r.version}` : '';
   }
 
   // ---------------- go ----------------
   showRoute();
-  if (!K) keyGone(); else { connect(); loadSystem(); libRender(); loadTvInfo(); }
+  if (!K) keyGone(); else { connect(); loadSystem(); }       // (the library, the TV's lists… load once the profile is known: applyProfile)
 })();

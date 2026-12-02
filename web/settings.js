@@ -40,7 +40,7 @@ function openSetSec(name) {
 function openSettings(section = null) {
   openSetSec(section);                 // opens with every section folded (or the one asked for)
   openModal('#settingsModal');
-  loadStorage(); loadSystem(); loadNet(); loadWifi(); loadRegion(); loadTv(); openYtSettings();
+  loadStorage(); loadSystem(); loadNet(); loadWifi(); loadRegion(); loadTv(); openYtSettings(); loadProfile(); applyProfileUi();
   renderLibFolders(); showRemote();
   if (TV) renderTv();
 }
@@ -140,7 +140,7 @@ async function showRemote() {
       <div class="rq-link"><b>This page (PC, tablet)</b><a href="${esc(page)}" target="_blank" rel="noopener">${esc(page)}</a></div>
       <div class="rq-link"><b>Phone remote</b><a href="${esc(phone)}" target="_blank" rel="noopener">${esc(phone)}</a></div>
       <div class="rq-link"><b>Companion (Stream Deck)</b>Companion runs on this Pi too: open <a href="http://${esc(host)}:8000/" target="_blank" rel="noopener">http://${esc(host)}:8000</a>,
-        use a “Generic HTTP” button (Companion has no BK Video Player module — only simple web commands). Example, with the remote key in the address:<code>${esc(apiNext)}</code>
+        use a “Generic HTTP” button (Companion has no BK (Pi) Player module — only simple web commands). Example, with the remote key in the address:<code>${esc(apiNext)}</code>
         <span class="sub">Replace <i>next</i> with playpause, prev, stop, black, volup, voldown, mute, loop, shuffle, stopafter, tvblank, tvauto or queue.</span></div>
     </div>`;
 }
@@ -224,7 +224,7 @@ const loadStorage = loader(async () => {
 const spaceText = (free, size) => (size ? `${fmtBytes(free)} free of ${fmtBytes(size)}` : free ? `${fmtBytes(free)} free` : '');
 function renderStorage() {
   const r = STO || {};
-  const libBtn = (p) => p && !inLibrary(p) ? `<button data-st="lib" data-p="${esc(p)}" title="Add this place to the library">Add to library</button>` : '';
+  const libBtn = (p) => p && feat('video') && !inLibrary(p) ? `<button data-st="lib" data-p="${esc(p)}" title="Add this place to the library">Add to library</button>` : '';
   const parts = [];
   if (r.music) {
     parts.push(`<div class="pi-item"><i data-icon="video">${svg('video')}</i><div class="t"><div>Pi videos folder</div>
@@ -344,8 +344,9 @@ function upTime(s) {
 function renderSystem() {
   const r = SYS || {}, u = r.update || {};
   const facts = [
-    ['Version', `BK Video Player (PI) ${esc(r.version || '')}${u.available && u.latest ? ` — <b>${esc(u.latest)} is available</b>` : u.checked ? ' — the newest version' : ''}`],
-    ['Name', esc(r.hostname || '')],
+    ['Version', `BK (Pi) Player ${esc(r.version || '')}${u.available && u.latest ? ` — <b>${esc(u.latest)} is available</b>` : u.checked ? ' — the newest version' : ''}`],
+    ['Name', `<span class="pi-name"><input id="piName" maxlength="40" spellcheck="false" value="${esc(r.playerName || '')}" placeholder="${esc(r.hostname || '')}" aria-label="This player’s name" title="This player’s own name — at the top of the page, in the browser tab and on the audio player"><button type="button" id="piNameSave">Save</button></span>
+      <span class="sub pi-name-note">Empty: the Pi’s network name${r.hostname ? ` (${esc(r.hostname)})` : ''}. Shown at the top of the page, in the browser tab and on the audio player — to tell the players on one network apart.</span>`],
     ['Address', esc((r.ips || []).join(', '))],
     r.temp !== undefined && r.temp !== null && ['Temperature', `${esc(Math.round(+r.temp))} °C${+r.temp >= 80 ? ' — <span class="err">very hot</span>' : ''}`],
     r.memory && ['Memory', spaceText(r.memory.free, r.memory.total)],
@@ -363,7 +364,7 @@ function renderSystem() {
   const pill = $('#updateBtn');
   pill.hidden = !u.available;
   pill.textContent = u.latest ? `Update to ${u.latest}` : 'Update available';
-  pill.title = `BK Video Player (PI) ${u.latest || ''} is out for the Pi. Click to install it (the player restarts).`;
+  pill.title = `BK (Pi) Player ${u.latest || ''} is out for the Pi. Click to install it (the player restarts).`;
 }
 // ---- the Pi's date and time: shown live (the Pi's clock and time zone, not this computer's) ----
 let piClockOff = 0, piClockTz = '', piClockTimer = null;
@@ -383,6 +384,16 @@ function clockFacts(c) {
   return out;
 }
 function tzOk(tz) { try { if (tz) { new Intl.DateTimeFormat('en', { timeZone: tz }); return tz; } } catch {} return undefined; }
+// ---- this Pi's own name (This Pi › Name), shared with the audio player ----
+async function savePlayerName() {
+  const i = $('#piName'); if (!i) return;
+  const r = await q('playerName', { name: i.value });
+  if (r.ok) { ST.name = r.name; if (typeof showName === 'function') showName(); loadSystem(); }
+}
+$('#piBox').addEventListener('click', (e) => { if (e.target.closest('#piNameSave')) savePlayerName(); });
+$('#piBox').addEventListener('keydown', (e) => { if (e.target.id === 'piName' && e.key === 'Enter') { e.preventDefault(); savePlayerName(); } });
+$('#piBox').addEventListener('input', (e) => { if (e.target.id === 'piName') $('#piNameSave')?.classList.toggle('primary', e.target.value.trim() !== ((SYS && SYS.playerName) || '')); });
+
 function tickPiClock() {
   clearInterval(piClockTimer);
   const show = () => {
@@ -437,12 +448,12 @@ $('#piCheckBtn').onclick = async () => {
   if (!r.ok) { toast(`Couldn’t check for updates: ${r.error || 'failed'}`, true); return; }
   await loadSystem();
   const u = SYS?.update || {};
-  if (!r.msg) toast(u.available ? `BK Video Player (PI) ${u.latest || ''} is available` : 'This is the newest version');
+  if (!r.msg) toast(u.available ? `BK (Pi) Player ${u.latest || ''} is available` : 'This is the newest version');
   else toast(r.msg);
 };
 async function installUpdate() {
   const u = SYS?.update || {};
-  const sure = await confirmBox({ message: `Install BK Video Player (PI) ${u.latest || 'update'} on the Pi?`, ok: 'Install',
+  const sure = await confirmBox({ message: `Install BK (Pi) Player ${u.latest || 'update'} on the Pi?`, ok: 'Install',
     detail: 'The player restarts and what is playing on the TV stops for a moment. Your queue, library and settings are kept. This page reconnects by itself.' });
   if (!sure) return;
   q('updateInstall', {}, { okMsg: 'Installing the update — the player restarts' });
@@ -700,4 +711,112 @@ function renderRegion() {
 $('#regionBox').addEventListener('change', async (e) => {
   if (e.target.id === 'regTz') { const r = await q('regionSet', { timezone: e.target.value }); if (r.ok) { loadSystem(); } loadRegion(); }
   else if (e.target.id === 'regCountry' && e.target.value) { await q('regionSet', { country: e.target.value }); loadRegion(); loadWifi(); }
+});
+
+// ================= SETTINGS › WHAT THIS PI DOES (the profiles the Pi offers) =================
+let PROF = null;     // the profile answer: { profile, label, profiles:[{ id, label, summary, features… }] }
+const loadProfile = loader(async () => { const r = await q('profile', {}, true); if (r.ok) { PROF = r; renderProfile(); } });
+function renderProfile() {
+  const box = $('#profileBox'); if (!box || !PROF) return;
+  // each "+ Display" card has its display modes as chips under it: a lit chip is used, a grey one is not (tap to change)
+  box.innerHTML = (PROF.profiles || []).map(p => `<div class="prof-item${p.id === PROF.profile ? ' on' : ''}"><button type="button" role="radio" aria-checked="${p.id === PROF.profile}" class="prof-card${p.id === PROF.profile ? ' on' : ''}" data-profile="${esc(p.id)}">
+      <span class="prof-dot" aria-hidden="true"></span><span class="t"><b>${esc(p.label)}</b><small>${esc(p.summary)}</small></span></button>` +
+    ((p.choices || []).length ? `<div class="prof-chips" role="group" aria-label="${esc(p.label)}: the modes used on the TV"><span class="prof-chips-l">Use on the TV:</span>` +
+      p.choices.map(c => `<button type="button" class="prof-chip${c.on ? ' on' : ''}" aria-pressed="${c.on}" data-pmode="${esc(c.id)}" data-pfor="${esc(p.id)}">${c.on ? '✓ ' : ''}${esc(c.label)}</button>`).join('') + '</div>' : '') +
+    '</div>').join('');
+  box.classList.toggle('locked', !!PROF.locked);
+  // the lock of this section: a PIN (4 to 8 digits) is asked for every change of what this Pi does
+  const lb = $('#profLockBox');
+  if (lb) lb.innerHTML = PROF.locked
+    ? `<span class="prof-lock-t">🔒 <b>Locked with a PIN</b> — changing what this Pi does needs the PIN</span>
+       <span class="prof-lock-btns"><button type="button" data-plock="change">Change the PIN…</button><button type="button" data-plock="off">Remove the lock…</button></span>`
+    : `<span class="prof-lock-t">🔓 Not locked — anyone with the page can change what this Pi does</span>
+       <span class="prof-lock-btns"><button type="button" data-plock="on">Lock with a PIN…</button></span>`;
+}
+// a new PIN, typed twice → the PIN, or null
+async function newPin(title) {
+  const a = await askBox({ title, message: '4 to 8 digits. Keep it safe — forgotten, it is removed on the Pi with: bk-player unlock', ok: 'Next', pin: true });
+  if (a === null) return null;
+  if (!/^\d{4,8}$/.test(a)) { toast('The PIN is 4 to 8 digits', true); return null; }
+  const b = await askBox({ title, message: 'Type the same PIN again.', ok: 'Save', pin: true });
+  if (b === null) return null;
+  if (a !== b) { toast('The two PINs are not the same — nothing changed', true); return null; }
+  return a;
+}
+$('#profLockBox').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-plock]'); if (!b) return;
+  const a = b.dataset.plock;
+  let r = null;
+  if (a === 'on') { const pin = await newPin('Lock What this Pi does'); if (pin) r = await q('modeLockSet', { pin }, true); }
+  else if (a === 'change') {
+    const old = await askBox({ title: 'Change the PIN', message: 'The PIN now:', ok: 'Next', pin: true }); if (old === null) return;
+    const pin = await newPin('Change the PIN'); if (pin) r = await q('modeLockSet', { pin, old }, true);
+  } else if (a === 'off') {
+    const pin = await askBox({ title: 'Remove the lock', message: 'Type the PIN — then anyone with the page can change what this Pi does.', ok: 'Remove the lock', pin: true });
+    if (pin !== null) r = await q('modeLockOff', { pin }, true);
+  }
+  if (!r) return;
+  if (r.ok === false) { toast(r.error || 'Not changed', true); return; }
+  if (r.msg) toast(r.msg);
+  PROF = r; renderProfile();
+});
+// what the profile switches off is hidden: nowhere does the video player / the YouTube link / the TV appear when it is off
+function applyProfileUi() {
+  const v = feat('video'), d = feat('display'), y = feat('youtube');
+  const off = { 'TV screen — common': !(v || d), 'Start screen': !(v || d), 'Library folders': !v, 'YouTube': !y, 'Keyboard shortcuts': !v };
+  $$('#settingsModal .set-sec').forEach(s => s.classList.toggle('prof-off', !!off[s.dataset.sec]));
+  const sec = document.querySelector('#settingsModal .set-sec.open'); if (sec && sec.classList.contains('prof-off')) openSetSec(null);
+  const yb = $('#ytBtn'); if (yb) yb.hidden = !y;
+  $('#tvDot').hidden = !(v || d);
+  if (typeof STO !== 'undefined' && STO && !$('#settingsModal').hidden) renderStorage();
+}
+// a display mode chip: switched on / off for that profile (at least one stays on); the PIN when the section is locked
+async function toggleProfileMode(chip) {
+  const pid = chip.dataset.pfor, id = chip.dataset.pmode;
+  const p = (PROF.profiles || []).find(x => x.id === pid); if (!p) return;
+  const now = (p.choices || []).filter(c => c.on).map(c => c.id);
+  const off = now.includes(id), next = off ? now.filter(x => x !== id) : [...now, id];
+  if (!next.length) { toast('Keep at least one mode for the TV', true); return; }
+  const c = (p.choices || []).find(x => x.id === id), label = c ? c.label : id;
+  let pin;
+  if (PROF.locked) {
+    pin = await askBox({ title: 'What this Pi does is locked', message: `Type the PIN to switch ${label} ${off ? 'off' : 'on'}.`, ok: off ? 'Switch off' : 'Switch on', pin: true });
+    if (pin === null) return;
+  }
+  // the profile in use, and the TV shows that mode now: it changes to another mode — ask first
+  const busy = off && pid === PROF.profile && ST.tv && ST.tv.on && ST.tv.mode === id ? tvBusy() : '';
+  if (busy && !(await confirmBox({ message: `The TV is showing ${busy}.`, detail: `Switch ${label} off? The TV changes to another mode.`, ok: `Switch ${label} off` }))) return;
+  chip.disabled = true;
+  const r = await q('profileModes', { profile: pid, tiles: next, ...(pin !== undefined ? { pin } : {}) }, true);
+  chip.disabled = false;
+  if (r.ok === false) { toast(r.error || 'Not changed', true); if (r.needPin) loadProfile(); return; }
+  if (r.msg) toast(r.msg);
+  PROF = r; renderProfile();
+  if (pid === PROF.profile) await profileFollow();
+}
+// after a change of the profile or its modes: the new tiles and features (profileChanged), and the lists read again
+async function profileFollow() {
+  const s = await fetch('/api/status', { cache: 'no-store', headers: { 'X-Key': KEY } }).then(x => x.json()).catch(() => null);
+  if (s && s.profile) { ST = { ...ST, ...s, q: s.q || ST.q, tv: s.tv || ST.tv }; profSeen = profSig(ST); profileChanged(); }
+  loadStorage(); loadSystem();
+}
+$('#profileBox').addEventListener('click', async (e) => {
+  const chip = e.target.closest('[data-pmode]'); if (chip && PROF) { toggleProfileMode(chip); return; }
+  const b = e.target.closest('[data-profile]'); if (!b || !PROF) return;
+  const id = b.dataset.profile, p = (PROF.profiles || []).find(x => x.id === id);
+  if (!p || id === PROF.profile) return;
+  const busy = tvBusy() || (AUD.playing ? `Audio — ${AUD.title || 'a song'}` : '');
+  let pin;
+  if (PROF.locked) {
+    pin = await askBox({ title: 'What this Pi does is locked', message: `Type the PIN to switch to ${p.label}.`, ok: 'Switch', pin: true });
+    if (pin === null) return;
+  }
+  if (busy && !(await profileAsk(p.label, busy))) return;
+  b.disabled = true;
+  const r = await q('profileSet', { profile: id, ...(pin !== undefined ? { pin } : {}) }, true);
+  b.disabled = false;
+  if (r.ok === false) { toast(r.error || 'Could not switch', true); if (r.needPin) loadProfile(); return; }
+  if (r.msg) toast(r.msg);
+  PROF = r; renderProfile();
+  await profileFollow();         // everything follows: the new tiles and features, and the lists are read again
 });
