@@ -259,7 +259,7 @@ test('config namespacing: audio and video settings do not overwrite each other; 
   assert.equal(env.app.audio.dataDir, path.join(env.root, 'data', 'audio'));
   assert.equal(env.app.audio.youtube.toolDir, path.join(env.root, 'data', 'tools'));
   assert.equal(env.app.youtube.toolDir, path.join(env.root, 'data', 'tools'));
-  assert.equal(env.app.tv.folder, path.join(env.root, 'videos', 'TV'));
+  assert.equal(env.app.tv.folder, path.join(env.root, 'videos', 'TV', 'Image'));
   assert.equal(env.app.audio.backup.tvDir, path.join(env.root, 'videos', 'TV'));
   await env.app.stop();
 });

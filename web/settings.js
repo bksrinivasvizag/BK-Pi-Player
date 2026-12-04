@@ -217,7 +217,7 @@ let STO = null;
 const loadStorage = loader(async () => {
   seen.sv = ST.sv;
   const r = await q('storage', {}, true);
-  if (!r.ok) { if (!STO) $('#storageBox').innerHTML = `<div class="sub">Couldn’t read the drives of the Pi.</div>`; return; }
+  if (!r.ok) { if (!STO) for (const id of ['storageLocal', 'storageDrives', 'storageNas']) document.getElementById(id).textContent = 'Couldn’t read storage on the Pi.'; return; }
   STO = r;
   renderStorage();
 });
@@ -225,31 +225,30 @@ const spaceText = (free, size) => (size ? `${fmtBytes(free)} free of ${fmtBytes(
 function renderStorage() {
   const r = STO || {};
   const libBtn = (p) => p && feat('video') && !inLibrary(p) ? `<button data-st="lib" data-p="${esc(p)}" title="Add this place to the library">Add to library</button>` : '';
-  const parts = [];
+  const nasParts = [];
+  $('#storageLocal').replaceChildren();
   if (r.music) {
-    parts.push(`<div class="pi-item"><i data-icon="video">${svg('video')}</i><div class="t"><div>Pi videos folder</div>
+    $('#storageLocal').innerHTML = `<div class="pi-item"><i data-icon="video">${svg('video')}</i><div class="t"><div>Pi videos folder</div>
       <div class="sub">${esc(r.music.path || '')}${r.music.size || r.music.free ? ' · ' + spaceText(r.music.free, r.music.size) : ''}</div></div>
-      <div class="btns">${libBtn(r.music.path)}</div></div>`);
+      <div class="btns">${libBtn(r.music.path)}</div></div>`;
   }
   const drives = r.drives || [];
-  parts.push(`<div class="pi-group">Pendrives</div>`);
-  parts.push(drives.length ? drives.map(d => `<div class="pi-item"><i data-icon="usb">${svg('usb')}</i><div class="t"><div>${esc(d.label || d.name || folderName(d.path))}</div>
+  $('#storageDrives').innerHTML = drives.length ? drives.map(d => `<div class="pi-item"><i data-icon="usb">${svg('usb')}</i><div class="t"><div>${esc(d.label || d.name || folderName(d.path))}</div>
       <div class="sub">${esc(d.path || '')}${d.fs ? ' · ' + esc(d.fs) : ''}${d.size || d.free ? ' · ' + spaceText(d.free, d.size) : ''}</div></div>
       <div class="btns">${libBtn(d.path)}<button data-st="eject" data-p="${esc(d.path)}" data-n="${esc(d.label || d.name || '')}" title="Stop using it, so it can be unplugged safely">${icon('eject')} Safely remove</button></div></div>`).join('')
-    : `<div class="sub">No pendrive connected. Plug one into the Pi — it shows up here by itself.</div>`);
+    : `<div class="sub">No pendrive connected. Plug one into the Pi — it shows up here by itself.</div>`;
   const nas = r.nas || [];
-  parts.push(`<div class="pi-group">NAS (network drives)</div>`);
-  parts.push(nas.length ? nas.map(n => `<div class="pi-item ${n.connected ? '' : 'bad'}"><i data-icon="nas">${svg('nas')}</i><div class="t"><div>${esc(n.name || n.share || n.host)}</div>
+  nasParts.push(nas.length ? nas.map(n => `<div class="pi-item ${n.connected ? '' : 'bad'}"><i data-icon="nas">${svg('nas')}</i><div class="t"><div>${esc(n.name || n.share || n.host)}</div>
       <div class="sub">${esc(n.type === 'nfs' ? `${n.host}:${n.share}` : `//${n.host}/${n.share}`)} · ${String(n.type || 'smb').toUpperCase()}${n.guest ? ' · guest' : n.user ? ' · ' + esc(n.user) : ''}</div>
       <div class="sub">${n.connected ? '<span class="ok">Connected</span>' + (n.path ? ' · ' + esc(n.path) : '') : `<span class="err">Not connected${n.error ? ': ' + esc(n.error) : ''}</span>`}</div></div>
       <div class="btns">${n.connected ? libBtn(n.path) : `<button data-st="retry" data-id="${esc(n.id)}">Retry</button>`}<button data-st="nasrm" data-id="${esc(n.id)}" data-n="${esc(n.name || n.host)}">Remove</button></div></div>`).join('')
     : `<div class="sub">No NAS added yet — add one below.</div>`);
   if (r.pending && r.pending.count) {
-    parts.push(`<div class="pi-warn">${r.pending.count} file${r.pending.count === 1 ? '' : 's'}${r.pending.bytes ? ` (${fmtBytes(r.pending.bytes)})` : ''} waiting on the Pi to move to the NAS — they move by themselves when the NAS can be reached.</div>`);
+    nasParts.push(`<div class="pi-warn">${r.pending.count} file${r.pending.count === 1 ? '' : 's'}${r.pending.bytes ? ` (${fmtBytes(r.pending.bytes)})` : ''} waiting on the Pi to move to the NAS — they move by themselves when the NAS can be reached.</div>`);
   }
-  $('#storageBox').innerHTML = parts.join('');
+  $('#storageNas').innerHTML = nasParts.join('');
 }
-$('#storageBox').addEventListener('click', async (e) => {
+$('#storageMenu').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-st]'); if (!b) return;
   const a = b.dataset.st;
   if (a === 'lib') { await addLibraryFolder(b.dataset.p); renderStorage(); }
@@ -763,7 +762,8 @@ $('#profLockBox').addEventListener('click', async (e) => {
 // what the profile switches off is hidden: nowhere does the video player / the YouTube link / the TV appear when it is off
 function applyProfileUi() {
   const v = feat('video'), d = feat('display'), y = feat('youtube');
-  const off = { 'TV screen — common': !(v || d), 'Start screen': !(v || d), 'Library folders': !v, 'YouTube': !y, 'Keyboard shortcuts': !v };
+  const off = { 'TV screen — common': !(v || d), 'Start screen': !(v || d), 'YouTube': !y, 'Keyboard shortcuts': !v };
+  $('#storageLibrarySection').hidden = !v;
   $$('#settingsModal .set-sec').forEach(s => s.classList.toggle('prof-off', !!off[s.dataset.sec]));
   const sec = document.querySelector('#settingsModal .set-sec.open'); if (sec && sec.classList.contains('prof-off')) openSetSec(null);
   const yb = $('#ytBtn'); if (yb) yb.hidden = !y;

@@ -410,7 +410,7 @@ async function uploadFiles(files, { dir, keepDir = true } = {}) {
   files = files.filter(f => !skipped.includes(f));
   if (!files.length) { toast(skipped.length ? 'Only videos and pictures can be uploaded (for folders: drop the files inside them)' : 'No files to upload', true); return []; }
   if (!dir) {
-    dir = await pickFolder({ title: 'Upload to the Pi', ok: 'Upload here', start: S.uploadDir,
+    dir = await pickFolder({ title: 'Upload to the Pi', ok: 'Upload here', start: await window.playerUploadStart('video', S.uploadDir),
       note: `${items(files.length)} (${fmtBytes(files.reduce((n, f) => n + f.size, 0))}) from this computer. Choose the folder on the Pi, a pendrive or a NAS to keep them in — a folder that is in the library shows them here.` });
     if (!dir) return [];
   }

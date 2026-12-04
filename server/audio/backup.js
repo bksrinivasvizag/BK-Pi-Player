@@ -33,6 +33,7 @@ class Backup {
   constructor(opts) {
     Object.assign(this, { cfg: opts.cfg, dataDir: opts.dataDir, musicDir: opts.musicDir, storage: opts.storage, system: opts.system, player: opts.player });
     this.log = opts.log || (() => {});
+    this.paths = opts.paths || {};
     this.tvDir = opts.tvDir || path.join(opts.musicDir, 'TV');      // (BK (Pi) Player: the TV's folders are shared, in the video folder)
     this.now = opts.now || (() => new Date());
     this.statusFile = opts.statusFile || '/run/bk-image/status';
@@ -110,11 +111,11 @@ class Backup {
       const file = path.join(dir, 'settings', name);
       await fsp.writeFile(file + '.part', JSON.stringify(snap, null, 1));
       await fsp.rename(file + '.part', file);
-      const songs = await this.mirror(path.join(this.musicDir, 'Scheduled'), path.join(dir, 'Scheduled'));
-      const pictures = await this.mirror(path.join(this.tvDir), path.join(dir, 'TV'))
-        + await this.mirror(path.join(this.tvDir, 'Videos'), path.join(dir, 'TV', 'Videos'))      // (and the TV videos,
-        + await this.mirror(path.join(this.tvDir, 'Slideshow'), path.join(dir, 'TV', 'Slideshow'))  //  the slideshow
-        + await this.mirror(path.join(this.tvDir, 'Slideshow', 'Music'), path.join(dir, 'TV', 'Slideshow', 'Music'));   //  and its music)
+      const songs = await this.mirror(this.paths.scheduled || path.join(this.musicDir, 'Scheduled'), path.join(dir, 'Scheduled'));
+      const pictures = await this.mirror(this.paths.pictures || path.join(this.tvDir, 'Image'), path.join(dir, 'TV'))
+        + await this.mirror(this.paths.loops || path.join(this.tvDir, 'Videos', 'Loops'), path.join(dir, 'TV', 'Videos'))
+        + await this.mirror(this.paths.slides || path.join(this.tvDir, 'Slideshow'), path.join(dir, 'TV', 'Slideshow'))  //  the slideshow
+        + await this.mirror(this.paths.music || path.join(this.tvDir, 'Slideshow', 'Music'), path.join(dir, 'TV', 'Slideshow', 'Music'));   //  and its music)
       await this.prune(path.join(dir, 'settings'), /^bk-backup-.*\.json$/, this.opts().keep);
       this.log(`backup: ${file} (${reason})`);
       const extra = [songs ? `${songs} new scheduled song${songs === 1 ? '' : 's'}` : '', pictures ? `${pictures} new TV picture${pictures === 1 ? '' : 's'}` : ''].filter(Boolean);
@@ -180,11 +181,11 @@ class Backup {
       if (/^[^/\\]+\.json$/.test(name) && typeof text === 'string') await fsp.writeFile(path.join(pdir, name), text);
     }
     // the Scheduled songs and the TV pictures, from that Pi's copy on the NAS (only the ones missing here)
-    const back = async (sub) => {
+    const back = async (sub, field, tvTarget) => {
       let n = 0;
       const src = host && this.folder() ? path.join(this.folder(), host, sub) : '';
       if (!src || !fs.existsSync(src)) return 0;
-      const dst = sub === 'TV' || sub.startsWith('TV' + path.sep) ? path.join(this.tvDir, sub.slice(2)) : path.join(this.musicDir, sub);
+      const dst = this.paths[field] || (tvTarget ? path.join(this.tvDir, tvTarget) : path.join(this.musicDir, sub));
       await fsp.mkdir(dst, { recursive: true });
       for (const name of await fsp.readdir(src).catch(() => [])) {
         if (name.startsWith('.') || fs.existsSync(path.join(dst, name))) continue;
@@ -192,9 +193,10 @@ class Backup {
       }
       return n;
     };
-    const songs = await back('Scheduled');
-    const pictures = await back('TV') + await back(path.join('TV', 'Videos')) + await back(path.join('TV', 'Slideshow'))
-      + await back(path.join('TV', 'Slideshow', 'Music'));
+    const songs = await back('Scheduled', 'scheduled');
+    const pictures = await back('TV', 'pictures', 'Image') + await back(path.join('TV', 'Videos'), 'loops', path.join('Videos', 'Loops'))
+      + await back(path.join('TV', 'Slideshow'), 'slides', 'Slideshow')
+      + await back(path.join('TV', 'Slideshow', 'Music'), 'music', path.join('Slideshow', 'Music'));
     return { ok: true, next, songs, pictures, key: next.remote.key };
   }
 

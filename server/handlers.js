@@ -387,6 +387,12 @@ function makeHandlers(ctx) {
       return { ok: true, key: k, urls: SYS.urls(k), msg: 'New remote key saved — old links and QR codes no longer work' };
     },
     qr: async ({ text }) => ({ ok: true, svg: await require('qrcode').toString(String(text || '').slice(0, 400), { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#000000', light: '#ffffff' } }) }),
+    localPaths: () => ({ ok: true, paths: ctx.localPaths(),
+      configured: { video: !!cfg.get('videoFolder'), audio: !!cfg.get('audio.musicFolder') } }),
+    saveLocalPaths: ({ edits }) => {
+      const changed = ctx.saveLocalPaths(edits);
+      return changed ? SYS.restartPlayer(() => V.close()) : { ok: true, msg: 'Paths saved.' };
+    },
     restartPlayer: () => SYS.restartPlayer(() => V.close()),
     reboot: () => SYS.power('reboot', () => { V.save(); cfg.saveNow(); }),
     shutdown: () => SYS.power('poweroff', () => { V.save(); cfg.saveNow(); }),

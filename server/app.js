@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { Config, defaultDataDir, defaultMusicDir } = require('./config');
+const { localPaths, saveLocalPaths } = require('./local-paths');
 const { Library } = require('./library');
 const { Durations } = require('./media');
 const { YouTube } = require('./youtube');
@@ -39,11 +40,12 @@ async function createApp(opts = {}) {
   if (!remote.key) { remote.key = DEFAULT_KEY; cfg.set({ remote }); }
   const wanted = Number(opts.port);
   const port = opts.port !== undefined && opts.port !== true && opts.port !== '' && Number.isInteger(wanted) && wanted >= 0 && wanted < 65536 ? wanted : (remote.port || 8081);
-  const videoDir = path.resolve(opts.videoDir || cfg.get('videoFolder') || defaultMusicDir(dataDir));
+  const defaults = { video: path.resolve(opts.videoDir || defaultMusicDir(dataDir)), audio: path.resolve(opts.audioDir || defaultAudioDir(dataDir)) };
+  const paths = localPaths(cfg.data, defaults);
+  const { audio: audioDir, video: videoDir } = paths;
   fs.mkdirSync(videoDir, { recursive: true });
 
   const engineKind = opts.engine || process.env.BKP_ENGINE || (process.platform === 'linux' ? 'mpv' : 'mock');
-  const audioDir = path.resolve(opts.audioDir || cfg.get('audio.musicFolder') || defaultAudioDir(dataDir));
   // the profile: which parts run (profiles.js)
   // the profile: the stored one (default video+display; an unknown / removed value such as an old "all" also gives the default);
   // opts.profile / BKP_PROFILE may name the hidden internal profile (tests only: audio + video + every TV mode)
@@ -71,7 +73,7 @@ async function createApp(opts = {}) {
     if (!page) return null;
     return { page, phone: page.replace('/?k=', '/phone/?k='), address: page.replace(/^https?:\/\//, '').replace(/\/\?k=.*$/, ''), key };
   };
-  const tv = new Tv({ cfg, folder: path.join(videoDir, 'TV'), musicDir: videoDir, dataDir, log, now: opts.tvNow, drmDir: opts.tvDrmDir, pretend: engineKind !== 'mpv',
+  const tv = new Tv({ cfg, paths, folder: path.join(videoDir, 'TV'), musicDir: videoDir, dataDir, log, now: opts.tvNow, drmDir: opts.tvDrmDir, pretend: engineKind !== 'mpv',
     makeScreen: opts.tvScreen || (engineKind === 'mpv' ? () => new MpvScreen({ log, ytdlPath: () => youtube.toolPath() }) : () => new MockScreen()),
     makeMusic: opts.tvMusic || (engineKind === 'mpv' ? () => new MpvScreen({ log, audioOnly: true }) : () => new MockScreen()),
     uptime: opts.tvUptime || opts.uptime, links: opts.tvLinks || startLinks, makeStart: opts.tvMakeStart,
@@ -98,7 +100,7 @@ async function createApp(opts = {}) {
   const getKey = () => cfg.get('remote', {}).key;
   const setKey = (k) => { cfg.set({ remote: { ...cfg.get('remote', {}), key: k } }); cfg.saveNow(); setTimeout(() => server && server.dropClients(), 200); };
   // the audio player: built when the profile has it on (audio-mount.js)
-  audio = new AudioMount({ cfg, dataDir, musicDir: audioDir, tvDir: path.join(videoDir, 'TV'), toolDir: path.join(dataDir, 'tools'), storage, system, tv, version: VERSION, port, engineKind, log,
+  audio = new AudioMount({ cfg, paths, dataDir, musicDir: audioDir, tvDir: path.join(videoDir, 'TV'), toolDir: path.join(dataDir, 'tools'), storage, system, tv, version: VERSION, port, engineKind, log,
     getKey, setKey, opts: opts.audio || {}, webDir: path.join(ROOT, 'audio', 'web'), phoneDir: path.join(ROOT, 'audio', 'phone') });
   audio.on('change', () => player.emit('change'));
   let videoOn = false;
@@ -141,6 +143,12 @@ async function createApp(opts = {}) {
   }
   const ctx = {
     player, library, youtube, storage, system, cfg, port, engine: engineKind, tv, sound, thumbs, durations, saveLibrary, audio,
+    localPaths: () => localPaths(cfg.data, defaults),
+    saveLocalPaths: edits => saveLocalPaths(cfg, defaults, edits, [
+      defaults.audio, defaults.video, audioDir, videoDir,
+      ...library.folders.map(f => f.path).filter(p => !storage.isRemote(p)),
+      ...(audio.library?.folders || []).map(f => f.path).filter(p => !storage.isRemote(p)),
+    ]),
     audioYtFolder: () => cfg.get('audio.ytFolder') || path.join(audioDir, 'YouTube'),   // Settings › YouTube › Audio player (also while the audio player is off)
     getKey, setKey,
     profile: () => profile, profileInfo: pinfo, setProfile, setDisplayModes, profileList: () => Profiles.all(picks()),

@@ -490,7 +490,7 @@ function pickFolder({ title = 'Choose a folder', ok = 'Use this folder', note = 
     const r = await q('fsList', {}, true);
     if (pick !== me) return;
     me.places = r.places || [];
-    if (!me.places.length) { $('#pickList').innerHTML = `<div class="empty">No places found on the Pi.<br>Plug in a pendrive or add a NAS (Settings › Pendrives and NAS).</div>`; renderPickPlaces(); return; }
+    if (!me.places.length) { $('#pickList').innerHTML = `<div class="empty">No places found on the Pi.<br>Plug in a pendrive or add a NAS (Settings › Storage › NAS).</div>`; renderPickPlaces(); return; }
     const inPlace = start && me.places.some(p => start === p.path || start.startsWith(p.path.replace(/\/+$/, '') + '/'));
     await pickGo(inPlace ? start : me.places[0].path, inPlace ? me.places[0].path : '');
   });

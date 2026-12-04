@@ -447,7 +447,24 @@ function renderSubfolders(f, i, node, depth) {
     </div>` + (open ? renderSubfolders(f, i, n, depth + 1) : '');
   }).join('');
 }
+function renderStorageLibrary() {
+  $('#storageLibraryList').innerHTML = LIB.map((folder, i) =>
+    `<div class="pi-item"><div class="t">${esc(folder.name)}<div class="sub">${esc(folder.root)}</div></div>
+       <div class="btns"><label><input type="checkbox" data-library-toggle="${i}" ${folder.enabled ? 'checked' : ''}> Show</label>
+       <button type="button" data-library-remove="${i}">Remove</button></div></div>`).join('') || '<div class="sub">No library folders yet.</div>';
+}
+$('#storageLibraryList').addEventListener('change', e => {
+  const folder = LIB[e.target.dataset.libraryToggle];
+  if (folder) setFolderEnabled(folder, e.target.checked);
+});
+$('#storageLibraryList').addEventListener('click', e => {
+  const folder = LIB[e.target.dataset.libraryRemove];
+  if (folder) removeFolder(folder);
+});
+$('#storageLibraryAdd').onclick = () => $('#addFolderBtn').click();
+$('#storageLibraryRescan').onclick = () => $('#rescanBtn').click();
 function renderFolders() {
+  renderStorageLibrary();
   const el = $('#folderList');
   const keepScroll = el.scrollTop;
   const collRow = (c, ic, label, n) => `
@@ -1743,7 +1760,7 @@ function pickFolder({ title = 'Choose a folder', ok = 'Use this folder', note = 
     const r = await q('fsList', {}, true);
     if (pick !== me) return;
     me.places = r.places || [];
-    if (!me.places.length) { $('#pickList').innerHTML = `<div class="empty">No places found on the Pi.<br>Plug in a pendrive or add a NAS (Settings › Pendrives and NAS).</div>`; renderPickPlaces(); return; }
+    if (!me.places.length) { $('#pickList').innerHTML = `<div class="empty">No places found on the Pi.<br>Plug in a pendrive or add a NAS (Settings › Storage › NAS).</div>`; renderPickPlaces(); return; }
     const inPlace = start && me.places.some(p => start === p.path || start.startsWith(p.path.replace(/\/+$/, '') + '/'));
     await pickGo(inPlace ? start : me.places[0].path, inPlace ? me.places[0].path : '');
   });
@@ -2095,7 +2112,7 @@ async function chooseYtNasFolder(mode) {
   const shares = SET.nasShares || [];
   const path = await pickFolder({ title: 'NAS folder for YouTube songs', ok: mode === 'move' ? 'Move YouTube songs here' : 'Copy YouTube songs here',
     start: SET.ytNasFolder || (shares[0] && shares[0].path) || '',
-    note: shares.length ? 'Choose a folder on the NAS (or make a new one, e.g. “YouTube”).' : 'No NAS is added yet: add one in Settings › Pendrives and NAS first.' });
+    note: shares.length ? 'Choose a folder on the NAS (or make a new one, e.g. “YouTube”).' : 'No NAS is added yet: add one in Settings › Storage › NAS first.' });
   if (!path) return false;
   const r = await q('ytNas', { mode, path });
   if (r.ok) loadSettings();
@@ -2417,7 +2434,7 @@ let STO = null;
 const loadStorage = loader(async () => {
   seen.sv = ST.sv;
   const r = await q('storage', {}, true);
-  if (!r.ok) { if (!STO) $('#storageBox').innerHTML = `<div class="sub">Couldn’t read the drives of the Pi.</div>`; return; }
+  if (!r.ok) { if (!STO) for (const id of ['storageLocal', 'storageDrives', 'storageNas']) document.getElementById(id).textContent = 'Couldn’t read storage on the Pi.'; return; }
   STO = r;
   renderStorage();
 });
@@ -2425,31 +2442,30 @@ const spaceText = (free, size) => (size ? `${fmtBytes(free)} free of ${fmtBytes(
 function renderStorage() {
   const r = STO || {};
   const libBtn = (p) => p && !inLibrary(p) ? `<button data-st="lib" data-p="${esc(p)}" title="Add this place to the library">Add to library</button>` : '';
-  const parts = [];
+  const nasParts = [];
+  $('#storageLocal').replaceChildren();
   if (r.music) {
-    parts.push(`<div class="pi-item"><i data-icon="note">${svg('note')}</i><div class="t"><div>Pi music folder</div>
+    $('#storageLocal').innerHTML = `<div class="pi-item"><i data-icon="note">${svg('note')}</i><div class="t"><div>Pi music folder</div>
       <div class="sub">${esc(r.music.path || '')}${r.music.size || r.music.free ? ' · ' + spaceText(r.music.free, r.music.size) : ''}</div></div>
-      <div class="btns">${libBtn(r.music.path)}</div></div>`);
+      <div class="btns">${libBtn(r.music.path)}</div></div>`;
   }
   const drives = r.drives || [];
-  parts.push(`<div class="pi-group">Pendrives</div>`);
-  parts.push(drives.length ? drives.map(d => `<div class="pi-item"><i data-icon="usb">${svg('usb')}</i><div class="t"><div>${esc(d.label || d.name || folderName(d.path))}</div>
+  $('#storageDrives').innerHTML = drives.length ? drives.map(d => `<div class="pi-item"><i data-icon="usb">${svg('usb')}</i><div class="t"><div>${esc(d.label || d.name || folderName(d.path))}</div>
       <div class="sub">${esc(d.path || '')}${d.fs ? ' · ' + esc(d.fs) : ''}${d.size || d.free ? ' · ' + spaceText(d.free, d.size) : ''}</div></div>
       <div class="btns">${libBtn(d.path)}<button data-st="eject" data-p="${esc(d.path)}" data-n="${esc(d.label || d.name || '')}" title="Stop using it, so it can be unplugged safely">${icon('eject')} Safely remove</button></div></div>`).join('')
-    : `<div class="sub">No pendrive connected. Plug one into the Pi — it shows up here by itself.</div>`);
+    : `<div class="sub">No pendrive connected. Plug one into the Pi — it shows up here by itself.</div>`;
   const nas = r.nas || [];
-  parts.push(`<div class="pi-group">NAS (network drives)</div>`);
-  parts.push(nas.length ? nas.map(n => `<div class="pi-item ${n.connected ? '' : 'bad'}"><i data-icon="nas">${svg('nas')}</i><div class="t"><div>${esc(n.name || n.share || n.host)}</div>
+  nasParts.push(nas.length ? nas.map(n => `<div class="pi-item ${n.connected ? '' : 'bad'}"><i data-icon="nas">${svg('nas')}</i><div class="t"><div>${esc(n.name || n.share || n.host)}</div>
       <div class="sub">${esc(n.type === 'nfs' ? `${n.host}:${n.share}` : `//${n.host}/${n.share}`)} · ${String(n.type || 'smb').toUpperCase()}${n.guest ? ' · guest' : n.user ? ' · ' + esc(n.user) : ''}</div>
       <div class="sub">${n.connected ? '<span class="ok">Connected</span>' + (n.path ? ' · ' + esc(n.path) : '') : `<span class="err">Not connected${n.error ? ': ' + esc(n.error) : ''}</span>`}</div></div>
       <div class="btns">${n.connected ? libBtn(n.path) : `<button data-st="retry" data-id="${esc(n.id)}">Retry</button>`}<button data-st="nasrm" data-id="${esc(n.id)}" data-n="${esc(n.name || n.host)}">Remove</button></div></div>`).join('')
     : `<div class="sub">No NAS added yet — add one below.</div>`);
   if (r.pending && r.pending.count) {
-    parts.push(`<div class="pi-warn">${r.pending.count} file${r.pending.count === 1 ? '' : 's'}${r.pending.bytes ? ` (${fmtBytes(r.pending.bytes)})` : ''} waiting on the Pi to move to the NAS — they move by themselves when the NAS can be reached.</div>`);
+    nasParts.push(`<div class="pi-warn">${r.pending.count} file${r.pending.count === 1 ? '' : 's'}${r.pending.bytes ? ` (${fmtBytes(r.pending.bytes)})` : ''} waiting on the Pi to move to the NAS — they move by themselves when the NAS can be reached.</div>`);
   }
-  $('#storageBox').innerHTML = parts.join('');
+  $('#storageNas').innerHTML = nasParts.join('');
 }
-$('#storageBox').addEventListener('click', async (e) => {
+$('#storageMenu').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-st]'); if (!b) return;
   const a = b.dataset.st;
   if (a === 'lib') { await addLibraryFolder(b.dataset.p); renderStorage(); }
@@ -2927,7 +2943,7 @@ async function uploadFiles(files, { dir, queueAt, keepDir = true } = {}) {
   files = files.filter(f => !skipped.includes(f));
   if (!files.length) { toast(skipped.length ? 'Only music and video files can be uploaded (folders: drop the songs inside them)' : 'No files to upload'); return []; }
   if (!dir) {
-    dir = await pickFolder({ title: queueAt !== undefined ? 'Upload and add to the queue' : 'Upload songs to the Pi', ok: 'Upload here', start: S.uploadDir,
+    dir = await pickFolder({ title: queueAt !== undefined ? 'Upload and add to the queue' : 'Upload songs to the Pi', ok: 'Upload here', start: await window.playerUploadStart('audio', S.uploadDir),
       note: `${songs(files.length)} (${fmtBytes(files.reduce((n, f) => n + f.size, 0))}) from this computer. Choose the folder on the Pi, a pendrive or a NAS to keep them in.` });
     if (!dir) return [];
   }
@@ -3539,7 +3555,7 @@ function renderBackup() {
   const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const opt = (list, v) => list.map(([k, l]) => `<option value="${k}"${String(k) === String(v) ? ' selected' : ''}>${esc(l)}</option>`).join('');
   box.innerHTML = `
-    <div class="pl-folder"><i>${svg('nas')}</i><div class="t"><div>Backup folder on the NAS</div><div class="sub">${esc(b.hostDir || 'Add a NAS first (Settings › Pendrives and NAS)')}</div></div></div>
+    <div class="pl-folder"><i>${svg('nas')}</i><div class="t"><div>Backup folder on the NAS</div><div class="sub">${esc(b.hostDir || 'Add a NAS first (Settings › Storage › NAS)')}</div></div></div>
     <div class="set-row inline"><button id="bkFolder">Choose folder…</button></div>
 
     <div class="bk-part"><b>Player backup</b> — settings, schedules, playlists, favourites and the Scheduled songs</div>

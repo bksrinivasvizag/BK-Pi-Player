@@ -12,6 +12,7 @@
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/storage-tabs.css">
 </head>
 <body>
 <!-- BK Audio Player on a Raspberry Pi: the same window as the desktop app. The sound plays on the Pi;
@@ -375,8 +376,37 @@
           <div id="remoteLinks"></div>
         </div>
 
-        <h4>Pendrives and NAS</h4>
-        <div id="storageBox" class="pi-box"><div class="sub">Loading…</div></div>
+        <h4>Storage</h4>
+        <div id="storageMenu">
+          <div class="storage-tabs" role="tablist" aria-label="Storage">
+            <button type="button" role="tab" id="tab-paths" aria-controls="panel-paths" aria-selected="true" tabindex="0">Local save paths</button>
+            <button type="button" role="tab" id="tab-library" aria-controls="panel-library" aria-selected="false" tabindex="-1">Library folders</button>
+            <button type="button" role="tab" id="tab-drives" aria-controls="panel-drives" aria-selected="false" tabindex="-1">Pendrives</button>
+            <button type="button" role="tab" id="tab-nas" aria-controls="panel-nas" aria-selected="false" tabindex="-1">NAS</button>
+          </div>
+          <div role="tabpanel" id="panel-paths" aria-labelledby="tab-paths">
+        <div id="localPaths">
+          <p>Choose where each mode saves new files. Existing files stay in their current folders. Leave a field empty to use its default.</p>
+          <div class="path-fields"></div>
+          <button type="button" class="path-save" disabled>Save paths and restart player</button>
+          <p class="path-status" role="status"></p>
+        </div>
+          </div>
+          <div role="tabpanel" id="panel-library" aria-labelledby="tab-library" hidden>
+<div id="storageLocal" class="pi-box"></div>
+<div id="storageLibrarySection">
+          <div id="storageLibraryList" class="pi-box"></div>
+          <div class="set-row inline">
+            <button id="storageLibraryAdd" type="button">Add a folder…</button>
+            <button id="storageLibraryRescan" type="button">Rescan all</button>
+          </div>
+</div>
+          </div>
+          <div role="tabpanel" id="panel-drives" aria-labelledby="tab-drives" hidden>
+        <div id="storageDrives" class="pi-box"><div class="sub">Loading…</div></div>
+          </div>
+          <div role="tabpanel" id="panel-nas" aria-labelledby="tab-nas" hidden>
+<div id="storageNas" class="pi-box"></div>
         <h5 class="sub-h">Add a NAS (network drive)</h5>
         <div class="nas-form" id="nasForm">
           <div class="set-row inline"><button id="nasFind" title="Look for NAS drives and computers that share folders on this network">Find on network</button><span class="sub" id="nasFindNote"></span></div>
@@ -393,7 +423,8 @@
           <div class="set-note flush">The password is kept only on the Pi, in a file only the system can read. It is never shown or sent back to a page.</div>
           <div class="set-row inline"><button id="nasAddBtn" class="primary">Connect</button></div>
         </div>
-
+          </div>
+        </div>
         <h4>Network (the Pi's address)</h4>
         <div class="set-note">How the Pi gets its address on the network. <b>Automatic (DHCP)</b>: the router gives it, and it can change. <b>Fixed address (static)</b>: it always stays the same, so links, phones and Companion buttons keep working. (Reserving the address in the router does the same.)</div>
         <div id="netBox" class="net-box"><div class="sub">Reading the network…</div></div>
@@ -722,5 +753,7 @@
   <div class="toast" id="toast"></div>
 </div>
 <script src="/app.js"></script>
+<script src="/storage-tabs.js"></script>
+<script src="/local-paths.js"></script>
 </body>
 </html>

@@ -110,13 +110,14 @@ class AudioMount extends EventEmitter {
     const durations = new Durations(path.join(dataDir, 'durations.json'), ao.probe ? { probe: ao.probe } : {});
     const youtube = new YouTube({ dataDir, toolDir: o.toolDir, cfg, defaultFolder: path.join(musicDir, 'YouTube'), ...(ao.youtube || {}) });
     storageOver.musicDir = musicDir; storageOver.youtube = youtube;
+    storageOver.allowedRoots = (extra = []) => o.storage.allowedRoots.call(storage, o.paths ? [...extra, o.paths.scheduled] : extra);
     if (!(ao.youtube && ao.youtube.mountedCheck)) youtube.mountedCheck = (folder) => storage.mountedFor(folder);
     const hwVolume = ao.hwVolume || (engineKind === 'mpv' ? (id) => alsa.fullVolume(alsa.cardName(id)) : null);
     const player = new Player({ cfg, library, durations, youtube, makeEngine, log, version: o.version, hostname: os.hostname(), timers: ao.timers, hwVolume,
       uptime: ao.uptime, liveRetryDelays: ao.liveRetryDelays, schedFade: ao.schedFade });
     const playlists = new Playlists(dataDir, cfg, (entries) => player.resolveEntries(entries));
-    const backup = new Backup({ cfg, dataDir, musicDir, tvDir: o.tvDir, storage, system, player, log, now: ao.backupNow, statusFile: ao.imageStatusFile });
-    const scheduler = new Scheduler({ cfg, player, log, now: ao.schedNow, tickMs: ao.schedTickMs, folder: path.join(musicDir, 'Scheduled'), storage, onSaved: () => backup.changed(),
+    const backup = new Backup({ cfg, paths: o.paths, dataDir, musicDir, tvDir: o.tvDir, storage, system, player, log, now: ao.backupNow, statusFile: ao.imageStatusFile });
+    const scheduler = new Scheduler({ cfg, player, log, now: ao.schedNow, tickMs: ao.schedTickMs, folder: o.paths?.scheduled || path.join(musicDir, 'Scheduled'), storage, onSaved: () => backup.changed(),
       // the TV's clock check (tv.js checkClock: internet time, a clock chip, or set by hand); null = still being checked after power-on
       clockOk: ao.schedClockOk || (() => tv.clockOk === true) });
     player.on('settings', () => backup.changed());

@@ -209,16 +209,16 @@ class Tv extends EventEmitter {
   //       ytTool ({ ready(), ensure() } — the YouTube tool), cardsFile (/proc/asound/cards: the system default card)
   constructor(opts) {
     super();
-    this.cfg = opts.cfg; this.folder = opts.folder; this.musicDir = opts.musicDir || '';
+    this.cfg = opts.cfg; this.tvRoot = opts.folder; this.folder = opts.paths?.pictures || path.join(opts.folder, 'Image'); this.musicDir = opts.musicDir || '';
     this.devices = opts.devices || (() => []);
     this.soundInUse = opts.soundInUse || (() => []);
     this.ytTool = opts.ytTool || null;
     this.cardsFile = opts.cardsFile || '/proc/asound/cards';
     this.ytFail = null; this.ytFetch = null; this.ytRetry = null;
     this.soundSig = ''; this.soundNote = ''; this.soundAuto = false; this.soundLabel = ''; this.lent = {}; this.inUseSig = ''; this.soundTimer = null;
-    this.videoFolder = path.join(opts.folder, 'Videos');      // the videos (Play videos), beside the pictures
-    this.slideFolder = path.join(opts.folder, 'Slideshow');   // the slideshow's own pictures
-    this.musicFolder = path.join(this.slideFolder, 'Music');  // … and its background music
+    this.videoFolder = opts.paths?.loops || path.join(opts.folder, 'Videos', 'Loops');
+    this.slideFolder = opts.paths?.slides || path.join(opts.folder, 'Slideshow');   // the slideshow's own pictures
+    this.musicFolder = opts.paths?.music || path.join(this.slideFolder, 'Music');  // … and its background music
     const dataDir = opts.dataDir || path.dirname(opts.folder);
     this.slideList = path.join(dataDir, 'tv-slideshow.m3u');   // the pictures in their order, for the TV's mpv
     this.thumbDir = path.join(dataDir, 'tv-previews');
@@ -290,7 +290,25 @@ class Tv extends EventEmitter {
     this.log(`tv: the Pi was just switched on — the default mode: ${m}`);
   }
   start() {
+    const root = this.tvRoot;
+    const videos = path.join(root, 'Videos');
     fs.mkdirSync(this.folder, { recursive: true });
+    fs.mkdirSync(this.videoFolder, { recursive: true });
+    const marker = path.join(root, '.media-folders-v2');
+    if (!fs.existsSync(marker) && this.folder === path.join(root, 'Image') && this.videoFolder === path.join(videos, 'Loops')) {
+      for (const [source, destination, accepts] of [[root, this.folder, isImage], [videos, this.videoFolder, isVideo]]) {
+        for (const file of fs.readdirSync(source, { withFileTypes: true })) {
+          if (!file.isFile() || !accepts(file.name)) continue;
+          const target = path.join(destination, file.name);
+          if (fs.existsSync(target)) {
+            this.log(`tv: kept existing files in both folders: ${file.name}`);
+            continue;
+          }
+          fs.renameSync(path.join(source, file.name), target);
+        }
+      }
+      fs.writeFileSync(marker, '');
+    }
     if (this.uptime() < 300) this.bootModeApply();
     const o = this.opts();
     this.checkLinks();
