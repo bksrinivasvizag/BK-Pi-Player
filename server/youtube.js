@@ -401,6 +401,7 @@ class YouTube extends EventEmitter {
   }
   autoUpdate() {
     if (process.env.BKP_YTDLP || !exists(this.toolPath())) return;
+    if (this.cfg.get('ytAuto') === false) return;           // Settings › YouTube › "Update automatically" is off
     if (Date.now() - (this.cfg.get('ytChecked') || 0) < 20 * 3600000) return;
     setTimeout(() => { this.update().catch(() => {}); }, 30000).unref?.();
   }

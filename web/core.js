@@ -31,6 +31,7 @@ const ICONS = {
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   check: '<path d="M5 12l5 5 9-10" stroke-width="3"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
@@ -238,6 +239,7 @@ const S = {
   uploadDir: '',           // the folder on the Pi files were last uploaded to
   remoteNet: '',           // Settings › Phone…: the address picked for the QR code
   ytWhere: 'end', ytMode: 'stream',
+  uiZoom: 'auto', textSize: 1, show: {}, timeMode: 'left',
 };
 (function loadPrefs() {
   let p = null;
@@ -248,7 +250,11 @@ const S = {
   if (typeof p.uploadDir === 'string') S.uploadDir = p.uploadDir;
   if (typeof p.remoteNet === 'string') S.remoteNet = p.remoteNet;
   if (['end', 'next'].includes(p.ytWhere)) S.ytWhere = p.ytWhere;
-  if (['stream', 'download'].includes(p.ytMode)) S.ytMode = p.ytMode;
+  if (['stream', 'download', 'save'].includes(p.ytMode)) S.ytMode = p.ytMode;
+  if (typeof p.uiZoom === 'string') S.uiZoom = p.uiZoom;                      // Settings › Display
+  if ([0.9, 1, 1.15, 1.3, 1.5].includes(+p.textSize)) S.textSize = +p.textSize;
+  if (p.show && typeof p.show === 'object') S.show = p.show;                  // Settings › Show / hide (false: hidden)
+  if (['left', 'both', 'total'].includes(p.timeMode)) S.timeMode = p.timeMode;  // Settings › Playback › Times
   if (p.libView && typeof p.libView === 'object') S.libView = p.libView;     // the Library's chosen folder / list
   if (p.split && typeof p.split === 'object') S.split = p.split;             // the Video player's block sizes (split.js)
 })();
@@ -461,6 +467,8 @@ function onState(s) {
   clockBar();
   netKeepCheck();
   tvState();
+  if (typeof schedState === 'function') schedState();     // Scheduler, Coming up, sleep timer, Undo (sched.js)
+  if (typeof renderPd === 'function') renderPd();         // a new pendrive (library.js)
 }
 // the clock: moves the progress bar and the times between the Pi's updates
 setInterval(() => { if (connected && ST.q.playing) updateTime(); }, 250);

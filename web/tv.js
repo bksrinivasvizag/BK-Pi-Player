@@ -34,6 +34,14 @@ const tvDmy = (date) => date.split('-').reverse().join('-');
 function tvThumb(name, mtime, cls = '') {
   return name ? `<span class="tv-thumb ${cls}"><img src="${tvSrc(name, mtime)}" alt="" loading="lazy"></span>` : `<span class="tv-thumb ${cls} black"></span>`;
 }
+// the YouTube tab: the live channels of Settings › YouTube (one list with the audio player) — one press plays one
+const liveKey = (u) => String(u || '').replace(/^https?:\/\/(www\.|m\.)?/i, '').replace(/\/+$/, '').toLowerCase();
+function tvLiveRow(t) {
+  const list = typeof LIVE !== 'undefined' && Array.isArray(LIVE) ? LIVE : [];
+  const on = liveKey(t.ytLink);
+  const btns = list.map((c, i) => `<button type="button" class="tv-live${liveKey(c.url) === on ? ' on' : ''}" data-tvlive="${i}" title="${liveKey(c.url) === on ? 'On the TV now' : 'Play what this channel streams live on the TV'}">${icon('yt')}<span>${esc(c.name)}</span></button>`).join('');
+  return `<div class="set-row tv-live-row"><span class="tv-live-lbl">Live channels:</span>${btns || '<span class="sub">none yet</span>'}<button type="button" class="link-btn" id="tvLiveAdd" title="Add or remove live channels (Settings › YouTube)">+ Add</button></div>`;
+}
 function renderTv() {
   const t = TV; if (!t) return;
   // typing in a box while the TV changes: the box keeps the typing place
@@ -47,6 +55,7 @@ function renderTv() {
   // the Video player's screen has the same Screen panel (the screen settings are no longer in Settings)
   const ps = $('#playerScreenBox'); if (ps && ROUTE === 'player') ps.innerHTML = tvScreenPanel(t);
   if (typeof renderHome === 'function') renderHome();
+  if (typeof tvSchedRedraw === 'function') tvSchedRedraw();       // the TV Scheduler window (sched.js), when open
   const a = typing && document.getElementById(typing.id);
   if (a) { a.value = typing.value; a.focus(); try { a.setSelectionRange(typing.s, typing.e); } catch {} }
 }
@@ -162,7 +171,7 @@ function drawTv(t, box, view = 'common') {
     const secsOwn = tvSlideOwn || !SLIDE_PRESETS.includes(+t.slideSecs);
     const secsLabel = (s) => (s < 60 ? `${s} second${s === 1 ? '' : 's'}` : s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s / 60} minute${s > 60 ? 's' : ''}`);
     const rows = slides.map((f, i) => `<div class="row tv-row">${tvSlideThumb(f.name, f.mtime)}<div class="t"><div>${esc(f.name)}</div><div class="sub">${i + 1} of ${slides.length} · ${fmtBytes(f.size)}</div></div>
-        <button data-tvslidedel="${i}" class="danger" title="Delete this picture from the slideshow">Delete</button></div>`).join('');
+        <button data-tvat="slide:${i}" title="Show this picture on the TV at a set time (TV Scheduler)">${icon('clock')} Show at a time…</button><button data-tvslidedel="${i}" class="danger" title="Delete this picture from the slideshow">Delete</button></div>`).join('');
     const musics = t.musicFiles || [];
     const mrows = musics.map((f, i) => `<div class="row tv-row${f.name === t.slideMusic ? ' on' : ''}"><span class="tv-thumb tv-music">♪</span><div class="t"><div>${esc(f.name)}</div><div class="sub">${f.name === t.slideMusic ? '<span class="se-where pi">chosen</span> ' : ''}${fmtBytes(f.size)}</div></div>
         ${f.name === t.slideMusic ? '' : `<button data-tvmusicuse="${i}" title="The background music of the slideshow">Use</button>`}<button data-tvmusicdel="${i}" class="danger" title="Delete this music file from the Pi">Delete</button></div>`).join('');
@@ -172,6 +181,7 @@ function drawTv(t, box, view = 'common') {
       <button id="tvAddSlides" class="primary" title="Choose pictures on this computer — several at once">Add pictures…</button>
       <span class="sub">${slides.length ? `${slides.length} picture${slides.length === 1 ? '' : 's'}, in the order of their names (1, 2, … 10)` : 'No pictures yet'}</span>
     </div>
+    ${tvNasBox('slides', t)}
     <div class="set-row tv-keep">Change the picture every <select id="tvSlideSecs">${opt([...SLIDE_PRESETS.map(s => [s, secsLabel(s)]), ['custom', 'Seconds of my own…']], secsOwn ? 'custom' : t.slideSecs)}</select>
       ${secsOwn ? `<span class="tv-keep-own"><input type="number" id="tvSlideSecsOwn" min="1" max="3600" step="1" value="${+t.slideSecs || 10}"> seconds <button id="tvSlideSecsSave"${tvSlideOwn && !SLIDE_PRESETS.includes(+t.slideSecs) ? '' : ' class="primary"'}>Save</button></span>` : ''}</div>
     <div class="set-row">Order <span class="seg yt-seg tv-orient">${[['name', 'By name'], ['shuffle', 'Shuffle']].map(([k, l]) => `<button data-tvslideorder="${k}"${(t.slideOrder || 'name') === k ? ' class="on"' : ''}>${l}</button>`).join('')}</span></div>
@@ -196,6 +206,7 @@ function drawTv(t, box, view = 'common') {
       <input type="url" id="tvYtLink" placeholder="Paste a YouTube link here" value="${esc(tvYtDraft !== null ? tvYtDraft : '')}" spellcheck="false" autocomplete="off">
       <button id="tvYtPlay" class="primary">Play on the TV</button>
     </div>
+    ${tvLiveRow(t)}
     <div class="set-row tv-def">On the TV: ${t.ytLink ? `<b>${esc(t.ytTitle || (n.youtube && n.name) || 'YouTube')}</b> <span class="sub">${esc(t.ytLink.replace(/^https:\/\/(www\.)?/, ''))}</span>` : '<span class="sub">no link yet — paste one above</span>'}</div>
     ${t.ytFail ? `<div class="set-row inline"><span class="tv-err">${esc(t.ytFail)} — tried again every minute</span><button id="tvYtRetry">Try again now</button></div>` : ''}
     <label class="set-row">Quality <select id="tvYtQuality">${opt([[1080, 'Up to 1080p (Full HD)'], [720, 'Up to 720p — for a slower internet'], [480, 'Up to 480p — for a slow internet']], t.ytQuality)}</select></label>
@@ -214,7 +225,7 @@ function drawTv(t, box, view = 'common') {
         : f.date ? (f.date === t.today ? '<span class="se-where pi">today</span> ' : f.date < t.today ? '<span class="se-where yt">past day</span> ' : '') + esc(tvDay(f.date, true))
         : '<span class="se-where wait">custom picture</span> shown when chosen (Custom picture…)';
       return `<div class="row tv-row">${tvThumb(f.name, f.mtime)}<div class="t"><div>${esc(f.name)}</div><div class="sub">${k} · ${fmtBytes(f.size)}</div></div>
-        <button data-tvimg="${i}" title="Show this picture on the TV until midnight">Show</button>${f.isDefault ? '' : `<button data-tvdef="${i}" title="Show this picture on days without their own picture">Default</button>`}<button data-tvdel="${i}" class="danger" title="Delete this picture from the Pi">Delete</button></div>`;
+        <button data-tvimg="${i}" title="Show this picture on the TV until midnight">Show</button><button data-tvat="img:${i}" title="Show this picture on the TV at a set time (TV Scheduler)">${icon('clock')} Show at a time…</button>${f.isDefault ? '' : `<button data-tvdef="${i}" title="Show this picture on days without their own picture">Default</button>`}<button data-tvdel="${i}" class="danger" title="Delete this picture from the Pi">Delete</button></div>`;
     }).join('');
     lib = `
     <div class="bk-part"><b>Pictures</b> — kept on the Pi’s SD card (${esc(t.folder)})</div>
@@ -225,6 +236,7 @@ function drawTv(t, box, view = 'common') {
       <button id="tvAddMany" title="Pictures already named after their date, e.g. 27-11-2026.jpg — several at once">Add pictures named by date…</button>
     </div>
     <div class="set-note">Names like <b>27-11-2026.jpg</b>, 27-11-26.jpg or 2026-11-27.jpg (JPG, PNG, WebP, BMP or GIF). A new picture for a day replaces that day’s picture. The default picture is <b>image.jpg</b> (or the one you choose).</div>
+    ${tvNasBox('pictures', t)}
     <div class="sub tv-h">The next two weeks — click a day to add or change its picture</div>
     <div class="tv-days">${days}</div>
     <div class="set-row tv-def">Default picture: ${def ? `<b>${esc(def.name)}</b>` : '<span class="sub">none yet — days without their own picture show a black screen</span>'}</div>
@@ -246,7 +258,7 @@ function drawTv(t, box, view = 'common') {
         : f.day ? `${f.day === todayDay ? '<span class="se-where pi">today</span> ' : ''}day ${f.day} of every month`
         : '<span class="se-where wait">custom video</span> played when chosen (Custom video…)';
       return `<div class="row tv-row">${tvVidThumb(f.name, f.mtime)}<div class="t"><div>${esc(f.name)}</div><div class="sub">${k} · ${fmtBytes(f.size)}</div></div>
-        <button data-tvvid="${i}" title="Play this video on the TV until midnight">Play</button>${f.isDefault ? '' : `<button data-tvvdef="${i}" title="Play this video on days without their own video">Default</button>`}<button data-tvvdel="${i}" class="danger" title="Delete this video from the Pi">Delete</button></div>`;
+        <button data-tvvid="${i}" title="Play this video on the TV until midnight">Play</button><button data-tvat="vid:${i}" title="Show this video on the TV at a set time (TV Scheduler)">${icon('clock')} Show at a time…</button>${f.isDefault ? '' : `<button data-tvvdef="${i}" title="Play this video on days without their own video">Default</button>`}<button data-tvvdel="${i}" class="danger" title="Delete this video from the Pi">Delete</button></div>`;
     }).join('');
     lib = `
     <div class="bk-part"><b>Videos</b> — kept on the Pi’s SD card (${esc(t.videoFolder || '')}), each played in a loop without a break</div>
@@ -257,6 +269,7 @@ function drawTv(t, box, view = 'common') {
       <button id="tvAddVidMany" title="Videos already named after their day, e.g. 1.mp4 … 31.mp4 — several at once">Add videos named by day…</button>
     </div>
     <div class="set-note">Names like <b>1.mp4 … 31.mp4</b> (that day of every month; also “27 Murli.mp4”). A video named after a full date, like 27-11-2026.mp4, plays on that day only — before the one for the day. Days without a video play the default video (<b>video.mp4</b> or the one you choose). MP4, MOV, MKV or WebM; a new video for a day replaces that day’s video.</div>
+    ${tvNasBox('videos', t)}
     <div class="sub tv-h">Day 1 to 31 of every month — click a day to add or change its video${t.videoToday ? ` · today: <b>${esc(t.videoToday)}</b>` : ''}</div>
     <div class="tv-days tv-vdays">${vdays}</div>
     <div class="set-row tv-def">Default video: ${dvid ? `<b>${esc(dvid.name)}</b>` : '<span class="sub">none yet — days without their own video show the default screen</span>'}</div>
@@ -269,7 +282,7 @@ function drawTv(t, box, view = 'common') {
     box.innerHTML = power + screenBlock + soundBlock + `<div class="sub tv-stats" id="tvStats" title="How the TV’s own player is doing (every 5 seconds while this section is open)">${esc(tvStatsText(tvStatsLast))}</div>`;
     return;
   }
-  box.innerHTML = tvScreenPanel(t) + (here ? nowBlock : notHere) + lib;
+  box.innerHTML = tvScreenPanel(t) + (typeof tsCard === 'function' ? tsCard(view) : '') + (here ? nowBlock : notHere) + lib;
 }
 // ---- the Screen panel at the top of every TV mode's screen (and the Video player's): switch the TV screen on / off, the HDMI
 // port, the picture size, horizontal / vertical, the sound card, volume and mute — folded, with the current choice in one line
@@ -285,7 +298,11 @@ function tvScreenSummary(t) {
 function tvScreenPanel(t) {
   const tmp = document.createElement('div');
   drawTv(t, tmp, 'common');                                         // (the controls, as they were in Settings)
-  return `<details class="tv-screen-panel"${tvScreenOpen ? ' open' : ''}><summary><b>Screen</b><span class="sub">${esc(tvScreenSummary(t))}</span></summary>
+  // folded: a button row (the TV icon, "Screen settings", the current choice, "Change ▾"); open: "Close ▴"
+  return `<details class="tv-screen-panel"${tvScreenOpen ? ' open' : ''}><summary>
+      <span class="tvs-ic">${icon('tv')}</span>
+      <span class="tvs-t"><b>Screen settings</b><span class="sub">${esc(tvScreenSummary(t))}</span></span>
+      <span class="tvs-btn"><span class="tvs-change">Change</span><span class="tvs-close">Close</span>${icon('chev')}</span></summary>
     <div class="tv-screen-body">${tmp.innerHTML}</div></details>`;
 }
 // ---- how the TV's own player is doing: the picture, the decoder, frames dropped, the cache, its share of the Pi —
@@ -368,13 +385,15 @@ function drawTvStart(t, box) {
 // kind 'video': into the videos folder (date: 'day:N' — that day of every month · 'default' · 'custom' · '' named by day)
 async function tvUpload(files, date, kind = '') {
   let added = 0, last = null;
+  // for a TV Scheduler time (its one picture / video): kept on the Pi, not shown now — chosen in the editor (sched.js)
+  const forTs = typeof tsUpWait !== 'undefined' && !!tsUpWait; if (forTs) tsUpWait = '';
   const word = kind === 'video' ? 'video' : kind === 'music' ? 'music file' : 'picture';
   if (files.length > 1 || files[0].size > 2e6) toast(`Sending ${files.length === 1 ? `the ${word}` : `${files.length} ${word}s`} to the Pi…${kind === 'video' ? ' (a big video takes a while)' : ''}`);
   for (const f of files) {
     let r;
     try {
       // a custom picture / video goes on the TV at once (until midnight)
-      const res = await fetch(`/api/tvupload?name=${encodeURIComponent(f.name)}&date=${encodeURIComponent(date || '')}${date === 'custom' ? '&show=1' : ''}${kind ? `&kind=${kind}` : ''}`, { method: 'POST', headers: { 'X-Key': KEY }, body: f });
+      const res = await fetch(`/api/tvupload?name=${encodeURIComponent(f.name)}&date=${encodeURIComponent(date || '')}${date === 'custom' && !forTs ? '&show=1' : ''}${kind ? `&kind=${kind}` : ''}`, { method: 'POST', headers: { 'X-Key': KEY }, body: f });
       if (res.status === 403) { keyGone(); return; }
       r = await res.json();
     } catch { r = { ok: false, error: 'Not connected to the Pi — try again in a moment' }; }
@@ -382,11 +401,12 @@ async function tvUpload(files, date, kind = '') {
   }
   if (added === 1 && last) toast(last.msg);
   else if (added > 1) toast(`Added ${added} of ${files.length} ${word}s`);
-  if (date === 'custom' && added) tvPickOpen = false;
+  if (forTs && last && typeof tsItem !== 'undefined' && tsItem) tsItem.file = last.name;
+  else if (date === 'custom' && added) tvPickOpen = false;
   loadTv();
 }
 function tvPick(date, many, kind = '') {
-  tvUpDate = date; tvUpKind = kind;
+  tvUpDate = date; tvUpKind = kind; if (typeof tsUpWait !== 'undefined') tsUpWait = '';       // (the TV Scheduler sets tsUpWait after this)
   const i = $('#tvFiles'); i.multiple = !!many; i.value = '';
   i.accept = kind === 'video' ? 'video/*,.mp4,.m4v,.mov,.mkv,.webm,.avi,.ts'
     : kind === 'music' ? 'audio/*,.mp3,.m4a,.aac,.ogg,.opus,.flac,.wav'
@@ -445,7 +465,7 @@ tvListen('click', async (e) => {
   // whatever would put this mode (or the start screen) on the TV asks first when something else is on it (modes.js: ensureMode)
   if (b.closest('#modeBox') && modeScreen()) {
     const d = b.dataset;
-    const puts = !!d.tvmode || (d.tvshow && d.tvshow !== 'custom') || d.tvimg !== undefined || d.tvvid !== undefined || d.tvytplay !== undefined
+    const puts = !!d.tvmode || (d.tvshow && d.tvshow !== 'custom') || d.tvimg !== undefined || d.tvvid !== undefined || d.tvytplay !== undefined || d.tvlive !== undefined
       || ['tvYtPlay', 'tvYtRetry', 'tvAddCustom', 'tvAddCustomV'].includes(b.id);
     if (puts && !(await ensureMode(modeByRoute(ROUTE).id))) return;
   }
@@ -502,6 +522,13 @@ tvListen('click', async (e) => {
     if (r.ok) tvYtDraft = null;
     loadTv(); return;
   }
+  if (b.dataset.tvlive !== undefined) {
+    const c = (LIVE || [])[+b.dataset.tvlive]; if (!c) return;
+    const r = await q('tvSet', { ytLink: c.url }, true);
+    if (r.ok) toast(`TV: “${c.name}” — what the channel streams live`); else toast(r.error || 'Couldn’t play it', true);
+    loadTv(); return;
+  }
+  if (b.id === 'tvLiveAdd') { openSettings('YouTube'); return; }
   if (b.id === 'tvYtRetry') { await q('tvShow', { what: 'auto' }); loadTv(); return; }
   if (b.dataset.tvytplay !== undefined && l('tvytplay')) { await q('tvSet', { ytLink: l('tvytplay').link }); loadTv(); return; }
   if (b.dataset.tvytdel !== undefined && l('tvytdel')) { tvSet({ ytForget: l('tvytdel').link }); return; }
@@ -556,3 +583,57 @@ function tvState() {
   tvSeen = s;
   loadTv();
 }
+
+// ---- "From the NAS" in Pictures, Videos (loop) and Slideshow: new files from a NAS folder, by hand and at power-on
+// (server/tvnas.js — in the background; the TV keeps showing)
+const TV_NAS_WORD = { pictures: ['picture', 'pictures'], videos: ['video', 'videos'], slides: ['picture', 'slideshow pictures'] };
+function tvNasWhen(ms) {
+  const d = new Date(ms), t = new Date(), pad = (x) => String(x).padStart(2, '0');
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return d.toDateString() === t.toDateString() ? `today ${hm}` : `${pad(d.getDate())}-${pad(d.getMonth() + 1)} ${hm}`;
+}
+function tvNasBox(kind, t) {
+  const o = (t.nasPull || {})[kind];
+  if (!o) return '';
+  const w = TV_NAS_WORD[kind], L = o.last;
+  let last = '';
+  if (o.running) last = 'Updating from the NAS… the TV keeps showing';
+  else if (L && L.error) last = `Last update: ${tvNasWhen(L.at)}, ${esc(L.how)} — <span class="tv-err">${esc(L.error)}</span>`;
+  else if (L) {
+    const parts = [L.added && `${L.added} new`, L.changed && `${L.changed} changed`, L.removed && `${L.removed} deleted`, L.failed && `<span class="tv-err">${L.failed} could not be copied</span>`].filter(Boolean);
+    last = `Last update: ${tvNasWhen(L.at)}, ${esc(L.how)} · ${parts.length ? parts.join(', ') : 'nothing new'}`;
+  }
+  return `<div class="tv-nas" data-tvnas="${kind}">
+    <div class="tv-nas-hd">${icon('folderOpen')}<b>From the NAS</b><span class="sub">new ${w[1]}</span></div>
+    <div class="set-row inline tv-add">${o.path ? `<span class="tv-nas-path" title="${esc(o.path)}">${esc(o.path)}</span>` : '<span class="sub tv-nas-path">No NAS folder yet — choose one to fill this tab from the NAS</span>'}
+      <button type="button" data-tvnasact="pick">${o.path ? 'Change folder…' : 'Choose NAS folder…'}</button>
+      ${o.path ? `<button type="button" class="text-btn" data-tvnasact="clear" title="Stop taking files from this NAS folder (nothing is deleted)">Remove</button>
+      <button type="button" class="primary" data-tvnasact="now" title="Copy what is new or changed now — in the background">${icon('refresh')} ${o.running ? 'Updating…' : 'Update now'}</button>` : ''}</div>
+    ${o.path ? `<label class="check tv-nas-boot"><input type="checkbox" data-tvnasact="boot"${o.boot ? ' checked' : ''}> Also when the Pi starts (it waits up to 5 minutes for the NAS)</label>` : ''}
+    ${last ? `<div class="sub tv-nas-last">${last}</div>` : ''}
+    ${o.path ? `<div class="set-note">New and changed files are copied in the background — the TV keeps showing. This tab matches the NAS folder: a file deleted there is deleted here too, and one added here that is not in the NAS folder is deleted at the next update.</div>` : ''}
+  </div>`;
+}
+tvListen('click', async (e) => {
+  const b = e.target.closest('[data-tvnasact]'); if (!b || b.type === 'checkbox') return;
+  const kind = b.closest('[data-tvnas]').dataset.tvnas, o = ((TV || {}).nasPull || {})[kind] || {};
+  const act = b.dataset.tvnasact;
+  if (act === 'now') { await q('tvNasUpdate', { kind }); loadTv(); return; }
+  if (act === 'clear') { await q('tvNasSet', { kind, path: '' }); loadTv(); return; }
+  if (act === 'pick') {
+    const p = await pickFolder({ title: `NAS folder for new ${TV_NAS_WORD[kind][1]}`, ok: 'Take new files from here', start: o.path || '',
+      note: 'A folder on a NAS share (Settings › Storage › NAS). Its files are copied to this tab, and the tab follows it: a file deleted there is deleted here too.' });
+    if (!p) return;
+    // the tab will match the NAS folder: files here that are not in it are deleted — asked before anything is copied or deleted
+    const mine = kind === 'videos' ? (TV || {}).videoCount : kind === 'slides' ? ((TV || {}).slides || []).length : (TV || {}).count;
+    if (mine > 0 && !(await confirmBox({ message: `Take new ${TV_NAS_WORD[kind][1]} from this NAS folder?`, ok: 'Yes, match the NAS folder', danger: true,
+      detail: `Folder: ${p}. This tab will match that folder: the ${mine} ${TV_NAS_WORD[kind][mine === 1 ? 0 : 1]} on the Pi now will be deleted at the first update unless ${mine === 1 ? 'it is' : 'they are'} in that folder too. Only files directly in the NAS folder count, not the folders inside it.` }))) return;
+    const r = await q('tvNasSet', { kind, path: p });
+    if (r.ok) { await q('tvNasUpdate', { kind }, true); }
+    loadTv();
+  }
+});
+tvListen('change', async (e) => {
+  const c = e.target.closest('input[data-tvnasact="boot"]'); if (!c) return;
+  await q('tvNasSet', { kind: c.closest('[data-tvnas]').dataset.tvnas, boot: c.checked }); loadTv();
+});

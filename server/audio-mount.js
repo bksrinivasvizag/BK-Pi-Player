@@ -117,6 +117,9 @@ class AudioMount extends EventEmitter {
       uptime: ao.uptime, liveRetryDelays: ao.liveRetryDelays, schedFade: ao.schedFade });
     const playlists = new Playlists(dataDir, cfg, (entries) => player.resolveEntries(entries));
     const backup = new Backup({ cfg, paths: o.paths, dataDir, musicDir, tvDir: o.tvDir, storage, system, player, log, now: ao.backupNow, statusFile: ao.imageStatusFile });
+    const { PendriveOffer } = require('./pendrive');
+    const pendrive = new PendriveOffer({ cfg, library, storage, isMedia: require('./audio/media').isMedia, words: ['song', 'songs'], save: () => player.saveSoon(),
+      toast: (m) => player.toast(m), changed: () => player.changed() });
     const scheduler = new Scheduler({ cfg, player, log, now: ao.schedNow, tickMs: ao.schedTickMs, folder: o.paths?.scheduled || path.join(musicDir, 'Scheduled'), storage, onSaved: () => backup.changed(),
       // the TV's clock check (tv.js checkClock: internet time, a clock chip, or set by hand); null = still being checked after power-on
       clockOk: ao.schedClockOk || (() => tv.clockOk === true) });
@@ -133,16 +136,16 @@ class AudioMount extends EventEmitter {
     tv.on('saved', onTvSaved); regs.push([tv, 'saved', onTvSaved]);
 
     const ctx = {
-      player, library, playlists, youtube, storage, system, cfg, port: o.port, engine: engineKind, scheduler, backup, tv, bt,
+      player, library, playlists, youtube, storage, system, cfg, port: o.port, engine: engineKind, scheduler, backup, tv, bt, pendrive,
       getKey: o.getKey, setKey: o.setKey,
     };
     const { handlers, runCommand } = makeHandlers(ctx);
     const allowed = (p) => typeof p === 'string' && path.isAbsolute(p) && storage.allowedRoots(library.folders.map(f => f.path)).some(r => isInside(p, r));
     server = createServer({
-      player, library, storage, system, backup, tv: tracked(tv, regs), bt, handlers, runCommand, getKey: o.getKey, allowed, log,
+      player, library, storage, system, backup, tv: tracked(tv, regs), bt, handlers, runCommand, getKey: o.getKey, allowed, log, pendrive,
       webDir: o.webDir, phoneDir: o.phoneDir, iconFile: path.join(o.webDir, 'icon.png'),
     });
-    this.parts = { ctx, player, library, playlists, youtube, durations, scheduler, backup, bt, handlers, runCommand, server, alsa, cfg };
+    this.parts = { pendrive, ctx, player, library, playlists, youtube, durations, scheduler, backup, bt, handlers, runCommand, server, alsa, cfg };
     Object.assign(this, { player, library, playlists, youtube, durations, scheduler, backup, bt, handlers, runCommand, ctx });
     this.requestHandler = server.server.listeners('request')[0];
 
@@ -154,6 +157,10 @@ class AudioMount extends EventEmitter {
     };
     storage.on('log', onLog); regs.push([storage, 'log', onLog]);
     storage.on('connected', onConnected); regs.push([storage, 'connected', onConnected]);
+    // a new pendrive: the Library asks whether to add it (a drive in / out, a Library folder added or removed)
+    let libSig = '';
+    storage.on('change', () => { if (this.on_) pendrive.look(); });
+    library.on('change', () => { const s = library.folders.map(f => f.path).join('|'); if (s !== libSig) { libSig = s; if (this.on_) pendrive.look(); } });
     library.on('available', (f) => player.toast(`${path.basename(f.path)} is available again`));
     // NAS folders can't be watched for changes: look again every 15 minutes
     const nasRescan = setInterval(() => { for (const f of library.folders) if (storage.isRemote(f.path) && !f.missing && !f.scanning) library.scan(f); }, 15 * 60000);
@@ -171,6 +178,7 @@ class AudioMount extends EventEmitter {
     if (ao.backupRun !== false) backup.start();
     if (ao.btRun !== false) bt.start().catch((e) => log(`bluetooth: ${e.message}`));
     youtube.autoUpdate();
+    this.parts.pendrive.look();
     youtube.scheduleMoves(20000);
     const ytTimer = setInterval(() => youtube.autoUpdate(), 6 * 3600000);
     ytTimer.unref?.(); this.timers.push(ytTimer);

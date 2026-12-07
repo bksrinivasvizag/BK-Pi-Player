@@ -54,8 +54,8 @@ function describe(profile, picks) {
     tiles: tiles.map(id => ({ id, label: TILE_LABELS[id] })),
     // audio: the audio player (with its own YouTube music) · video: the video player (queue on the TV) · display: the TV's
     // picture / video / slideshow modes · youtube: the video player's YouTube window and Settings › YouTube (the TV's
-    // YouTube-link mode itself is the tile 'youtube', which can be unticked)
-    features: { audio: s.tiles.includes('audio'), video: s.tiles.includes('video'), display: s.display, youtube: s.tiles.includes('youtube') },
+    // YouTube-link mode itself is the tile 'youtube', which can be unticked) — every profile with the video player has it
+    features: { audio: s.tiles.includes('audio'), video: s.tiles.includes('video'), display: s.display, youtube: s.tiles.includes('video') },
     tvModes, direct: s.direct,
     // the display modes this profile may use, ticked or not (the chips under its card)
     choices: (DISPLAY[p] || []).map(id => ({ id, label: TILE_LABELS[id], on: pk.includes(id) })),

@@ -10,7 +10,7 @@ Object.assign(ICONS, {
 const MODES = [
   { id: 'queue', route: 'player', tile: 'video', label: 'Video player', short: 'Video', icon: 'player', blurb: 'Videos, pictures and YouTube links in a queue' },
   { id: 'pictures', route: 'pictures', label: 'Pictures', short: 'Pictures', icon: 'picture' },
-  { id: 'videos', route: 'videos', label: 'Videos (loop)', short: 'Videos', icon: 'loopvideo' },
+  { id: 'videos', route: 'videos', label: 'Videos (loop)', short: 'Videos (loop)', icon: 'loopvideo' },
   { id: 'youtube', route: 'youtube', label: 'YouTube link', short: 'YouTube', icon: 'yt' },
   { id: 'slideshow', route: 'slideshow', label: 'Slideshow', short: 'Slideshow', icon: 'slides' },
 ];

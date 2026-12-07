@@ -51,7 +51,7 @@ test('the four profiles: tiles, features, TV modes, the tile to open straight aw
   assert.deepEqual(d('audio').features, { audio: true, video: false, display: false, youtube: false });
   assert.deepEqual(d('audio').tvModes, []); assert.equal(d('audio').direct, 'audio');
   assert.deepEqual(d('video').tiles.map(t => t.id), ['video']);
-  assert.deepEqual(d('video').features, { audio: false, video: true, display: false, youtube: false });
+  assert.deepEqual(d('video').features, { audio: false, video: true, display: false, youtube: true }, 'the video player has its YouTube window');
   assert.deepEqual(d('video').tvModes, ['queue']); assert.equal(d('video').direct, 'video');
   assert.deepEqual(d('audio+display').tiles.map(t => t.id), ['audio', 'pictures', 'videos', 'slideshow']);
   assert.deepEqual(d('audio+display').features, { audio: true, video: false, display: true, youtube: false });

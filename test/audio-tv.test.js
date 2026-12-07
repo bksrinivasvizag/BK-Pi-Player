@@ -967,3 +967,33 @@ test('TV Scheduler: one chosen picture or video, a YouTube link, a date, selecte
   await e.H.tvSet({ keepDays: 7 });
   assert.ok(fs.existsSync(path.join(e.T.folder, '01-11-2026.jpg')), 'kept: a TV time shows it');
 });
+
+test('TV Scheduler: Skip leaves out only the coming showing (the card); Undo skip; the time stays on', async () => {
+  const e = await schedSetup(day(27, 6, 0));
+  await e.H.tvSchedSave({ from: '07:00', until: '08:00', show: 'pictures' });
+  const id = e.T.schedItems()[0].id;
+  const r = await e.H.tvSchedSkip({ id });
+  assert.equal(r.ok, true, r.error); assert.match(r.msg, /today 07:00 is skipped/);
+  let it = (await e.H.tvSchedules()).items[0];
+  assert.deepEqual([it.skip.time, it.skip.today, it.next.date, it.next.time, it.enabled], ['07:00', true, '2026-11-28', '07:00', true]);
+  assert.equal(e.T.brief().next, undefined, 'no change at 07:00 today');
+  // 07:00 today: still the slideshow (no hand choice ends early either)
+  await e.at(day(27, 7, 30));
+  assert.equal(e.screen.shown, e.T.slideList);
+  // undo, then skip again: the 28th shows as usual after the skipped 27th
+  assert.match((await e.H.tvSchedSkip({ id, on: false })).msg, /skip is undone/);
+  assert.equal(e.shown(), '27-11-2026.jpg', 'on now again');
+  await e.at(day(27, 9, 0));
+  await e.H.tvSchedSkip({ id });
+  it = (await e.H.tvSchedules()).items[0];
+  assert.deepEqual([it.skip.date, it.next.date], ['2026-11-28', '2026-11-29']);
+  await e.at(day(28, 7, 10));
+  assert.equal(e.screen.shown, e.T.slideList, 'the 28th skipped');
+  await e.at(day(29, 7, 10));
+  assert.equal(e.shown(), 'image.jpg', 'the 29th shows (no picture for the day: the default)');
+  assert.equal((await e.H.tvSchedules()).items[0].skip, null, 'the skip is over');
+  // a time that is off, or unknown: refused
+  await e.H.tvSchedEnable({ id, enabled: false });
+  assert.equal((await e.H.tvSchedSkip({ id })).ok, false);
+  assert.equal((await e.H.tvSchedSkip({ id: 'nope' })).ok, false);
+});

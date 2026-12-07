@@ -32,12 +32,13 @@ function renderPlayer() {
   else if (!s.active) { title = `The TV shows ${MODE_LABEL[tv.mode] || 'something else'}`; sub = 'The queue is waiting'; label = 'TV'; }
   else if (playing && cur) {
     title = cur.name;
-    sub = black ? 'Black screen — the TV is dark' : paused ? 'Paused' : cur.kind === 'picture' ? `Picture · shows for ${s.picSecs || 10} s` : 'Playing on the TV';
+    sub = s.gapLeft > 0 ? `Next video in ${s.gapLeft} s — press Play to start it now` : black ? 'Black screen — the TV is dark' : paused ? 'Paused' : cur.kind === 'picture' ? `Picture · shows for ${s.picSecs || 10} s` : 'Playing on the TV';
   } else { title = 'Nothing playing'; sub = Q.length ? 'Press play to start the queue' : 'Add videos or pictures from the library'; }
   if (tv && tv.error) err = tv.error;
   $('#nowLabel').textContent = label;
   $('#nowTitle').textContent = title; $('#nowTitle').title = title;
   $('#nowSub').textContent = sub;
+  $('#nowSub').classList.toggle('gap-note', playing && s.gapLeft > 0);
   $('#nowErr').textContent = err; $('#nowErr').hidden = !err;
   const nowOn = !!(s.active && playing && cur);
   $('#nowThumb').innerHTML = nowOn ? thumbBox(itemThumbSrc(cur), cur.kind) : `<span class="thumb k-tv">${icon('tv')}</span>`;
@@ -67,9 +68,7 @@ function renderPlayer() {
   $('#speedSel').disabled = !(s.kind === 'video' || s.kind === 'url') && playing;
   // play modes
   const loop = s.loop || 'off';
-  const lb = $('#loopBtn'); setIcon(lb, loop === 'one' ? 'repeat1' : 'repeat');
-  lb.querySelector('span').textContent = loop === 'one' ? 'Repeat one' : loop === 'all' ? 'Repeat all' : 'Repeat off';
-  lb.classList.toggle('on', loop !== 'off'); lb.setAttribute('aria-pressed', String(loop !== 'off'));
+  for (const [id, v] of [['loopAllBtn', 'all'], ['loopOneBtn', 'one']]) { $('#' + id).classList.toggle('on', loop === v); $('#' + id).setAttribute('aria-pressed', String(loop === v)); }
   for (const [id, k] of [['shuffleBtn', 'shuffle'], ['stopAfterBtn', 'stopAfter'], ['removePlayedBtn', 'removePlayed'], ['clearAtEndBtn', 'clearAtEnd']]) {
     $('#' + id).classList.toggle('on', !!s[k]); $('#' + id).setAttribute('aria-pressed', String(!!s[k]));
   }
@@ -87,7 +86,10 @@ function updateTime() {
   if (video) pos = Math.min(pos, s.dur);
   if (seeking) pos = seekEl.value / 1000 * (s.dur || 0);
   $('#curTime').textContent = on ? fmtTime(pos) : '0:00';
-  $('#durTime').textContent = video ? fmtTime(s.dur) : on && s.kind === 'url' && s.dur > 0 ? fmtTime(s.dur) : on && s.kind === 'picture' ? `${s.picSecs || 10} s` : '0:00';
+  const tm = S.timeMode || 'left';
+  if (video && tm === 'left') $('#durTime').textContent = '−' + fmtTime(Math.max(0, s.dur - pos));
+  else if (video && tm === 'both') { $('#curTime').textContent = `${fmtTime(pos)} / ${fmtTime(s.dur)}`; $('#durTime').textContent = '−' + fmtTime(Math.max(0, s.dur - pos)); }
+  else $('#durTime').textContent = video ? fmtTime(s.dur) : on && s.kind === 'url' && s.dur > 0 ? fmtTime(s.dur) : on && s.kind === 'picture' ? `${s.picSecs || 10} s` : '0:00';
   if (!seeking) { const p = video ? clamp(pos / s.dur * 1000, 0, 1000) : 0; seekEl.value = p; seekEl.style.setProperty('--p', p / 10 + '%'); }
   seekEl.setAttribute('aria-valuetext', `${$('#curTime').textContent} of ${$('#durTime').textContent}`);
 }
@@ -122,7 +124,8 @@ $('#nextBtn').onclick = async () => { if (needQueue()) return; if (queueOffTv() 
 $('#stopBtn').onclick = () => cmd('stop');
 $('#blackBtn').onclick = () => { if (!qPlaying()) { toast('Nothing is playing'); return; } cmd('black'); };
 $('#speedSel').addEventListener('change', (e) => q('speed', { x: +e.target.value }, true));
-$('#loopBtn').onclick = () => q('option', { k: 'loop', v: { off: 'all', all: 'one', one: 'off' }[ST.q.loop || 'off'] }, true);
+$('#loopAllBtn').onclick = () => q('option', { k: 'loop', v: ST.q.loop === 'all' ? 'off' : 'all' }, true);
+$('#loopOneBtn').onclick = () => q('option', { k: 'loop', v: ST.q.loop === 'one' ? 'off' : 'one' }, true);
 for (const [id, k] of [['shuffleBtn', 'shuffle'], ['stopAfterBtn', 'stopAfter'], ['removePlayedBtn', 'removePlayed'], ['clearAtEndBtn', 'clearAtEnd']]) {
   $('#' + id).onclick = () => q('option', { k, v: !ST.q[k] }, true);
 }
@@ -183,6 +186,7 @@ function itemSub(e) {
   const isCur = ST.q.curId === e.id && qPlaying();
   const parts = [];
   if (isCur) parts.push(`<b class="now-mark">${ST.q.black ? 'Black' : ST.q.paused ? 'Paused' : 'Playing'}</b>`);
+  if (e.sched) parts.push(`${icon('clock')} Scheduled · ${esc(e.sched.name || 'Schedule')} · ${esc(e.sched.time || '')}`);
   parts.push(e.kind === 'picture' ? 'Picture' : e.yt ? (e.wait ? 'YouTube download' : 'YouTube') : e.kind === 'url' ? 'Stream' : esc(e.ext || 'Video'));
   const len = itemLen(e);
   if (len > 0 && !e.wait) parts.push(e.kind === 'picture' ? `${len} s` : fmtTime(len));
@@ -192,7 +196,7 @@ function itemSub(e) {
 function queueRow(e, i) {
   const cur = ST.q.curId === e.id, sel = qSel.has(e.id);
   const bar = e.wait ? `<span class="qbar" role="progressbar" aria-valuenow="${+e.pct || 0}" aria-valuemin="0" aria-valuemax="100"><i style="width:${+e.pct || 0}%"></i></span>` : '';
-  return `<div class="qrow${cur ? ' cur' : ''}${sel ? ' sel' : ''}${e.wait ? ' wait' : ''}" data-id="${esc(e.id)}" data-i="${i}">
+  return `<div class="qrow${cur ? ' cur' : ''}${sel ? ' sel' : ''}${e.wait ? ' wait' : ''}${e.sched ? ' sched' : ''}" data-id="${esc(e.id)}" data-i="${i}">
     ${qSelMode ? `<span class="qchk${sel ? ' on' : ''}" aria-hidden="true">${sel ? icon('check') : ''}</span>` : ''}
     <button class="grip" type="button" title="Drag to move" aria-label="Drag to move">${icon('grip')}</button>
     <button class="qmain" type="button" data-act="play" ${qSelMode ? `aria-pressed="${sel}"` : ''} title="${esc(e.wait ? `Downloading ${+e.pct || 0}%` : qSelMode ? 'Select' : 'Play')}">

@@ -21,7 +21,7 @@ function createServer(ctx) {
   const clients = new Set();
   let lastJSON = '', pushTimer = null, pushAt = 0;
   // netPending: a change of the Pi's address that still goes back by itself (Settings › Network)
-  const state = () => ({ ...ctx.player.state(), sv: ctx.storage ? ctx.storage.version : 0, netPending: ctx.system ? ctx.system.pending() : null,
+  const state = () => ({ ...ctx.player.state(), sv: ctx.storage ? ctx.storage.version : 0, pd: ctx.pendrive ? ctx.pendrive.list() : [], pdAuto: ctx.pendrive ? ctx.pendrive.auto() : false, netPending: ctx.system ? ctx.system.pending() : null,
     backup: ctx.backup ? ctx.backup.brief() : null,        // a backup / SD card image running: { busy, image:{ pct, step } }
     tv: ctx.tv ? ctx.tv.brief() : null,                     // TV screen: { on, what, name, held, shown, error, v }
     // no internet time (and no clock chip): the pages ask to set the Pi's clock from the phone / computer

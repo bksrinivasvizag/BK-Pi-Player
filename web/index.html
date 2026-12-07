@@ -67,6 +67,7 @@
     <!-- shown only while the library panel is hidden -->
     <button type="button" class="lib-tab" id="libTab" title="Show the library panel (Ctrl+B)"><i data-icon="chev"></i><span>Library</span></button>
     <section class="box left" id="leftBox" aria-label="Library">
+      <div class="pd-bar" id="pdBar" hidden></div>
       <div class="pane folders-pane" id="foldersPane">
         <div class="vhdr">
           <button type="button" class="icon-btn small collapse-btn" data-collapse="folders" title="Fold away the library folders" aria-label="Fold away the library folders"><i data-icon="chev"></i></button>
@@ -118,11 +119,20 @@
         <div class="vhdr">
           <span class="vhdr-title"><span id="queueTitle">Queue</span> <span class="q-count" id="queueCount"></span></span>
           <div class="hdr-actions">
+            <button id="undoQueueBtn" class="icon-btn undo-btn" type="button" title="Undo — put back what was last removed from the queue (Ctrl+Z)" aria-label="Undo the last removal from the queue" hidden><i data-icon="undo"></i></button>
             <button id="ytBtn" class="icon-btn yt-btn" type="button" title="Add from YouTube (Ctrl+Y)" aria-label="Add from YouTube"><i data-icon="yt"></i></button>
+            <button id="schedBtn" class="icon-btn sched-btn" type="button" title="Scheduler — play videos at set times" aria-label="Scheduler"><i data-icon="clock"></i></button>
+            <span class="q-tools">
+              <button id="savePlBtn" class="icon-btn" type="button" title="Save the queue as a playlist" aria-label="Save as playlist"><i data-icon="save"></i></button>
+              <button id="loadPlBtn" class="icon-btn" type="button" title="Playlists" aria-label="Playlists"><i data-icon="list"></i></button>
+              <button id="clearBtn" class="icon-btn" type="button" title="Clear the queue" aria-label="Clear the queue"><i data-icon="trash"></i></button>
+            </span>
             <button id="qSelectBtn" class="icon-btn toggle" type="button" title="Select several" aria-label="Select several"><i data-icon="selectAll"></i></button>
-            <button id="clearBtn" class="icon-btn" type="button" title="Clear the queue" aria-label="Clear the queue"><i data-icon="trash"></i></button>
+            <button id="queueMoreBtn" class="icon-btn" type="button" title="Queue tools: remove duplicates, sort, shuffle once…" aria-label="Queue tools"><i data-icon="more"></i></button>
           </div>
         </div>
+        <div class="sched-now" id="schedNowBox" hidden></div>
+        <div class="sched-soon" id="schedSoon" hidden></div>
         <div class="vlist qlist" id="queueList"></div>
         <div class="selbar" id="qSelBar" hidden>
           <b id="qSelN">Tap to select</b>
@@ -157,7 +167,8 @@
         <div class="btn-row">
           <div class="group mode-g" role="group" aria-label="Play modes">
             <button id="shuffleBtn" class="icon-btn toggle" type="button" title="Shuffle — play the queue in a random order" aria-label="Shuffle" aria-pressed="false"><i data-icon="shuffle"></i></button>
-            <button id="loopBtn" class="mode-btn toggle" type="button" title="Repeat: off, the whole queue, or one video" aria-pressed="false"><i data-icon="repeat"></i><span>Repeat off</span></button>
+            <button id="loopAllBtn" class="mode-btn toggle" type="button" title="Loop all (repeat the whole queue)" aria-pressed="false"><i data-icon="repeat"></i><span>All</span></button>
+            <button id="loopOneBtn" class="mode-btn toggle" type="button" title="Loop one (repeat the current video)" aria-pressed="false"><i data-icon="repeat1"></i><span>One</span></button>
             <button id="stopAfterBtn" class="icon-btn toggle" type="button" title="Stop after each — play one item, then stop" aria-label="Stop after each" aria-pressed="false"><i data-icon="stopEach"></i></button>
             <button id="clearAtEndBtn" class="mode-btn toggle" type="button" title="Empty the queue when the last item has played" aria-pressed="false"><i data-icon="clearEnd"></i><span>Clear at end</span></button>
             <button id="removePlayedBtn" class="mode-btn toggle" type="button" title="Take each item out of the queue after it has played" aria-pressed="false"><i data-icon="removePlayed"></i><span>Remove played</span></button>
@@ -178,11 +189,19 @@
         <div class="out-row">
           <button id="blackBtn" class="mode-btn toggle" type="button" title="Black screen — the TV goes dark and the video waits (B)" aria-pressed="false"><i data-icon="black"></i><span>Black</span></button>
           <span class="out-sep"></span>
-          <label class="mini" title="Playing speed"><i data-icon="speed"></i>
+          <label class="mini" id="speedMini" title="Playing speed"><i data-icon="speed"></i>
             <select id="speedSel" aria-label="Speed">
               <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option>
               <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
             </select>
+          </label>
+          <label class="mini" id="sleepMini" title="Sleep timer — stop playing after a time"><i data-icon="moon"></i>
+            <select id="sleepSel" aria-label="Sleep timer">
+              <option value="0">Off</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option>
+              <option value="30">30 min</option><option value="45">45 min</option><option value="60">1 hour</option><option value="90">1½ hours</option>
+              <option value="120">2 hours</option><option value="end">After this video</option>
+            </select>
+            <span id="sleepLeft" class="sleep-left"></span>
           </label>
           <span class="out-sep"></span>
           <label class="mini mode-secs" title="How long each picture shows on the TV"><i data-icon="picture"></i><span class="out-label">Pictures</span><input type="number" id="picSecs" min="1" max="3600" step="1" value="10" inputmode="numeric" aria-label="Seconds each picture shows"><span>s</span></label>
@@ -194,6 +213,104 @@
   </main>
 
   <input type="file" id="tvFiles" accept="image/jpeg,image/png,image/webp,image/bmp,image/gif,.jpg,.jpeg,.png,.webp,.bmp,.gif" multiple hidden>
+
+  <!-- Playlists: the queue saved under a name (kept on the Pi, in the backup with the settings) -->
+  <div class="modal" id="playlistModal" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-label="Playlists">
+      <div class="dlg-hdr"><span>Playlists</span><button class="icon-btn" data-close title="Close (Esc)" aria-label="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div class="bk-part"><b>Save the queue</b> <span class="sub" id="plSaveSub"></span></div>
+        <div class="set-row inline">
+          <input id="plName" type="text" placeholder="Playlist name" maxlength="80" autocomplete="off">
+          <button type="button" id="plSaveBtn" class="primary">Save</button>
+        </div>
+        <div class="bk-part"><b>Saved playlists</b></div>
+        <div id="plList" class="pl-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scheduler: videos that play at set times (every day, a date, selected days) — the audio player's, with videos -->
+  <div class="modal" id="schedModal" hidden>
+    <div class="dialog sched-dialog" role="dialog" aria-modal="true" aria-label="Scheduler">
+      <div class="dlg-hdr"><span id="schedTitle">Scheduler</span>
+        <label class="sched-master" title="Turn every schedule on or off"><input type="checkbox" id="schedOn"> Scheduler on</label>
+        <button class="icon-btn" data-close title="Close (Esc)" aria-label="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div id="schedListView">
+          <div class="sched-list" id="schedList"></div>
+          <div class="sched-foot">
+            <button type="button" id="schedAddBtn" class="primary"><i data-icon="plus"></i><span>Add schedule</span></button>
+            <span class="spacer"></span><span class="sub" id="schedClock"></span>
+          </div>
+        </div>
+        <div id="schedEditView" hidden>
+          <label class="set-row">Name <input id="seName" type="text" maxlength="80" placeholder="For example: Morning class" autocomplete="off"></label>
+          <h4>Videos <span class="sub">— they play one after another</span></h4>
+          <div class="se-songs" id="seSongs"></div>
+          <div class="search se-search"><i data-icon="search"></i><input id="seSearch" type="search" placeholder="Search the library to add videos…" autocomplete="off" spellcheck="false"></div>
+          <div class="se-results" id="seResults" hidden></div>
+          <div class="set-row inline se-add-btns">
+            <select id="sePlaylist" title="Add everything in a saved playlist"><option value="">Add a playlist…</option></select>
+            <select id="seLiveCh" title="A YouTube live channel from Settings › YouTube: what it streams live at the scheduled time"><option value="">Add a YouTube live channel…</option></select>
+            <button type="button" id="sePlaying" title="Add the video that is playing now">Add the playing video</button>
+          </div>
+          <div class="set-row inline se-add-btns">
+            <button type="button" id="seFilePi" title="Choose videos on the Pi, a pendrive or the NAS"><i data-icon="folder"></i> Add a file from the Pi / NAS…</button>
+          </div>
+          <div class="set-row inline"><input id="seYt" type="text" placeholder="Or paste a YouTube link — a video, or a channel’s live page (…/live)" spellcheck="false" autocomplete="off"><button type="button" id="seYtAdd">Add</button></div>
+          <h4>Times</h4>
+          <div class="se-times" id="seTimes"></div>
+          <div class="set-row inline se-time-row"><input id="seTime" type="time" value="07:00" step="60"><label class="se-until">until <input id="seUntil" type="time" step="60" title="Optional: the scheduled videos stop at this time — needed for a YouTube live"></label><button type="button" id="seTimeAdd">Add this time</button></div>
+          <div class="set-note">“until” is optional: the scheduled videos stop at that time, then what you choose below. A YouTube live needs it (a live stream never ends by itself); until then it reconnects by itself if it drops.</div>
+          <h4>Play on</h4>
+          <span class="seg se-seg" id="seRepeat"><button type="button" data-r="daily">Every day</button><button type="button" data-r="today">Today only</button><button type="button" data-r="date">A date</button><button type="button" data-r="days">Selected days</button></span>
+          <div class="set-row" id="seDateRow" hidden><input id="seDate" type="date"></div>
+          <div class="se-days" id="seDays" hidden><button type="button" data-d="1">Mon</button><button type="button" data-d="2">Tue</button><button type="button" data-d="3">Wed</button><button type="button" data-d="4">Thu</button><button type="button" data-d="5">Fri</button><button type="button" data-d="6">Sat</button><button type="button" data-d="0">Sun</button></div>
+          <h4>After the scheduled videos</h4>
+          <span class="seg se-seg" id="seAfter"><button type="button" data-a="resume">Go back to the interrupted video</button><button type="button" data-a="next">Next in the queue</button><button type="button" data-a="stop">Stop</button></span>
+          <div class="set-note">At its time the scheduled videos go in the queue after the playing one (amber), play on the TV, and each leaves the queue when it has played.</div>
+          <label class="set-row check"><input type="checkbox" id="seEnabled" checked> This schedule is on</label>
+          <div class="yt-actions"><button type="button" id="seCancel">Cancel</button><button type="button" id="seSave" class="primary">Save</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TV Scheduler: the TV screen's own times (07:00–08:00 the pictures, 19:00–20:00 the videos …) — one list with the audio page -->
+  <div class="modal" id="tvSchedModal" hidden>
+    <div class="dialog sched-dialog" role="dialog" aria-modal="true" aria-label="TV Scheduler">
+      <div class="dlg-hdr"><span id="tsTitle">TV Scheduler</span>
+        <label class="sched-master" title="Turn every TV time on or off"><input type="checkbox" id="tsOn"> TV Scheduler on</label>
+        <button class="icon-btn" data-close title="Close (Esc)" aria-label="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div id="tsListView">
+          <div class="sched-now ts-now" id="tsNowBox" hidden></div>
+          <div class="sched-list ts-list" id="tsList"></div>
+          <div class="set-note" id="tsNormal"></div>
+          <div class="sched-foot">
+            <button type="button" id="tsAddBtn" class="primary"><i data-icon="plus"></i><span>Add TV time</span></button>
+            <span class="spacer"></span><span class="sub" id="tsClock"></span>
+          </div>
+        </div>
+        <div id="tsEditView" hidden>
+          <label class="set-row">Name <input id="tsName" type="text" maxlength="80" placeholder="Optional — for example: Morning class" autocomplete="off"></label>
+          <h4>Time</h4>
+          <div class="set-row inline se-time-row"><input id="tsFrom" type="time" value="07:00" step="60"><label class="se-until">until <input id="tsUntil" type="time" value="08:00" step="60"></label></div>
+          <div class="set-note">An end at or before the start is the next day (22:00 until 05:00). At the end the TV goes back to the tab chosen before.</div>
+          <h4>The TV shows</h4>
+          <span class="seg se-seg ts-show" id="tsShow"></span>
+          <div class="tv-box ts-more" id="tsMore"></div>
+          <h4>On</h4>
+          <span class="seg se-seg" id="tsRepeat"><button type="button" data-r="daily">Every day</button><button type="button" data-r="today">Today only</button><button type="button" data-r="date">A date</button><button type="button" data-r="days">Selected days</button></span>
+          <div class="set-row" id="tsDateRow" hidden><input id="tsDate" type="date"></div>
+          <div class="se-days" id="tsDays" hidden><button type="button" data-d="1">Mon</button><button type="button" data-d="2">Tue</button><button type="button" data-d="3">Wed</button><button type="button" data-d="4">Thu</button><button type="button" data-d="5">Fri</button><button type="button" data-d="6">Sat</button><button type="button" data-d="0">Sun</button></div>
+          <label class="set-row check"><input type="checkbox" id="tsEnabled" checked> This TV time is on</label>
+          <div class="yt-actions"><button type="button" id="tsCancel">Cancel</button><button type="button" id="tsSave" class="primary">Save</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Settings -->
   <div class="modal" id="settingsModal" hidden>
@@ -218,7 +335,47 @@
         <div class="set-note flush">Shown on the TV only when the Pi is switched on, for the time chosen — meanwhile the Pi gets the internet and sets its date and time, so the picture, video or YouTube link that follows is the right one. It is not shown again when a TV is plugged in later.</div>
         <div id="tvStartBox" class="bk-box tv-box"><div class="sub">Reading…</div></div>
 
-         <h4>YouTube</h4>
+        <h4>Display</h4>
+        <label class="set-row">Interface size
+          <select id="uiZoom" title="Make everything smaller or larger">
+            <option value="auto">Auto (100%)</option>
+            <option value="0.75">75%</option><option value="0.8">80%</option><option value="0.85">85%</option><option value="0.9">90%</option>
+            <option value="1">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option>
+          </select>
+        </label>
+        <div class="set-row">Text size
+          <div class="text-size">
+            <button type="button" id="textSmaller" class="ts-btn" title="Smaller text">A−</button>
+            <select id="textSize"><option value="0.9">Small</option><option value="1">Normal</option><option value="1.15">Large</option><option value="1.3">Extra large</option><option value="1.5">Huge</option></select>
+            <button type="button" id="textBigger" class="ts-btn big" title="Bigger text">A+</button>
+          </div>
+        </div>
+        <div class="set-note flush">The theme, sizes and what is shown are kept in this browser only — every computer, tablet or phone can have its own.</div>
+
+        <h4>Show / hide</h4>
+        <div id="showChecks" class="show-checks"></div>
+        <div class="set-row"><button type="button" id="showAllBtn" class="link-btn">Show everything</button></div>
+        <div class="set-note flush">Tip: right-click a button on the player and choose “Hide”.</div>
+
+        <h4>Playback</h4>
+        <label class="set-row">Times around the progress bar
+          <select id="timeMode">
+            <option value="left">1:37 ··· −3:12 (played, time left)</option>
+            <option value="both">1:37 / 4:49 ··· −3:12 (played / full length, time left)</option>
+            <option value="total">1:37 ··· 4:49 (played, full length)</option>
+          </select>
+        </label>
+        <label class="set-row">Between videos
+          <select id="gapSel">
+            <option value="0">Play straight on</option><option value="2">2 seconds of black</option><option value="5">5 seconds of black</option>
+            <option value="10">10 seconds of black</option><option value="30">30 seconds of black</option>
+          </select>
+        </label>
+        <label class="set-row check"><input type="checkbox" id="placeLongChk" checked> Remember where I stopped in long videos (10 min or more) — they carry on from there</label>
+        <label class="set-row check"><input type="checkbox" id="bootLastChk"> When the Pi starts, carry on playing if it was playing before</label>
+        <div class="set-note flush">“When the Pi starts” is the same as Start screen › When the Pi is switched on › Last played mode.</div>
+
+        <h4>YouTube</h4>
         <div class="set-note flush">One section for both players. Press the YouTube button above the queue, <span class="mod">Ctrl</span>+Y, or just paste or drag a link anywhere on the page. Each video can be <b>streamed</b> (the TV plays it from YouTube — needs internet the whole time) or <b>downloaded</b> (saved as an MP4 on the Pi first, then it plays like any file).</div>
 
         <div class="yt-part">Live channels <span class="sub">— one list for both players</span></div>
@@ -249,6 +406,8 @@
 
         <div class="yt-part">Both players</div>
         <div class="set-row">YouTube tool (yt-dlp): <span id="ytToolInfo" class="yt-tool"></span> <button id="ytUpdateBtn" class="link-btn" type="button">Update now</button></div>
+        <label class="set-row yt-auto"><input type="checkbox" id="ytAutoChk" checked><span class="yt-sw" aria-hidden="true"></span> Update automatically <span class="sub">— checks every day</span></label>
+        <div class="set-note flush yt-checked" id="ytChecked"></div>
         <div class="yt-status" id="ytJobsBox" hidden>
           <div class="yt-list-hdr">
             <span id="ytJobsTitle" class="sub">Downloads</span>
@@ -258,6 +417,19 @@
           <div class="yt-jobs" id="ytJobs"></div>
         </div>
         <div class="set-note flush legal">Download only your own videos, or videos you have permission to download. Downloading may be against the rules of the video’s owner or of YouTube.</div>
+
+        <h4>Scheduler</h4>
+        <div class="vsched-part">
+        <label class="set-row check"><input type="checkbox" id="setSchedOn"> Scheduler on — schedules play at their times</label>
+        <div class="set-row sched-sum" id="setSchedSum"></div>
+        <div class="set-row inline">
+          <button type="button" id="setSchedAdd" class="primary"><i data-icon="plus"></i> Add a new schedule</button>
+          <button type="button" id="setSchedOpen"><i data-icon="clock"></i> Open the Scheduler</button>
+        </div>
+        <div class="set-note">At its time the scheduled videos go in the queue after the playing one (amber) and play on the TV; each leaves the queue when it has played. Then the video that was playing carries on (or what the schedule says). Videos on a NAS or a pendrive must be there at that time.</div>
+        </div>
+        <div class="set-row inline"><button type="button" id="setTvSchedOpen"><i data-icon="clock"></i> TV Scheduler…</button><span class="sub" id="setTvSchedSum"></span></div>
+        <div class="set-note flush">The TV Scheduler changes what the TV shows by time — Pictures, Videos (loop), a YouTube link or the Slideshow. It is the same list as on the audio player's page.</div>
 
         <h4>Phone, tablet and Companion</h4>
         <div class="remote-info pi-remote" id="remoteInfo">
@@ -301,6 +473,8 @@
           </div>
           <div role="tabpanel" id="panel-drives" aria-labelledby="tab-drives" hidden>
         <div id="storageDrives" class="pi-box"><div class="sub">Loading…</div></div>
+        <label class="set-row check"><input type="checkbox" id="pdAutoChk"> Add a new pendrive to the Library by itself, without asking</label>
+        <div class="set-note flush">Off: when a pendrive with videos or pictures is plugged in, a bar above the Library asks — Add to Library, Always add or Not now.</div>
           </div>
           <div role="tabpanel" id="panel-nas" aria-labelledby="tab-nas" hidden>
 <div id="storageNas" class="pi-box"></div>
@@ -322,11 +496,10 @@
         </div>
           </div>
         </div>
-                <h4>Network (the Pi's address)</h4>
-        <div class="set-note">How the Pi gets its address on the network. <b>Automatic (DHCP)</b>: the router gives it, and it can change. <b>Fixed address (static)</b>: it always stays the same, so links, phones and Companion buttons keep working. (Reserving the address in the router does the same.)</div>
+        <h4>Network (the Pi's address)</h4>
+        <div class="set-note"><b>Fixed address</b>: the Pi keeps the same address, so links, phones and Companion buttons keep working. <b>Automatic</b>: the router gives it, and it can change.</div>
         <div id="netBox" class="net-box"><div class="sub">Reading the network…</div></div>
-        <h5 class="sub-h">Wi-Fi</h5>
-        <div id="wifiBox" class="bk-box wifi-box"><div class="sub">Reading Wi-Fi…</div></div>
+        <div id="wifiBox" class="wifi-box"><div class="sub">Reading Wi-Fi…</div></div>
 
         <h4>This Pi</h4>
         <div id="piBox" class="pi-box"><div class="sub">Loading…</div></div>
@@ -380,13 +553,14 @@
           <span id="ytCount" class="sub">No videos yet</span>
           <span class="spacer"></span>
           <span class="sub">Set all:</span>
-          <span class="seg yt-seg" id="ytSetAll" role="group" aria-label="Set all rows"><button type="button" data-m="stream">Stream</button><button type="button" data-m="download">Download</button></span>
+          <span class="seg yt-seg" id="ytSetAll" role="group" aria-label="Set all rows"><button type="button" data-m="stream">Stream</button><button type="button" data-m="download">Download</button><button type="button" data-m="save">Save only</button></span>
           <button id="ytClearList" class="link-btn" type="button" title="Remove everything from the list">Clear</button>
         </div>
         <div class="yt-list" id="ytList"></div>
         <div class="yt-help">
           <div><b>Stream</b> — the TV plays the video straight from YouTube. Needs internet the whole time; live streams can only be streamed.</div>
           <div><b>Download</b> — saves the video as an MP4 on the Pi first, then it plays like any file, with no internet needed (a place in the queue shows the progress).</div>
+          <div><b>Save only</b> — just saves the MP4 in the download folder; nothing is added to the queue (it is in Library › YouTube videos).</div>
           <div class="legal">Download only your own videos, or videos you have permission to download.</div>
         </div>
         <label class="set-row">Add to
@@ -510,6 +684,8 @@
 <script src="/youtube.js"></script>
 <script src="/tv.js"></script>
 <script src="/settings.js"></script>
+<script src="/display.js"></script>
+<script src="/sched.js"></script>
 <script src="/modes.js"></script>
 <script src="/main.js"></script>
 <script src="/storage-tabs.js"></script>

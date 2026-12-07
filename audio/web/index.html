@@ -43,6 +43,7 @@
     <button class="lib-tab" id="libTab" title="Show the library panel (Ctrl+B)"><i data-icon="chev"></i><span>Library</span></button>
     <!-- LEFT BOX: folders (top) + search (bottom) -->
     <section class="box left" id="leftBox">
+      <div class="pd-bar" id="pdBar" hidden></div>
       <div class="pane folders-pane" id="foldersPane">
         <div class="hdr">
           <button class="icon-btn small collapse-btn" data-collapse="folders" title="Fold away the library folders"><i data-icon="chev"></i></button>
@@ -94,7 +95,7 @@
         <div class="hdr">
           <span class="hdr-title" id="queueTitle">Queue</span>
           <div class="hdr-actions">
-            <button id="undoQueueBtn" class="text-btn" title="Undo the last bulk queue removal (Ctrl+Z)" hidden>Undo</button>
+            <button id="undoQueueBtn" class="icon-btn undo-btn" type="button" title="Undo — put back what was last removed from the queue (Ctrl+Z)" aria-label="Undo the last removal from the queue" hidden><i data-icon="undo"></i></button>
             <button id="ytBtn" class="icon-btn yt-btn" title="Add from YouTube — stream or download the sound (Ctrl+V or drag a link also opens it)"><i data-icon="yt"></i></button>
             <button id="schedBtn" class="icon-btn sched-btn" title="Scheduler — play songs at set times"><i data-icon="clock"></i></button>
             <span class="q-tools">
@@ -347,6 +348,8 @@
         </label>
         <label class="set-row check"><input type="checkbox" id="ytAddLibSet" checked> Add the save folder to the library</label>
         <div class="set-row">YouTube tool (yt-dlp): <span id="ytToolInfo" class="yt-tool"></span> <button id="ytUpdateBtn" class="link-btn">Update now</button></div>
+        <label class="set-row yt-auto"><input type="checkbox" id="ytAutoChk" checked><span class="yt-sw" aria-hidden="true"></span> Update automatically <span class="sub">— checks every day</span></label>
+        <div class="set-note flush yt-checked" id="ytChecked"></div>
 
         <h4>Scheduler</h4>
         <div class="set-note">Songs that play at set times — every day, today only, on a date or on selected days. The yellow clock above the queue opens the Scheduler too.</div>
@@ -404,6 +407,8 @@
           </div>
           <div role="tabpanel" id="panel-drives" aria-labelledby="tab-drives" hidden>
         <div id="storageDrives" class="pi-box"><div class="sub">Loading…</div></div>
+        <label class="set-row check"><input type="checkbox" id="pdAutoChk"> Add a new pendrive to the Library by itself, without asking</label>
+        <div class="set-note flush">Off: when a pendrive with songs is plugged in, a bar above the Library asks — Add to Library, Always add or Not now.</div>
           </div>
           <div role="tabpanel" id="panel-nas" aria-labelledby="tab-nas" hidden>
 <div id="storageNas" class="pi-box"></div>
@@ -426,10 +431,9 @@
           </div>
         </div>
         <h4>Network (the Pi's address)</h4>
-        <div class="set-note">How the Pi gets its address on the network. <b>Automatic (DHCP)</b>: the router gives it, and it can change. <b>Fixed address (static)</b>: it always stays the same, so links, phones and Companion buttons keep working. (Reserving the address in the router does the same.)</div>
+        <div class="set-note"><b>Fixed address</b>: the Pi keeps the same address, so links, phones and Companion buttons keep working. <b>Automatic</b>: the router gives it, and it can change.</div>
         <div id="netBox" class="net-box"><div class="sub">Reading the network…</div></div>
-        <h5 class="sub-h">Wi-Fi</h5>
-        <div id="wifiBox" class="bk-box wifi-box"><div class="sub">Reading Wi-Fi…</div></div>
+        <div id="wifiBox" class="wifi-box"><div class="sub">Reading Wi-Fi…</div></div>
 
         <h4>Backup (to the NAS)</h4>
         <div class="set-note">Everything is kept on the Pi's SD card, and SD cards can fail. Keep copies on the NAS: the player's settings and schedules every day, and the whole SD card now and then.</div>

@@ -42,6 +42,7 @@ function openSettings(section = null) {
   openModal('#settingsModal');
   loadStorage(); loadSystem(); loadNet(); loadWifi(); loadRegion(); loadTv(); openYtSettings(); loadProfile(); applyProfileUi();
   renderLibFolders(); showRemote();
+  if (typeof loadSchedSettings === 'function') loadSchedSettings();   // Settings › Playback and › Scheduler (sched.js)
   if (TV) renderTv();
 }
 $('#settingsBtn').onclick = () => { if ($('#settingsModal').hidden) openSettings(); else closeModal($('#settingsModal')); };
@@ -377,7 +378,10 @@ function clockFacts(c) {
     : c.synced ? `<span class="se-where pi">Synchronized</span> with internet time${c.server ? ` · ${esc(c.server)}` : ''}${last ? ` · last ${esc(last)}` : ''}`
     : c.manual ? '<span class="se-where wait">Set by hand</span> from a phone / computer (no internet time) — internet time takes over when the internet comes'
     : '<span class="se-where wait">Not synchronized</span> — is the internet connected? No internet: Set the time from this device'] );
-  if (c.rtc) out.push(['Clock battery', c.battery !== null && c.battery >= 1.5
+  if (c.rtc && c.battery == null) {
+    const chip = /ds1307|ds3231/i.test(c.rtcName || '') ? 'DS3231 / DS1307 (I2C)' : c.rtcName || 'Hardware clock';
+    out.push(['Hardware clock', `${esc(chip)} - ${c.rtcOk ? 'time is set' : 'time unavailable or unset'}. Battery voltage unavailable.`]);
+  } else if (c.rtc) out.push(['Clock battery', c.battery >= 1.5
     ? `${esc(c.battery.toFixed(2))} V — keeps the time while the Pi is off`
     : 'none — after a power cut the time comes from the internet']);
   return out;
@@ -476,9 +480,15 @@ $('#piShutdownBtn').onclick = async () => {
 // ---- Settings › Network: the Pi's address — automatic (DHCP) or fixed (static) ----
 // After Apply the Pi changes its address 3 s later; this page then opens at the new address, and that page
 // tells the Pi to keep it. If nobody reaches the new address, the Pi goes back by itself after 3 minutes.
-let NET = null, netSel = '', netMode = null, netKeepTried = false;
-const NET_SIZES = [[24, '255.255.255.0 (/24) — most home and office networks'], [23, '255.255.254.0 (/23)'], [22, '255.255.252.0 (/22)'],
-  [16, '255.255.0.0 (/16)'], [25, '255.255.255.128 (/25)'], [8, '255.0.0.0 (/8)']];
+// One card per connection (cable, Wi-Fi): its address, router and DNS, Fixed / Automatic; "Change…" opens the form in it.
+let NET = null, netSel = '', netMode = null, netKeepTried = false, netEdit = '';
+const NET_SIZES = [[24, '/24 — 255.255.255.0 (most networks)'], [23, '/23 — 255.255.254.0'], [22, '/22 — 255.255.252.0'],
+  [16, '/16 — 255.255.0.0'], [25, '/25 — 255.255.255.128'], [8, '/8 — 255.0.0.0']];
+const NET_IC = {
+  cable: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="9" rx="1.5"/><path d="M9.5 3v3M14.5 3v3M12 12v4"/><path d="M8 21v-2.5a4 4 0 0 1 8 0V21"/></svg>',
+  wifi: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 9a14 14 0 0 1 19 0"/><path d="M5.5 12.5a9.5 9.5 0 0 1 13 0"/><path d="M8.7 16a5 5 0 0 1 6.6 0"/><circle cx="12" cy="19.5" r="1.1" fill="currentColor"/></svg>',
+};
+const netIc = (k) => `<span class="net-ic">${NET_IC[k]}</span>`;
 async function loadNet() {
   const r = await q('net', {}, true);
   if (!r.ok) return;
@@ -490,36 +500,65 @@ function renderNet() {
   if (!NET.available) { box.innerHTML = `<div class="sub">${esc(NET.why || 'Not available here')}</div>`; return; }
   if (!NET.conns.length) { box.innerHTML = '<div class="sub">No cable or Wi-Fi connection is up.</div>'; return; }
   if (!NET.conns.some(c => c.uuid === netSel)) { netSel = NET.conns[0].uuid; netMode = null; }
-  const c = NET.conns.find(k => k.uuid === netSel), mode = netMode || c.method, p = NET.pending;
+  if (netEdit && !NET.conns.some(c => c.uuid === netEdit)) netEdit = '';
+  const p = NET.pending;
+  // the connection to see / change (cable, a second cable, Wi-Fi), then its card
+  const sel = NET.conns.find(c => c.uuid === netSel);
+  box.innerHTML = (p ? `<div class="net-pending">${icon('clock')}<span>Trying the new address${p.address ? ' ' + esc(p.address) : ''}: it goes back by itself in about ${Math.max(1, Math.ceil(p.left / 60))} min, unless the page is opened at the new address.</span></div>` : '') +
+    `<label class="net-conn">Connection <select id="netConn">${NET.conns.map(c => `<option value="${esc(c.uuid)}"${c === sel ? ' selected' : ''}>${esc(netLabel(c))}</option>`).join('')}</select></label>` +
+    netCard(sel);
+}
+$('#netBox').addEventListener('change', (e) => {
+  if (e.target.id !== 'netConn') return;
+  netSel = e.target.value; if (netEdit) netEdit = netSel; netMode = null; renderNet();
+});
+function netCard(c) {
+  const fixed = c.method === 'manual', editing = netEdit === c.uuid;
+  const title = c.kind === 'wifi' ? `Wi-Fi “${esc(c.name.replace(/^netplan-wlan\d+-/, ''))}”` : 'Cable';
+  return `<div class="net-card${editing ? ' editing' : ''}">
+    <div class="net-card-h">${netIc(c.kind === 'wifi' ? 'wifi' : 'cable')}<b>${title}</b><span class="net-dev">${esc(c.device)}</span>
+      <span class="net-badge${fixed ? ' fixed' : ''}">${fixed ? 'Fixed address' : 'Automatic'}</span></div>
+    <div class="net-card-b">
+      <div class="net-card-t"><div class="net-addr">${c.now.address ? `${esc(c.now.address)}<small> /${c.now.prefix}</small>` : '<span class="net-none">no address</span>'}</div>
+        <div class="net-sub">router ${esc(c.now.gateway || '—')} · DNS ${esc(c.now.dns.join(', ') || '—')}</div></div>
+      ${editing ? '' : `<button type="button" data-netedit="${esc(c.uuid)}">Change…</button>`}
+    </div>
+    ${editing ? netForm(c) : ''}
+  </div>`;
+}
+function netForm(c) {
+  const mode = netMode || c.method;
   const saved = c.saved.addresses.split(',')[0].trim();
   const pre = c.method === 'manual' && saved
     ? { address: saved.split('/')[0], prefix: +saved.split('/')[1] || 24, gateway: c.saved.gateway, dns: c.saved.dns.split(',').map(s => s.trim()).filter(Boolean).join(', ') }
     : { address: c.now.address, prefix: c.now.prefix || 24, gateway: c.now.gateway, dns: c.now.dns.join(', ') };
   const sizes = NET_SIZES.some(s => s[0] === pre.prefix) ? NET_SIZES : [[pre.prefix, `/${pre.prefix}`], ...NET_SIZES];
-  box.innerHTML = `
-    ${p ? `<div class="net-pending">${icon('clock')}<span>Trying the new address${p.address ? ' ' + esc(p.address) : ''}: it goes back by itself in about ${Math.max(1, Math.ceil(p.left / 60))} min, unless the page is opened at the new address.</span></div>` : ''}
-    ${NET.conns.length > 1 ? `<label class="set-row">Connection <select id="netConn">${NET.conns.map(k => `<option value="${esc(k.uuid)}"${k.uuid === netSel ? ' selected' : ''}>${esc(netLabel(k))}</option>`).join('')}</select></label>`
-      : `<div class="set-row">${esc(netLabel(c))}</div>`}
-    <div class="set-row net-now">Now: <b>${esc(c.now.address || '—')}${c.now.address ? ' / ' + c.now.prefix : ''}</b> · router ${esc(c.now.gateway || '—')} · DNS ${esc(c.now.dns.join(', ') || '—')} · <b>${c.method === 'manual' ? 'Fixed address' : 'Automatic (DHCP)'}</b></div>
-    <div class="set-row"><span class="seg yt-seg" id="netMode"><button data-m="auto" class="${mode === 'auto' ? 'on' : ''}">Automatic (DHCP)</button><button data-m="manual" class="${mode === 'manual' ? 'on' : ''}">Fixed address (static)</button></span></div>
+  return `<div class="net-edit">
+    <span class="seg yt-seg" id="netMode"><button data-m="auto" class="${mode === 'auto' ? 'on' : ''}">Automatic (DHCP)</button><button data-m="manual" class="${mode === 'manual' ? 'on' : ''}">Fixed address (static)</button></span>
     <div class="net-fields" id="netFields"${mode === 'manual' ? '' : ' hidden'}>
-      <label class="set-row">Address <input id="netAddr" type="text" inputmode="decimal" value="${esc(pre.address)}" placeholder="e.g. 192.168.1.50" spellcheck="false" autocomplete="off"></label>
-      <label class="set-row">Network size <select id="netPrefix">${sizes.map(([n, l]) => `<option value="${n}"${n === pre.prefix ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
-      <label class="set-row">Router (gateway) <input id="netGw" type="text" inputmode="decimal" value="${esc(pre.gateway)}" placeholder="e.g. 192.168.1.1" spellcheck="false" autocomplete="off"></label>
-      <label class="set-row">DNS <input id="netDns" type="text" value="${esc(pre.dns)}" placeholder="the router, or 8.8.8.8, 1.1.1.1" spellcheck="false" autocomplete="off"></label>
-      <div class="set-note">Choose an address outside the range the router hands out by itself (or reserve it in the router), so no other device gets it.</div>
+      <div class="net-grid">
+        <label>Address<input id="netAddr" type="text" inputmode="decimal" value="${esc(pre.address)}" placeholder="e.g. 192.168.1.50" spellcheck="false" autocomplete="off"></label>
+        <label>Network size<select id="netPrefix">${sizes.map(([n, l]) => `<option value="${n}"${n === pre.prefix ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+        <label>Router (gateway)<input id="netGw" type="text" inputmode="decimal" value="${esc(pre.gateway)}" placeholder="e.g. 192.168.1.1" spellcheck="false" autocomplete="off"></label>
+        <label>DNS<input id="netDns" type="text" value="${esc(pre.dns)}" placeholder="the router, or 8.8.8.8" spellcheck="false" autocomplete="off"></label>
+      </div>
+      <div class="net-hint">Pick an address outside the range the router hands out (or reserve it in the router).</div>
     </div>
-    <div class="set-row inline"><button id="netApply" class="primary">Apply</button></div>
-    <div class="set-note">After Apply the connection drops for a moment and this page moves to the new address by itself. If the Pi can't be reached there within 3 minutes, it goes back to its old settings by itself.
-      Automatic: if the router gives the Pi a new address, the TV screen shows it (and the router’s list of devices has it).</div>`;
+    <div class="net-hint" id="netAutoHint"${mode === 'manual' ? ' hidden' : ''}>The router gives the address. If it changes, the TV screen shows the new one.</div>
+    <div class="net-actions"><span class="net-hint">Not reachable at the new address within 3 minutes: the Pi goes back by itself.</span>
+      <button type="button" id="netCancel">Cancel</button><button type="button" id="netApply" class="primary">Apply</button></div>
+  </div>`;
 }
-$('#netBox').addEventListener('change', (e) => { if (e.target.id === 'netConn') { netSel = e.target.value; netMode = null; renderNet(); } });
 $('#netBox').addEventListener('click', async (e) => {
+  const ed = e.target.closest('[data-netedit]');
+  if (ed) { netEdit = netSel = ed.dataset.netedit; netMode = null; renderNet(); setTimeout(() => $('#netBox .net-edit')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 30); return; }
+  if (e.target.closest('#netCancel')) { netEdit = ''; netMode = null; renderNet(); return; }
   const m = e.target.closest('#netMode [data-m]');
   if (m) {
     netMode = m.dataset.m;
     $('#netMode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b === m));
     $('#netFields').hidden = netMode !== 'manual';
+    $('#netAutoHint').hidden = netMode === 'manual';
     return;
   }
   if (!e.target.closest('#netApply') || !NET) return;
@@ -593,12 +632,15 @@ const pageOverWifi = () => !!(NET && NET.conns && NET.conns.some(c => c.kind ===
 function renderWifi() {
   const w = WIFI, box = $('#wifiBox'); if (!w || !box) return;
   if (!w.available) { box.innerHTML = `<div class="sub">${esc(w.why || 'Not available here')}</div>`; return; }
+  // the Wi-Fi card: on / off, the network it is on, search, join, saved networks
+  const head = (on) => `<div class="net-card-h">${netIc('wifi')}<b>Wi-Fi networks</b><span class="net-badge${on ? ' fixed' : ''}">${on ? 'On' : 'Off'}</span></div>`;
   if (!w.radio) {
-    box.innerHTML = `
-      <div class="set-row net-now">Wi-Fi is <b>off</b>.</div>
-      <label class="set-row">Country <select id="wifiCountry">${w.country ? '' : '<option value="">Choose the country…</option>'}${countryOpts(w.countries || [], w.country || w.guess)}</select></label>
-      <div class="set-row inline"><button id="wifiOn" class="primary"${wifiBusy ? ' disabled' : ''}>${wifiBusy || 'Turn Wi-Fi on'}</button></div>
-      <div class="set-note">Wi-Fi uses the radio rules of the country it is in: Raspberry Pi OS keeps Wi-Fi off until the country is set.</div>`;
+    box.innerHTML = `<div class="net-card">${head(false)}
+      <div class="net-card-b wifi-off">
+        <label class="net-country">Country <select id="wifiCountry">${w.country ? '' : '<option value="">Choose the country…</option>'}${countryOpts(w.countries || [], w.country || w.guess)}</select></label>
+        <button id="wifiOn" class="primary"${wifiBusy ? ' disabled' : ''}>${wifiBusy || 'Turn Wi-Fi on'}</button>
+      </div>
+      <div class="net-hint">Wi-Fi stays off until the country is set (each country has its own radio rules).</div></div>`;
     return;
   }
   const cur = w.current, nets = WSCAN && WSCAN.networks;
@@ -621,17 +663,20 @@ function renderWifi() {
       <div class="sub">${s.active ? '<span class="se-where pi">connected</span>' : 'saved — joins by itself when in reach'}</div></div>
       ${s.active ? '' : `<button data-wup="${i}" class="primary"${wifiBusy ? ' disabled' : ''}>${wifiUpping === s.uuid ? 'Connecting…' : 'Connect'}</button>`}
       <button data-wforget="${i}" class="danger"${wifiUpping === s.uuid ? ' disabled' : ''}>Forget</button></div>`).join('');
-  box.innerHTML = `
-    <div class="set-row net-now">Now: ${cur ? `<b>${esc(cur.ssid)}</b> · signal ${cur.signal}%` : '<b>not connected</b>'}</div>
-    <div class="set-row inline">
+  box.innerHTML = `<div class="net-card">${head(true)}
+    <div class="net-card-b">
+      <div class="net-card-t">${cur ? `<div class="net-addr wifi-now">${wifiBars(cur.signal)} ${esc(cur.ssid)}</div><div class="net-sub">connected · signal ${cur.signal}%</div>`
+        : '<div class="net-addr"><span class="net-none">not connected</span></div>'}</div>
+    </div>
+    <div class="net-actions left">
       <button id="wifiScanBtn" class="primary"${wifiBusy === 'Looking…' ? ' disabled' : ''}>${wifiBusy === 'Looking…' ? 'Looking…' : 'Search for networks'}</button>
       <button id="wifiHiddenBtn">Add a hidden network…</button>
       <button id="wifiOffBtn" class="link-btn">Turn Wi-Fi off</button>
     </div>
     ${join && join.hidden ? joinForm : ''}
-    <div class="wifi-list">${list}</div>
+    ${list ? `<div class="wifi-list">${list}</div>` : ''}
     ${join && !join.hidden ? joinForm : ''}
-    ${saved ? `<details class="bk-list"${wifiSavedOpen ? ' open' : ''}><summary>Saved Wi-Fi networks (${w.saved.length})</summary>${saved}</details>` : ''}`;
+    ${saved ? `<details class="bk-list"${wifiSavedOpen ? ' open' : ''}><summary>Saved Wi-Fi networks (${w.saved.length})</summary>${saved}</details>` : ''}</div>`;
   const det = box.querySelector('details'); if (det) det.addEventListener('toggle', () => { wifiSavedOpen = det.open; });
   if (join) setTimeout(() => (($('#wifiSsid') && !$('#wifiSsid').value) ? $('#wifiSsid') : $('#wifiPass'))?.focus(), 30);
 }
@@ -762,8 +807,9 @@ $('#profLockBox').addEventListener('click', async (e) => {
 // what the profile switches off is hidden: nowhere does the video player / the YouTube link / the TV appear when it is off
 function applyProfileUi() {
   const v = feat('video'), d = feat('display'), y = feat('youtube');
-  const off = { 'TV screen — common': !(v || d), 'Start screen': !(v || d), 'YouTube': !y, 'Keyboard shortcuts': !v };
+  const off = { 'TV screen — common': !(v || d), 'Start screen': !(v || d), 'YouTube': !y, 'Keyboard shortcuts': !v, 'Playback': !v, 'Scheduler': !(v || d) };
   $('#storageLibrarySection').hidden = !v;
+  $$('#settingsModal .vsched-part').forEach(el => { el.hidden = !v; });      // (the video player's Scheduler; the TV Scheduler stays)
   $$('#settingsModal .set-sec').forEach(s => s.classList.toggle('prof-off', !!off[s.dataset.sec]));
   const sec = document.querySelector('#settingsModal .set-sec.open'); if (sec && sec.classList.contains('prof-off')) openSetSec(null);
   const yb = $('#ytBtn'); if (yb) yb.hidden = !y;

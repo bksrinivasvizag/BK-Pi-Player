@@ -30,6 +30,7 @@ const loadLive = loader(async () => {
   LIVE = r.items || []; CC.live = LIVE.length;
   renderFolders(); if (liveView()) renderResults();
   if (typeof renderYtChannels === 'function') renderYtChannels();
+  if (typeof TV !== 'undefined' && TV && typeof renderTv === 'function') renderTv();     // (the YouTube tab's live channel buttons)
 });
 function liveMenu(btn, c) {
   const it = [{ path: c.url, name: c.name }];
@@ -447,3 +448,27 @@ async function uploadFiles(files, { dir, keepDir = true } = {}) {
 $('#upCancel').onclick = () => { upStop = true; try { upXhr && upXhr.abort(); } catch {} };
 $('#uploadBtn').onclick = () => { $('#upFiles').value = ''; $('#upFiles').click(); };
 $('#upFiles').addEventListener('change', (e) => { const files = [...(e.target.files || [])]; if (files.length) uploadFiles(files); });
+
+// ---- a new pendrive: the bar above the Library asks — Add to Library · Always add · Not now (pendrive.js on the Pi) ----
+let pdSig = null;
+function renderPd() {
+  const list = Array.isArray(ST.pd) ? ST.pd : [];
+  const chk = $('#pdAutoChk'); if (chk && document.activeElement !== chk) chk.checked = !!ST.pdAuto;
+  const sig = JSON.stringify(list);
+  if (sig === pdSig) return;
+  pdSig = sig;
+  const el = $('#pdBar');
+  el.hidden = !list.length;
+  el.innerHTML = list.map(d => `<div class="pd-row" data-path="${esc(d.path)}">
+    <span class="pd-ic">${icon('usb')}</span>
+    <div class="t"><b>Pendrive “${esc(d.label)}” plugged in</b><span class="sub">${d.more ? d.count + '+' : d.count} ${d.count === 1 ? 'video or picture' : 'videos and pictures'} — add it to the Library?</span></div>
+    <div class="pd-btns"><button type="button" class="primary" data-pd="add">Add to Library</button><button type="button" data-pd="always" title="Add this one, and every new pendrive from now on, without asking">Always add</button><button type="button" class="text-btn" data-pd="skip" title="Asked again the next time it is plugged in">Not now</button></div>
+  </div>`).join('');
+}
+$('#pdBar').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-pd]'), row = e.target.closest('[data-path]'); if (!b || !row) return;
+  row.querySelectorAll('button').forEach(x => { x.disabled = true; });
+  const r = await q('pdAnswer', { path: row.dataset.path, how: b.dataset.pd });
+  if (!r.ok) row.querySelectorAll('button').forEach(x => { x.disabled = false; });
+});
+$('#pdAutoChk').addEventListener('change', (e) => q('pdAuto', { on: e.target.checked }));

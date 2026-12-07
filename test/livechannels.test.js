@@ -71,3 +71,29 @@ test('channels saved in the audio player before they were shared stay in the one
   assert.deepEqual(again.app.audio.player.ytChannels().map(c => c.name), ['Old channel']);
   await again.app.stop();
 });
+
+test('the YouTube tool updates itself unless "Update automatically" is off — one switch for both players', async (t) => {
+  const env = await makeApp({ profile: '_all' });
+  assert.equal((await env.H.ytTool()).auto, true, 'on by default');
+  assert.equal((await env.H.ytAuto({ on: false })).ok, true);
+  assert.equal(env.app.cfg.get('ytAuto'), false);
+  assert.equal((await env.H.ytTool()).auto, false);
+  assert.equal((await env.app.audio.handlers.ytTool()).auto, false, 'the audio player sees the same switch');
+  await env.app.stop();
+  // the timer: with the switch off nothing is started; on, an update is started once a day at most
+  const fs = require('fs'), path = require('path');
+  const { YouTube } = require('../server/youtube');
+  const data = {}, cfg = { get: (k, d) => (k in data ? data[k] : d), set: (o) => Object.assign(data, o) };
+  const dir = tmpDir(), saved = process.env.BKP_YTDLP; delete process.env.BKP_YTDLP;
+  t.after(() => { if (saved !== undefined) process.env.BKP_YTDLP = saved; });
+  const y = new YouTube({ dataDir: dir, cfg, defaultFolder: dir });
+  fs.mkdirSync(y.toolDir, { recursive: true }); fs.writeFileSync(y.toolPath(), '');
+  let started = 0; const real = global.setTimeout;
+  global.setTimeout = () => { started++; return { unref() {} }; };
+  try {
+    data.ytAuto = false; y.autoUpdate(); assert.equal(started, 0, 'off: no update');
+    data.ytAuto = true; y.autoUpdate(); assert.equal(started, 1, 'on: an update is started');
+    data.ytChecked = Date.now(); y.autoUpdate(); assert.equal(started, 1, 'checked today: not again');
+  } finally { global.setTimeout = real; }
+  assert.ok(path.isAbsolute(y.toolPath()));
+});

@@ -721,6 +721,7 @@ class Player extends EventEmitter {
   removeFromQueue(i) {
     const S = this.S;
     if (i < 0 || i >= S.queue.length) return;
+    this.rememberRemoval(S.queue.filter((_, k) => k !== i));          // (Undo puts it back — only the last removal)
     S.queue.splice(i, 1);
     if (i === S.current) { this.stop(); S.current = -1; this.needsLoad = null; }
     else if (i < S.current) S.current--;

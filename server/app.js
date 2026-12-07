@@ -7,7 +7,9 @@ const os = require('os');
 const { Config, defaultDataDir, defaultMusicDir } = require('./config');
 const { localPaths, saveLocalPaths } = require('./local-paths');
 const { Library } = require('./library');
-const { Durations } = require('./media');
+const { Durations, isMedia: isVideoMedia } = require('./media');
+const { PendriveOffer } = require('./pendrive');
+const { TvNas } = require('./tvnas');
 const { YouTube } = require('./youtube');
 const { Storage } = require('./storage');
 const { System } = require('./system');
@@ -21,6 +23,7 @@ const { createServer } = require('./http');
 const { isInside } = require('./util');
 const Profiles = require('./profiles');
 const { AudioMount } = require('./audio-mount');
+const { Scheduler } = require('./audio/scheduler');
 
 const ROOT = path.join(__dirname, '..');
 const VERSION = require('../package.json').version;
@@ -84,6 +87,9 @@ async function createApp(opts = {}) {
     modeOk: (m) => pinfo().tvModes.includes(m), screenOk: () => profile !== 'audio',
     ytTool: opts.tvYtTool !== undefined ? opts.tvYtTool : engineKind === 'mpv' ? { ready: () => fs.existsSync(youtube.toolPath()), ensure: () => youtube.ensure() } : null });
   system.onAddress = () => tv.netChanged();          // the router gave a new address: the TV shows it
+  // new files from the NAS for Pictures, Videos (loop), Slideshow (each tab's "From the NAS"; in the background)
+  const tvNas = new TvNas({ cfg, tv, storage, log, now: opts.tvNow, ...(opts.tvNas || {}) });
+  tv.nasInfo = () => tvNas.info();
   sound.onChange = () => tv.apply();
 
   // the queue: what the TV plays
@@ -94,8 +100,17 @@ async function createApp(opts = {}) {
   youtube.on('job', (j) => player.jobUpdate(j));
   durations.onChange = () => player.changed(false);
   tv.on('saved', () => player.changed(false));
+  // the video Scheduler: videos at set times — the audio player's scheduler.js with its own keys (vschedules …)
+  const VKEYS = { schedules: 'vschedules', schedulerOn: 'vschedOn', schedCopies: 'vschedCopies' };
+  const vcfg = { get: (k, d) => cfg.get(VKEYS[k] || k, d), set: (o) => cfg.set(Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [VKEYS[k] || k, v]))), saveNow: () => cfg.saveNow() };
+  const scheduler = new Scheduler({ cfg: vcfg, player, log, now: opts.schedNow, tickMs: opts.schedTickMs, clockOk: opts.schedClockOk || (() => tv.clockOk === true) });
+  scheduler.check = ((check) => (x) => { const c = check.call(scheduler, x); if (c.error) c.error = c.error.replace('at least one song', 'at least one video'); return c; })(scheduler.check);
 
   const saveLibrary = () => cfg.set({ library: library.saved() });
+  // a new pendrive: the Library asks whether to add it (pendrive.js)
+  const pendrive = new PendriveOffer({ cfg, library, storage, isMedia: isVideoMedia, words: ['video or picture', 'videos and pictures'], save: saveLibrary,
+    toast: (m) => player.toast(m), changed: () => player.emit('change') });
+  tvNas.on('done', (kind, r) => player.toast(r.ok ? r.msg : r.error, !r.ok));
   let server = null;
   const getKey = () => cfg.get('remote', {}).key;
   const setKey = (k) => { cfg.set({ remote: { ...cfg.get('remote', {}), key: k } }); cfg.saveNow(); setTimeout(() => server && server.dropClients(), 200); };
@@ -104,8 +119,8 @@ async function createApp(opts = {}) {
     getKey, setKey, opts: opts.audio || {}, webDir: path.join(ROOT, 'audio', 'web'), phoneDir: path.join(ROOT, 'audio', 'phone') });
   audio.on('change', () => player.emit('change'));
   let videoOn = false;
-  const startVideo = () => { if (!videoOn) { videoOn = true; player.start(); } };
-  const stopVideo = async () => { if (videoOn) { videoOn = false; await player.stop().catch(() => {}); player.close(); } };
+  const startVideo = () => { if (!videoOn) { videoOn = true; player.start(); if (opts.schedulerRun !== false) scheduler.start(); pendrive.look(); } };
+  const stopVideo = async () => { if (videoOn) { videoOn = false; scheduler.stop(); await player.stop().catch(() => {}); player.close(); } };
   // switch the parts to the profile, live (idempotent): the audio player, the video player's queue, the TV's state and mode
   let applying = Promise.resolve();
   function applyProfile() {
@@ -142,7 +157,7 @@ async function createApp(opts = {}) {
     return { ok: true, ...Profiles.describe(p, picks()) };
   }
   const ctx = {
-    player, library, youtube, storage, system, cfg, port, engine: engineKind, tv, sound, thumbs, durations, saveLibrary, audio,
+    player, scheduler, library, youtube, storage, system, cfg, port, engine: engineKind, tv, sound, thumbs, durations, saveLibrary, audio, pendrive, tvNas,
     localPaths: () => localPaths(cfg.data, defaults),
     saveLocalPaths: edits => saveLocalPaths(cfg, defaults, edits, [
       defaults.audio, defaults.video, audioDir, videoDir,
@@ -156,7 +171,7 @@ async function createApp(opts = {}) {
   const { handlers, runCommand } = makeHandlers(ctx);
   const allowed = (p) => typeof p === 'string' && path.isAbsolute(p) && storage.allowedRoots(library.folders.map(f => f.path)).some(r => isInside(p, r));
   server = createServer({
-    player, library, storage, system, tv, thumbs, youtube, handlers, runCommand, getKey: ctx.getKey, allowed, log, version: VERSION, audio, profileInfo: pinfo,
+    player, library, storage, system, tv, thumbs, youtube, handlers, runCommand, getKey: ctx.getKey, allowed, log, version: VERSION, audio, profileInfo: pinfo, pendrive,
     playerName: () => cfg.get('playerName') || os.hostname(),          // this Pi's name (Settings › This Pi), in the pages' state
     webDir: path.join(ROOT, 'web'), phoneDir: path.join(ROOT, 'phone'), iconFile: path.join(ROOT, 'web', 'icon.png'),
   });
@@ -168,12 +183,16 @@ async function createApp(opts = {}) {
     library.rescanMissing(); youtube.movePending().catch(() => {});
   });
   library.on('available', (f) => player.toast(`${path.basename(f.path)} is available again`));
+  // a pendrive in / out, a Library folder added or removed: the offer of a new pendrive is looked at again
+  let libSig = '';
+  storage.on('change', () => { if (videoOn) pendrive.look(); });
+  library.on('change', () => { const s = library.folders.map(f => f.path).join('|'); if (s !== libSig) { libSig = s; if (videoOn) pendrive.look(); } });
   // NAS folders can't be watched for changes: look again every 15 minutes
   const nasRescan = setInterval(() => { for (const f of library.folders) if (storage.isRemote(f.path) && !f.missing && !f.scanning) library.scan(f); }, 15 * 60000);
   nasRescan.unref?.();
 
   return {
-    ctx, player, library, youtube, storage, system, cfg, handlers, runCommand, server, port, dataDir, videoDir, audioDir, tv, sound, thumbs, audio,
+    ctx, player, library, youtube, storage, system, cfg, handlers, runCommand, server, port, dataDir, videoDir, audioDir, tv, sound, thumbs, audio, tvNas,
     get profile() { return profile; }, setProfile, applyProfile,
     async start() {
       await applyProfile();                                  // the audio player / video player / HDMI screen the profile asks for
@@ -185,6 +204,7 @@ async function createApp(opts = {}) {
       sound.start();
       if (opts.tvRun !== false) tv.start();                  // the TV: the queue, or the start screen at power-on
       if (opts.storagePoll !== false) storage.start();
+      if (opts.tvNasBoot !== false) tvNas.boot().catch(() => {});      // new TV files from the NAS (it waits for the NAS)
       youtube.autoUpdate();
       youtube.scheduleMoves(20000);
       this.ytTimer = setInterval(() => youtube.autoUpdate(), 6 * 3600000);
@@ -195,8 +215,8 @@ async function createApp(opts = {}) {
       return p;
     },
     async stop() {
-      clearInterval(nasRescan); clearInterval(this.ytTimer); clearTimeout(youtube.moveTimer);
-      player.save(); cfg.saveNow(); player.close(); sound.stop(); await applying.catch(() => {}); await audio.stop().catch(() => {});
+      clearInterval(nasRescan); clearInterval(this.ytTimer); clearTimeout(youtube.moveTimer); tvNas.stop();
+      scheduler.stop(); player.save(); cfg.saveNow(); player.close(); sound.stop(); await applying.catch(() => {}); await audio.stop().catch(() => {});
       storage.stop(); library.close();
       await tv.stop();
       await server.close();

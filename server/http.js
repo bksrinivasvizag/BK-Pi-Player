@@ -27,7 +27,7 @@ function createServer(ctx) {
   // tv: the TV screen { on, what, name, held, shown, error, mode, v, mute, … }
   // profile / features / tiles / direct: Settings › What this Pi does (profiles.js) — the pages show only what is on
   const prof = () => { if (!ctx.profileInfo) return {}; const d = ctx.profileInfo(); return { profile: d.profile, features: d.features, tiles: d.tiles, direct: d.direct, tvModes: d.tvModes }; };
-  const state = () => ({ ...prof(), audioOn: ctx.audio ? ctx.audio.running : false, name: ctx.playerName ? ctx.playerName() : '', q: ctx.player.state(), sv: ctx.storage ? ctx.storage.version : 0, lv: ctx.library.version, netPending: ctx.system ? ctx.system.pending() : null,
+  const state = () => ({ ...prof(), audioOn: ctx.audio ? ctx.audio.running : false, name: ctx.playerName ? ctx.playerName() : '', q: ctx.player.state(), sv: ctx.storage ? ctx.storage.version : 0, lv: ctx.library.version, pd: ctx.pendrive ? ctx.pendrive.list() : [], pdAuto: ctx.pendrive ? ctx.pendrive.auto() : false, netPending: ctx.system ? ctx.system.pending() : null,
     tv: ctx.tv ? ctx.tv.brief() : null,
     // no internet time (and no clock chip): the pages ask to set the Pi's clock from the phone / computer
     clockWait: ctx.tv ? ctx.tv.clockWaiting() : false });

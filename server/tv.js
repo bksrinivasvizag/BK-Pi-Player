@@ -672,7 +672,7 @@ class Tv extends EventEmitter {
         const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d);
         if (!this.runsOn(it, day)) continue;
         const [a, b] = this.spanOn(it, day);
-        if (a <= now && now < b) return { it, from: a, until: b };
+        if (a <= now && now < b && a.getTime() !== it.skipOnce) return { it, from: a, until: b };
       }
     }
     return null;
@@ -686,26 +686,34 @@ class Tv extends EventEmitter {
       for (let d = -1; d <= 8; d++) {
         const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d);
         if (!this.runsOn(it, day)) continue;
-        for (const t of this.spanOn(it, day)) if (t > now && (!best || t < best)) best = t;
+        const span = this.spanOn(it, day);
+        if (span[0].getTime() === it.skipOnce) continue;
+        for (const t of span) if (t > now && (!best || t < best)) best = t;
       }
     }
     return best;
   }
   // its next start after now → { at, until } (Dates), or null (a date gone by)
-  schedNextOf(it, now = this.now()) {
+  schedNextOf(it, now = this.now(), keep = false) {
+    const skip = (a) => !keep && a.getTime() === it.skipOnce;
     if (it.repeat === 'date') {
       const [y, m, d] = String(it.date || '').split('-').map(Number);
       if (!y) return null;
       const [a, b] = this.spanOn(it, new Date(y, m - 1, d));
-      return a > now ? { at: a, until: b } : null;
+      return a > now && !skip(a) ? { at: a, until: b } : null;
     }
-    for (let d = 0; d <= 7; d++) {
+    // (a weekly time whose next showing is skipped: the one after it is up to 14 days away)
+    for (let d = 0; d <= 15; d++) {
       const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d);
       if (!this.runsOn(it, day)) continue;
       const [a, b] = this.spanOn(it, day);
-      if (a > now) return { at: a, until: b };
+      if (a > now && !skip(a)) return { at: a, until: b };
     }
     return null;
+  }
+  // the showing left out ("Skip" on the card), while it is still to come → a Date, or null
+  schedSkipOf(it, now = this.now()) {
+    return it.skipOnce && it.skipOnce > now.getTime() ? new Date(it.skipOnce) : null;
   }
   // set aside by hand (a tab chosen, or "Show … now", during a scheduled time): until that time's end
   schedSkipped(now = this.now()) {
@@ -828,6 +836,23 @@ class Tv extends EventEmitter {
     await this.schedChanged();
     return { ok: true, msg: `TV Scheduler: ${it.from}–${it.until} ${this.showLabel(it)} — deleted` };
   }
+  async schedSkipNext(id, on) {
+    const list = this.schedItems(), it = list.find(i => i.id === id);
+    if (!it) return { ok: false, error: 'That TV time was not found' };
+    let at = null;
+    if (on) {
+      if (it.enabled === false) return { ok: false, error: 'That TV time is off' };
+      const n = this.schedNextOf({ ...it, skipOnce: 0 }, this.now(), true);
+      if (!n) return { ok: false, error: 'That TV time does not come again' };
+      at = n.at;
+    }
+    this.cfg.set({ tvSchedules: list.map(i => { if (i.id !== id) return i; const x = { ...i }; if (at) x.skipOnce = at.getTime(); else delete x.skipOnce; return x; }) });
+    this.schedV = (this.schedV || 0) + 1;
+    this.armSched(); this.emit('saved');
+    await this.apply(); this.emit('change');
+    const when = at ? `${ymd(at) === ymd(this.now()) ? 'today' : ymd(at).split('-').reverse().join('-')} ${hm(at)}` : '';
+    return { ok: true, msg: at ? `TV Scheduler: ${this.showLabel(it)} — ${when} is skipped (the next one stays)` : `TV Scheduler: ${this.showLabel(it)} — the skip is undone` };
+  }
   async schedEnable(id, on) {
     const list = this.schedItems(), it = list.find(i => i.id === id);
     if (!it) return { ok: false, error: 'That TV time was not found' };
@@ -860,9 +885,11 @@ class Tv extends EventEmitter {
     const items = this.schedItems().map((it) => {
       const on = !!(cur && cur.it.id === it.id);
       const n = it.enabled === false ? null : this.schedNextOf(it, now);
+      const k = it.enabled === false ? null : this.schedSkipOf(it, now);
       return { ...it, label: this.showLabel(it), when: this.schedWhen(it), now: on, skipped: on && !!skip,
         next: n ? { date: ymd(n.at), time: hm(n.at), today: ymd(n.at) === ymd(now) } : null,
-        over: it.repeat === 'date' && !on && !n,
+        skip: k ? { date: ymd(k), time: hm(k), today: ymd(k) === ymd(now) } : null,
+        over: it.repeat === 'date' && !on && !n && !k,
         missing: (it.show === 'picture' && !(it.src === 'slide' ? slides : pics).has(it.file)) || (it.show === 'video' && !vids.has(it.file)) };
     }).sort((a, b) => a.from.localeCompare(b.from) || String(a.date || '').localeCompare(String(b.date || '')));
     return { ok: true, on: this.schedOn(), enabled: o.enabled, normal: o.mode, items, now: hm(now), today: ymd(now), max: SCHED_MAX,
@@ -1137,6 +1164,10 @@ class Tv extends EventEmitter {
             this.log(`tv: screen open on ${port.label} (${port.id}${port.mode ? ', ' + port.mode : ''})`);
           } else if (this.lookSig !== JSON.stringify(look)) {
             await this.screen.setLook(look); this.lookSig = JSON.stringify(look);
+            // a picture on its own (pictures, the default / start screen): opened again, so the new way up / size shows at
+            // once (mpv shows a new rotation only with the next frame — a still picture has none). Videos, YouTube, the
+            // slideshow and the queue go on where they are (setLook draws their frame again).
+            if (!(want.queue || want.youtube || want.slideshow || want.video)) this.shownSig = null;
           }
           // a video plays in a loop (from the videos folder); a black start screen shows nothing; a YouTube link
           // (a video in a loop, a playlist again and again, a live stream as it comes)
@@ -1277,7 +1308,7 @@ class Tv extends EventEmitter {
       ok: true, ...o, modes: MODES.filter(m => this.modeOk(m)), folder: this.folder, videoFolder: this.videoFolder, musicDir: this.musicDir, today, now: this.brief(), defaultFile: def ? def.name : '',
       hold: hold ? { what: hold.what, name: hold.name || '' } : null,
       ports: (this.ports() || []).map(p => ({ id: p.id, label: p.label, status: p.status, mode: p.mode, pretend: !!p.pretend })),
-      days, files: list.slice(0, 500), count: list.length,
+      days, files: list.slice(0, 500), count: list.length, nasPull: this.nasInfo ? this.nasInfo() : null,
       videoDays, videos: videos.slice(0, 500), videoCount: videos.length, defaultVideoFile: dv ? dv.name : '', videoToday: vToday ? vToday.name : '',
       startErr: this.startErr, clockOk: this.clockOk !== false, startLimits: [START_MIN, START_MAX],
       // YouTube: the links played before; the qualities. Sound: the cards to choose from, the TV's own, where it plays now

@@ -164,6 +164,9 @@ function makeHandlers(ctx) {
       P.saveSoon(); P.toast(`Added “${folderName(p)}” to the library`);
       return { ok: true, msg: P.lastToast };
     },
+    // a new pendrive (the bar above the Library): add | always | skip; Settings › Library folders › add new pendrives by themselves
+    pdAnswer: async ({ path: p, how }) => { if (!ctx.pendrive) return { ok: false, error: 'not ready' }; fresh(); const r = await ctx.pendrive.answer(String(p || ''), String(how || '')); return r.ok ? said(r.msg) : r; },
+    pdAuto: ({ on }) => { if (!ctx.pendrive) return { ok: false, error: 'not ready' }; fresh(); const r = ctx.pendrive.setAuto(!!on); return said(r.msg); },
     folderRemove: ({ root }) => { if (!L.remove(root)) return { ok: false, error: 'Folder not found' }; P.saveSoon(); P.toast(`Removed “${folderName(root)}” from the library (the songs are not deleted)`); return said(); },
     folderEnable: ({ root, enabled }) => (L.setEnabled(root, enabled) ? (P.saveSoon(), { ok: true }) : { ok: false, error: 'Folder not found' }),
     rescan: ({ root }) => {
@@ -311,7 +314,8 @@ function makeHandlers(ctx) {
     ytJobs: () => ({ ok: true, items: Y.jobs.map(j => ({ ...j })), tool: Y.tool }),
     ytClearDone: () => { Y.clearDone(); return { ok: true }; },
     ytSave: async ({ paths }) => { const list = (await P.tracksFor(paths)).filter(t => t.yt); if (!list.length) return { ok: false, error: 'Choose YouTube songs' }; P.saveYouTube(list); return { ok: true, msg: `Saving ${list.length === 1 ? 'the sound' : list.length + ' songs'}…` }; },
-    ytTool: async () => ({ ok: true, installed: fs.existsSync(Y.toolPath()), version: await Y.version().catch(() => ''), checked: cfg.get('ytChecked') || 0 }),
+    ytTool: async () => ({ ok: true, installed: fs.existsSync(Y.toolPath()), version: await Y.version().catch(() => ''), checked: cfg.get('ytChecked') || 0, auto: cfg.get('ytAuto') !== false }),
+    ytAuto: ({ on }) => { cfg.set({ ytAuto: !!on }); if (on) Y.autoUpdate(); return { ok: true, msg: on ? 'The YouTube tool will update itself every day' : 'Automatic updates of the YouTube tool are off' }; },
     ytUpdate: async () => { try { const v = await Y.update(); return { ok: true, version: v, msg: v ? `YouTube tool: version ${v}` : 'YouTube tool updated' }; } catch (e) { return { ok: false, error: e.message }; } },
     ytFolder: async ({ path: p }) => {
       if (!allowed(p)) return { ok: false, error: 'Choose a folder on the Pi, a pendrive or a NAS' };
@@ -488,6 +492,7 @@ function makeHandlers(ctx) {
     tvSchedSave: async (x) => { fresh(); const r = await ctx.tv.schedSave(x || {}); if (r.ok) P.toast(r.msg); return r; },
     tvSchedDelete: async ({ id }) => { fresh(); const r = await ctx.tv.schedDelete(String(id || '')); if (r.ok) P.toast(r.msg); return r; },
     tvSchedEnable: async ({ id, enabled }) => { fresh(); const r = await ctx.tv.schedEnable(String(id || ''), !!enabled); if (r.ok) P.toast(r.msg); return r; },
+    tvSchedSkip: async ({ id, on }) => { fresh(); const r = await ctx.tv.schedSkipNext(String(id || ''), on !== false); if (r.ok) P.toast(r.msg); return r; },
     tvSchedOn: async ({ on }) => { fresh(); const r = await ctx.tv.schedSetOn(!!on); if (r.ok) P.toast(r.msg); return r; },
 
     // ---------------- Settings › Bluetooth: speakers / headphones, phones playing through the Pi ----------------

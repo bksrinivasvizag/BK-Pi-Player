@@ -9,8 +9,9 @@ const Profiles = require('./profiles');
 
 // Settings › What this Pi does: what the profile switches off is refused here (the pages also hide it)
 const VIDEO_ONLY = ['play', 'pause', 'seek', 'speed', 'option', 'useQueue', 'queue', 'add', 'addFolder', 'youtube', 'remove', 'move', 'clear', 'setStart', 'queueExport',
-  'folders', 'browse', 'search', 'folderAdd', 'folderRemove', 'folderEnable', 'rescan', 'mkdir', 'ytResolve', 'ytAdd', 'ytJobs', 'ytClearDone', 'coll', 'collCounts', 'fav', 'collForget'];
-// (ytTool, ytUpdate, ytFolder, ytQuality are not here: Settings › YouTube is one section for both players, so the audio page sets them too)
+  'folders', 'browse', 'search', 'folderAdd', 'pdAnswer', 'pdAuto', 'folderRemove', 'folderEnable', 'rescan', 'mkdir', 'ytResolve', 'ytAdd', 'ytJobs', 'ytClearDone', 'coll', 'collCounts', 'fav', 'collForget',
+  'queueTool', 'queueUndo', 'playlists', 'playlistSave', 'playlistLoad', 'playlistDelete', 'playlistRename', 'playlistItems', 'schedules', 'scheduleSave', 'scheduleDelete', 'scheduleEnable', 'schedulerOn', 'scheduleRunNow', 'schedStop'];
+// (ytTool, ytUpdate, ytAuto, ytFolder, ytQuality are not here: Settings › YouTube is one section for both players, so the audio page sets them too)
 const AUDIO_QUALITIES = ['128', '192', '256', '320', 'original'];
 const VIDEO_COMMANDS = ['playpause', 'play', 'pause', 'next', 'prev', 'stop', 'black', 'shuffle', 'loop', 'stopafter', 'seek', 'jump', 'queue'];
 const SWITCHED_OFF = (what) => `${what} is switched off in Settings › What this Pi does`;
@@ -129,10 +130,27 @@ function makeHandlers(ctx) {
       if (r.ok) V.toast(r.added === 1 ? 'YouTube link added to the queue' : `${r.added} YouTube links added`);
       return { ...r, msg: V.lastToast };
     },
-    remove: async ({ ids }) => { fresh(); const r = await V.remove(Array.isArray(ids) ? ids.map(String) : []); if (r.ok) V.toast(r.removed === 1 ? 'Removed from the queue' : `Removed ${r.removed} items`); return r; },
+    remove: async ({ ids }) => { fresh(); const r = await V.remove(Array.isArray(ids) ? ids.map(String) : []); if (r.ok) V.toast(r.removed === 1 ? 'Removed from the queue — Undo (beside YouTube) puts it back' : `Removed ${r.removed} items — Undo (beside YouTube) puts them back`); return r; },
     move: ({ ids, to }) => V.move(Array.isArray(ids) ? ids.map(String) : [], Math.max(0, +to || 0)),
     clear: async () => { fresh(); await V.clear(); return said('Queue cleared'); },
     setStart: ({ id, s }) => V.setStart(String(id), +s),
+    // queue tools (⋯), undo, playlists
+    queueTool: ({ tool }) => V.tool(String(tool || '')),
+    queueUndo: () => V.undo(),
+    playlists: () => V.plList(),
+    playlistSave: ({ name, ids }) => V.plSave(name, ids),
+    playlistLoad: async ({ name, how }) => { fresh(); return V.plLoad(String(name || ''), String(how || 'end')); },
+    playlistDelete: ({ name }) => V.plDelete(name),
+    playlistRename: ({ name, to }) => V.plRename(name, to),
+    playlistItems: ({ name }) => { const p = V.playlists().find(x => x.name === String(name || '')); return p ? { ok: true, items: p.items.map(e => ({ path: e.path, name: e.name })) } : { ok: false, error: 'That playlist is not there any more' }; },
+    // the Scheduler: videos at set times (scheduler.js decides when; the player plays them)
+    schedules: () => ctx.scheduler.list(),
+    scheduleSave: ({ item }) => { const r = ctx.scheduler.upsert(item || {}); if (r.ok) V.toast(r.msg); return r; },
+    scheduleDelete: ({ id }) => { const r = ctx.scheduler.remove(String(id || '')); if (r.ok) V.toast(r.msg); return r; },
+    scheduleEnable: ({ id, enabled }) => ctx.scheduler.setEnabled(String(id || ''), !!enabled),
+    schedulerOn: ({ on }) => { const r = ctx.scheduler.setOn(!!on); V.toast(r.msg); return r; },
+    scheduleRunNow: async ({ id }) => { fresh(); const r = await ctx.scheduler.runNow(String(id || '')); return r.ok ? said() : r; },
+    schedStop: async () => ((await V.schedStop()) ? { ok: true, msg: 'Scheduled videos stopped' } : { ok: true, msg: 'No scheduled video is playing' }),
     queueExport: () => ({ ok: true, text: '#EXTM3U\n' + V.S.queue.map(e => `#EXTINF:-1,${e.name}\n${e.path}`).join('\n') + '\n' }),
 
     // ---------------- library ----------------
@@ -164,6 +182,9 @@ function makeHandlers(ctx) {
       ctx.saveLibrary(); V.toast(`Added “${folderName(p)}” to the library`);
       return { ok: true, msg: V.lastToast };
     },
+    // a new pendrive (the bar above the Library): add | always | skip; Settings › Library folders › add new pendrives by themselves
+    pdAnswer: async ({ path: p, how }) => { fresh(); const r = await ctx.pendrive.answer(String(p || ''), String(how || '')); return r.ok ? said(r.msg) : r; },
+    pdAuto: ({ on }) => { fresh(); const r = ctx.pendrive.setAuto(!!on); return said(r.msg); },
     folderRemove: ({ root }) => { if (!L.remove(root)) return { ok: false, error: 'Folder not found' }; ctx.saveLibrary(); V.toast(`Removed “${folderName(root)}” from the library (the files are not deleted)`); return said(); },
     folderEnable: ({ root, enabled }) => (L.setEnabled(root, enabled) ? (ctx.saveLibrary(), { ok: true }) : { ok: false, error: 'Folder not found' }),
     rescan: ({ root }) => {
@@ -216,20 +237,22 @@ function makeHandlers(ctx) {
       if (!list.length) return { ok: false, error: 'Nothing to add' };
       fresh();
       const defaultQ = String(cfg.get('ytDlQuality') || '1080');
-      const entries = list.map(r => (r.mode === 'download'
+      const queued = list.filter(r => r.mode !== 'save'), saveOnly = list.length - queued.length;
+      const entries = queued.map(r => (r.mode === 'download'
         ? { kind: 'video', path: `yt:${r.id}`, name: r.title || 'YouTube video', yt: r.id, d: +r.duration || 0, wait: true }
         : { kind: 'url', path: ytWatch(r.id), name: r.title || 'YouTube video', yt: r.id, d: +r.duration || 0 }));
-      const r = await V.add(entries, where === 'next' ? 'next' : 'end');
-      for (const row of list) if (row.mode === 'download') Y.save(row.id, String(row.quality || defaultQ), row.title || '').catch(() => {});
+      const r = entries.length ? await V.add(entries, where === 'next' ? 'next' : 'end') : { ok: true, added: 0, ids: [] };
+      for (const row of list) if (row.mode === 'download' || row.mode === 'save') Y.save(row.id, String(row.quality || defaultQ), row.title || '').catch(() => {});
       if (list.some(x => x.mode !== 'download') && tv.ytTool && !tv.ytTool.ready()) tv.ytTool.ensure().catch(() => {});
-      const dl = list.filter(x => x.mode === 'download').length;
-      V.toast(`Added ${list.length === 1 ? '1 video' : list.length + ' videos'} to the queue${dl ? ` — ${dl} downloading` : ''}`);
+      const dl = list.filter(x => x.mode === 'download').length, vw = (n) => (n === 1 ? '1 video' : n + ' videos');
+      V.toast(queued.length ? `Added ${vw(queued.length)} to the queue${dl ? ` — ${dl} downloading` : ''}${saveOnly ? ` · saving ${vw(saveOnly)} on the Pi` : ''}` : `Saving ${vw(saveOnly)} on the Pi (Library › YouTube videos)`);
       return { ...r, msg: V.lastToast };
     },
     ytJobs: () => ({ ok: true, items: Y.jobs.map(j => ({ ...j })), tool: Y.tool }),
     ytClearDone: () => { Y.clearDone(); return { ok: true }; },
-    ytTool: async () => ({ ok: true, installed: fs.existsSync(Y.toolPath()), version: await Y.version().catch(() => ''), checked: cfg.get('ytChecked') || 0,
+    ytTool: async () => ({ ok: true, installed: fs.existsSync(Y.toolPath()), version: await Y.version().catch(() => ''), checked: cfg.get('ytChecked') || 0, auto: cfg.get('ytAuto') !== false,
       folder: Y.saveFolder(), quality: String(cfg.get('ytDlQuality') || '1080') }),
+    ytAuto: ({ on }) => { cfg.set({ ytAuto: !!on }); if (on) Y.autoUpdate(); return { ok: true, msg: on ? 'The YouTube tool will update itself every day' : 'Automatic updates of the YouTube tool are off' }; },
     ytUpdate: async () => { try { const v = await Y.update(); return { ok: true, version: v, msg: v ? `YouTube tool: version ${v}` : 'YouTube tool updated' }; } catch (e) { return { ok: false, error: e.message }; } },
     ytFolder: async ({ path: p }) => {
       if (!allowed(p)) return { ok: false, error: 'Choose a folder on the Pi, a pendrive or a NAS' };
@@ -334,8 +357,25 @@ function makeHandlers(ctx) {
     // ---------------- Settings › TV screen (the four tabs: pictures, videos, YouTube link, slideshow; start screen) ----------------
     tv: () => ({ ...tv.info(), cards: ctx.sound.list.length }),
     tvStats: () => tv.stats(),
+    // a tab's "From the NAS": the folder, "Also when the Pi starts"; Update now (in the background — the result is a toast)
+    tvNasSet: async ({ kind, path: p, boot }) => { fresh(); const r = await ctx.tvNas.set(String(kind || ''), { path: p, boot }); if (r.ok) V.toast(r.msg); return r; },
+    tvNasUpdate: ({ kind }) => {
+      const k = String(kind || ''), o = ctx.tvNas.info()[k];
+      if (!o) return { ok: false, error: 'unknown tab' };
+      if (!o.path) return { ok: false, error: 'Choose the NAS folder first' };
+      if (o.running) return { ok: true, msg: 'Already updating from the NAS' };
+      ctx.tvNas.update(k);
+      return { ok: true, msg: 'Updating from the NAS in the background — the TV keeps showing' };
+    },
     tvSlideDelete: async ({ name }) => { fresh(); const r = await tv.removeSlide(name); if (r.ok) V.toast(r.msg); return r; },
     tvMusicDelete: async ({ name }) => { fresh(); const r = await tv.removeMusic(name); if (r.ok) V.toast(r.msg); return r; },
+    // the TV Scheduler: the TV's own plans by time (shared with the audio page — tv.js keeps them)
+    tvSchedules: () => tv.schedList(),
+    tvSchedSave: async (x) => { fresh(); const r = await tv.schedSave(x || {}); if (r.ok) V.toast(r.msg); return r; },
+    tvSchedDelete: async ({ id }) => { fresh(); const r = await tv.schedDelete(String(id || '')); if (r.ok) V.toast(r.msg); return r; },
+    tvSchedEnable: async ({ id, enabled }) => { fresh(); const r = await tv.schedEnable(String(id || ''), !!enabled); if (r.ok) V.toast(r.msg); return r; },
+    tvSchedSkip: async ({ id, on }) => { fresh(); const r = await tv.schedSkipNext(String(id || ''), on !== false); if (r.ok) V.toast(r.msg); return r; },
+    tvSchedOn: async ({ on }) => { fresh(); const r = await tv.schedSetOn(!!on); if (r.ok) V.toast(r.msg); return r; },
     tvSet: async (x) => { fresh(); const r = await tv.set(x || {}); if (r.ok && r.msg) V.toast(r.msg); return r; },
     tvShow: async ({ what, name }) => { fresh(); const r = await tv.show(String(what || ''), name); if (r.ok) V.toast(r.msg); return r; },
     tvDefault: async ({ name }) => { fresh(); const r = await tv.setDefault(name); if (r.ok) V.toast(r.msg); return r; },

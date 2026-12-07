@@ -111,6 +111,14 @@ test('the picture of the day; the default picture on other days; black without o
   // the look: fit / fill, turned
   await e.H.tvSet({ fit: 'fill', rotate: 90 });
   assert.deepEqual(e.screen.look, { fit: 'fill', rotate: 90 });
+  // a still picture is drawn again at once with the new way up (mpv turns it only on a new frame)
+  fs.writeFileSync(path.join(e.T.folder, 'image.jpg'), 'x');
+  await e.H.tvDefault({ name: 'image.jpg' });
+  assert.equal(e.shown(), 'image.jpg');
+  const shows = e.screen.shows;
+  await e.H.tvSet({ rotate: 180 });
+  assert.deepEqual(e.screen.look, { fit: 'fill', rotate: 180 });
+  assert.equal(e.screen.shows, shows + 1, 'the picture is shown again after Way up changes');
   assert.equal((await e.H.tvSet({ rotate: 45 })).ok, false);
   await e.app.stop();
 });

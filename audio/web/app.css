@@ -975,7 +975,6 @@ button, .row, .splitter, .tw, .chk { touch-action: manipulation; }
 .theme-serene .bk-box .bk-time { color-scheme: light; }
 .bk-box .set-row[hidden], .bk-box details[hidden] { display: none; }
 .bk-box details.bk-list { margin: 4px 0 8px; }
-.bk-box details.bk-list summary { cursor: pointer; color: var(--accent); padding: 4px 0; }
 .bk-box .bk-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; }
 .bk-box .bk-row .t { flex: 1; min-width: 0; }
 .bk-box .bk-progress { display: flex; align-items: center; gap: 10px; margin: 6px 0; flex-wrap: wrap; }
@@ -1245,3 +1244,90 @@ button, .row, .splitter, .tw, .chk { touch-action: manipulation; }
 .yt-ch .icon-btn[disabled] { opacity: .3; pointer-events: none; }
 .yt-ch-add { flex-wrap: wrap; }
 .yt-ch-add #ytChName { flex: 0 1 160px !important; min-width: 120px; }
+
+/* Settings › Network: one card per connection (cable, Wi-Fi) and the Wi-Fi networks card */
+.net-box, .wifi-box { display: grid; gap: 10px; margin: 6px 0 10px; }
+.net-card { border: 1px solid var(--border); border-radius: 10px; background: var(--panel2); padding: 10px 12px; display: grid; gap: 8px; }
+.net-card.editing { border-color: var(--accent); }
+.net-card-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.net-card-h b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net-ic { display: inline-flex; width: 18px; height: 18px; flex: none; color: var(--accent); }
+.net-ic svg { width: 100%; height: 100%; }
+.net-dev { color: var(--muted); font-size: calc(12px * var(--fs)); }
+.net-badge { margin-left: auto; flex: none; padding: 2px 9px; border-radius: 999px; font-size: calc(11.5px * var(--fs)); font-weight: 600;
+  background: var(--chip); color: var(--chip-text); }
+.net-badge.fixed { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+.net-card-b { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.net-card-t { flex: 1 1 200px; min-width: 0; }
+.net-addr { font-size: calc(20px * var(--fs)); font-weight: 600; letter-spacing: .01em; overflow-wrap: anywhere; }
+.net-addr small { font-size: .65em; color: var(--muted); font-weight: 500; }
+.net-addr.wifi-now { display: flex; align-items: center; gap: 8px; font-size: calc(17px * var(--fs)); }
+.net-none { color: var(--muted); font-weight: 500; font-size: .8em; }
+.net-sub { color: var(--muted); font-size: calc(12.5px * var(--fs)); margin-top: 2px; }
+.net-edit { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.net-edit .seg { justify-self: start; }
+.net-box .net-fields[hidden], .net-box .net-hint[hidden] { display: none; }
+.net-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.net-grid label { display: grid; gap: 4px; font-size: calc(12.5px * var(--fs)); color: var(--muted); }
+.net-grid input, .net-grid select { width: 100%; min-width: 0; color: var(--text); font-size: calc(14px * var(--fs)); }
+.net-grid input { padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); outline: none; }
+.net-grid select { padding: 8px 6px; }
+.net-grid input:focus, .net-grid select:focus { border-color: var(--accent); }
+.net-hint { color: var(--muted); font-size: calc(12px * var(--fs)); line-height: 1.4; }
+.net-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.net-actions > .net-hint { flex: 1 1 220px; }
+.net-actions.left { justify-content: flex-start; }
+.wifi-off { align-items: flex-end; }
+.net-country { display: grid; gap: 4px; flex: 1 1 220px; font-size: calc(12.5px * var(--fs)); color: var(--muted); }
+.net-country select { width: 100%; color: var(--text); }
+.wifi-box .wifi-list { margin: 0; }
+@media (max-width: 520px) { .net-grid { grid-template-columns: 1fr; } .net-addr { font-size: calc(18px * var(--fs)); }
+  .net-actions > .net-hint { flex-basis: 100%; } .net-actions:not(.left) > button { flex: 1; } }
+.net-conn { display: flex; align-items: center; gap: 10px; margin: 2px 0 10px; font-size: calc(13.5px * var(--fs)); color: var(--muted); }
+.net-conn select { flex: 1; min-width: 0; padding: 8px 6px; color: var(--text); font-size: calc(14px * var(--fs)); }
+.net-box { grid-template-columns: minmax(0, 1fr); } .net-box > * { min-width: 0; }
+
+/* The list folds (pictures, videos, music, links, saved Wi-Fi, Bluetooth, NAS restore): a button row like the Screen
+   settings one — the title (with its count), and a "Show ▾" / "Hide ▴" pill on the right */
+details.bk-list > summary { display: flex; align-items: center; gap: 10px; min-height: 46px; margin: 6px 0; padding: 8px 12px;
+  border: 1.5px solid var(--accent); border-radius: 10px; background: var(--input); color: var(--text); font-weight: 600;
+  cursor: pointer; list-style: none; transition: background .15s; }
+details.bk-list > summary::-webkit-details-marker { display: none; }
+details.bk-list > summary::marker { content: ''; }
+details.bk-list > summary:hover { background: color-mix(in srgb, var(--accent) 10%, var(--input)); }
+details.bk-list > summary:active { background: color-mix(in srgb, var(--accent) 16%, var(--input)); }
+details.bk-list > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+details.bk-list > summary::after { content: "Show \25BE"; margin-left: auto; flex: none; padding: 4px 11px; border: 1px solid var(--accent);
+  border-radius: 999px; color: var(--accent); font-size: calc(12.5px * var(--fs, 1)); font-weight: 600; white-space: nowrap; }
+details.bk-list[open] > summary::after { content: "Hide \25B4"; background: var(--accent); color: var(--play-fg); }
+.theme-studio details.bk-list[open] > summary::after { color: #111; }
+.theme-midnight details.bk-list[open] > summary::after { color: #fff; }
+
+/* Settings › YouTube › the YouTube tool: "Update automatically" (an on / off switch) and when it last checked */
+.set-row.yt-auto { display: flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
+.set-row.yt-auto input { position: absolute; opacity: 0; width: 0; height: 0; }
+.yt-sw { position: relative; width: 40px; height: 22px; flex: none; border-radius: 999px; background: var(--track); transition: background .15s; }
+.yt-sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+.yt-auto input:checked + .yt-sw { background: var(--accent); }
+.yt-auto input:checked + .yt-sw::after { transform: translateX(18px); }
+.yt-auto input:focus-visible + .yt-sw { outline: 2px solid var(--accent); outline-offset: 2px; }
+.yt-auto .sub { color: var(--muted); }
+.yt-checked .ok { color: #3fb950; font-weight: 600; }
+
+/* a new pendrive: the bar above the Library */
+.pd-bar { flex: none; display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; }
+.pd-bar[hidden] { display: none; }
+.pd-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--accent); }
+.pd-row .pd-ic { flex: none; display: inline-flex; color: var(--accent); }
+.pd-row .pd-ic svg { width: 22px; height: 22px; }
+.pd-row .t { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pd-row .t b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pd-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.pd-btns button { min-height: 32px; padding: 0 12px; }
+.pd-btns button.primary { background: var(--accent); color: var(--play-fg); font-weight: 600; }
+.theme-studio .pd-btns button.primary { color: #111; }
+.theme-midnight .pd-btns button.primary { color: #fff; }
+
+/* Undo the last removal from the queue: a small icon beside the YouTube one */
+.undo-btn { color: var(--accent); }
+.undo-btn[hidden] { display: none; }

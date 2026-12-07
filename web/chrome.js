@@ -338,7 +338,7 @@
       toolRow.parentNode.insertBefore(part('Both players'), toolRow);
       var legal = document.createElement('div'); legal.className = 'set-note bkc-legal';
       legal.textContent = 'Download only your own videos, or videos you have permission to download. Downloading may be against the rules of the video’s owner or of YouTube.';
-      toolRow.insertAdjacentElement('afterend', legal);
+      (document.getElementById('ytChecked') || toolRow).insertAdjacentElement('afterend', legal);   // (under the tool, its switch and its last check)
     }
     v.querySelector('#bkcYtVChoose').addEventListener('click', function () {
       if (typeof window.pickFolder !== 'function') return;

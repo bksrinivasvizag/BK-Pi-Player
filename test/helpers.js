@@ -23,7 +23,7 @@ require('node:test').after(cleanup);
 async function makeApp(opts = {}) {
   const root = opts.root || tmpDir();
   const app = await createApp({
-    dataDir: path.join(root, 'data'), videoDir: path.join(root, 'videos'), port: 0, host: '127.0.0.1',
+    dataDir: path.join(root, 'data'), videoDir: path.join(root, 'videos'), audioDir: path.join(root, 'audio'), port: 0, host: '127.0.0.1',
     engine: 'mock', storagePoll: false, log: () => {},
     profile: opts.profile || 'video+display',      // (the video tests: no audio player; the audio tests are test/audio-*.test.js)
     uptime: opts.uptime || (() => 30),

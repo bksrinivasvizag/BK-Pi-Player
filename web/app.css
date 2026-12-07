@@ -391,6 +391,15 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tv-box .tv-err { color: #ff6b6b; font-size: calc(12px * var(--fs)); line-height: 1.4; }
 .tv-box .tv-seg { margin: 4px 0 2px; justify-self: start; flex-wrap: wrap; }
 .tv-box .tv-add { flex-wrap: wrap; gap: 6px; }
+/* a tab's "From the NAS" (Pictures, Videos (loop), Slideshow) */
+.tv-nas { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; gap: 6px; }
+.tv-nas-hd { display: flex; align-items: center; gap: 8px; }
+.tv-nas-hd svg { width: 18px; height: 18px; color: var(--accent); }
+.tv-nas-hd .sub { margin-left: 2px; }
+.tv-nas .tv-add { margin: 0; align-items: center; }
+.tv-nas-path { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Consolas, monospace; font-size: calc(12px * var(--fs)); }
+.tv-nas button svg { width: 14px; height: 14px; vertical-align: -2px; }
+.tv-nas .set-note { margin: 0; }
 .tv-box .tv-h { margin: 8px 0 4px; }
 .tv-box .tv-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; margin-bottom: 8px; }
 .tv-box .tv-day { display: grid; gap: 3px; padding: 4px !important; text-align: left; min-width: 0; font-weight: normal; }
@@ -968,17 +977,31 @@ input[type="date"], input[type="time"], input[type="datetime-local"], .bk-time {
 
 /* The Screen panel at the top of each TV mode's screen and the Video player's (web/tv.js tvScreenPanel): folded, it shows the
    current choice in one line (Vertical · Fit · HDMI · sound); open, the TV screen switch, HDMI port, size, turning and sound */
-.tv-screen-panel { border: 1px solid var(--border); border-radius: 10px; background: var(--input); margin: 0 0 12px; }
-.tv-screen-panel > summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 44px; padding: 8px 12px; cursor: pointer; list-style: none; }
+.tv-screen-panel { border: 1.5px solid var(--accent); border-radius: 12px; background: var(--input); margin: 0 0 12px; transition: border-color .15s, background .15s; }
+.tv-screen-panel > summary { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 14px; cursor: pointer; list-style: none; border-radius: 11px; }
 .tv-screen-panel > summary::-webkit-details-marker { display: none; }
-.tv-screen-panel > summary::before { content: "▸"; color: var(--accent); transition: transform .15s; }
-.tv-screen-panel[open] > summary::before { transform: rotate(90deg); }
-.tv-screen-panel > summary .sub { margin-left: auto; text-align: right; }
-.tv-screen-panel[open] > summary { border-bottom: 1px solid var(--border); }
+.tv-screen-panel > summary:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.tv-screen-panel > summary:active { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.tv-screen-panel > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tvs-ic { display: inline-flex; color: var(--accent); flex: none; }
+.tvs-ic svg { width: 24px; height: 24px; }
+.tvs-t { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.tvs-t b { font-size: calc(15px * var(--fs)); }
+.tvs-t .sub { overflow-wrap: anywhere; }
+.tvs-btn { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 6px 12px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: calc(13px * var(--fs)); font-weight: 600; }
+.tvs-btn svg { width: 14px; height: 14px; transform: rotate(90deg); transition: transform .15s; }
+.tvs-close { display: none; }
+.tv-screen-panel[open] .tvs-change { display: none; }
+.tv-screen-panel[open] .tvs-close { display: inline; }
+.tv-screen-panel[open] .tvs-btn { background: var(--accent); color: var(--play-fg); }
+.theme-studio .tv-screen-panel[open] .tvs-btn { color: #111; }
+.theme-midnight .tv-screen-panel[open] .tvs-btn { color: #fff; }
+.tv-screen-panel[open] .tvs-btn svg { transform: rotate(-90deg); }
+.tv-screen-panel[open] > summary { border-bottom: 1px solid var(--border); border-radius: 11px 11px 0 0; }
 .tv-screen-body { padding: 10px 12px 12px; }
 .player-screen { width: 100%; }
 .player-screen:empty { display: none; }
-@media (max-width: 600px) { .tv-screen-panel > summary .sub { margin-left: 0; text-align: left; flex-basis: 100%; } }
+@media (max-width: 600px) { .tv-screen-panel > summary { gap: 10px; padding: 10px 12px; } .tvs-ic svg { width: 20px; height: 20px; } }
 
 /* The Video player's screen: centred, like the other screens — not stretched across a wide window (the player card, the
    library + queue side by side, the Screen panel all in one centred column) */
@@ -1169,7 +1192,8 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
 @container (max-width: 470px) {
   #page.vsplit .btn-row { flex-wrap: wrap; justify-content: center; row-gap: 6px; }
   #page.vsplit .btn-row .transport { order: -1; width: 100%; justify-content: center; }
-  #page.vsplit .btn-row .mode-g, #page.vsplit .btn-row .vol-g { flex: 1 1 auto; }
+  #page.vsplit .btn-row .mode-g, #page.vsplit .btn-row .vol-g { flex: 1 1 100%; justify-content: center; flex-wrap: wrap; }
+  #page.vsplit .out-row { justify-content: center; }
   #page.vsplit .vol-n { display: none; }
 }
 /* a narrow window: the blocks one under the other (the page scrolls) */
@@ -1199,3 +1223,292 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
 .dlg-body .prof-chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
 .dlg-body .prof-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 520px) { .prof-chips { padding-left: 8px; } }
+
+/* Settings › Network: one card per connection (cable, Wi-Fi) and the Wi-Fi networks card */
+.net-box, .wifi-box { display: grid; gap: 10px; margin: 6px 0 10px; }
+.net-card { border: 1px solid var(--border); border-radius: 10px; background: var(--panel2); padding: 10px 12px; display: grid; gap: 8px; }
+.net-card.editing { border-color: var(--accent); }
+.net-card-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.net-card-h b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net-ic { display: inline-flex; width: 18px; height: 18px; flex: none; color: var(--accent); }
+.net-ic svg { width: 100%; height: 100%; }
+.net-dev { color: var(--muted); font-size: calc(12px * var(--fs)); }
+.net-badge { margin-left: auto; flex: none; padding: 2px 9px; border-radius: 999px; font-size: calc(11.5px * var(--fs)); font-weight: 600;
+  background: var(--chip); color: var(--chip-text); }
+.net-badge.fixed { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+.net-card-b { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.net-card-t { flex: 1 1 200px; min-width: 0; }
+.net-addr { font-size: calc(20px * var(--fs)); font-weight: 600; letter-spacing: .01em; overflow-wrap: anywhere; }
+.net-addr small { font-size: .65em; color: var(--muted); font-weight: 500; }
+.net-addr.wifi-now { display: flex; align-items: center; gap: 8px; font-size: calc(17px * var(--fs)); }
+.net-none { color: var(--muted); font-weight: 500; font-size: .8em; }
+.net-sub { color: var(--muted); font-size: calc(12.5px * var(--fs)); margin-top: 2px; }
+.net-edit { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.net-edit .seg { justify-self: start; }
+.net-box .net-fields[hidden], .net-box .net-hint[hidden] { display: none; }
+.net-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.net-grid label { display: grid; gap: 4px; font-size: calc(12.5px * var(--fs)); color: var(--muted); }
+.net-grid input, .net-grid select { width: 100%; min-width: 0; color: var(--text); font-size: calc(14px * var(--fs)); }
+.net-grid input { padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); outline: none; }
+.net-grid select { padding: 8px 6px; }
+.net-grid input:focus, .net-grid select:focus { border-color: var(--accent); }
+.net-hint { color: var(--muted); font-size: calc(12px * var(--fs)); line-height: 1.4; }
+.net-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.net-actions > .net-hint { flex: 1 1 220px; }
+.net-actions.left { justify-content: flex-start; }
+.wifi-off { align-items: flex-end; }
+.net-country { display: grid; gap: 4px; flex: 1 1 220px; font-size: calc(12.5px * var(--fs)); color: var(--muted); }
+.net-country select { width: 100%; color: var(--text); }
+.wifi-box .wifi-list { margin: 0; }
+@media (max-width: 520px) { .net-grid { grid-template-columns: 1fr; } .net-addr { font-size: calc(18px * var(--fs)); }
+  .net-actions > .net-hint { flex-basis: 100%; } .net-actions:not(.left) > button { flex: 1; } }
+.net-conn { display: flex; align-items: center; gap: 10px; margin: 2px 0 10px; font-size: calc(13.5px * var(--fs)); color: var(--muted); }
+.net-conn select { flex: 1; min-width: 0; padding: 8px 6px; color: var(--text); font-size: calc(14px * var(--fs)); }
+.net-box { grid-template-columns: minmax(0, 1fr); } .net-box > * { min-width: 0; }
+
+/* The list folds (pictures, videos, music, links, saved Wi-Fi, Bluetooth, NAS restore): a button row like the Screen
+   settings one — the title (with its count), and a "Show ▾" / "Hide ▴" pill on the right */
+details.bk-list > summary { display: flex; align-items: center; gap: 10px; min-height: 46px; margin: 6px 0; padding: 8px 12px;
+  border: 1.5px solid var(--accent); border-radius: 10px; background: var(--input); color: var(--text); font-weight: 600;
+  cursor: pointer; list-style: none; transition: background .15s; }
+details.bk-list > summary::-webkit-details-marker { display: none; }
+details.bk-list > summary::marker { content: ''; }
+details.bk-list > summary:hover { background: color-mix(in srgb, var(--accent) 10%, var(--input)); }
+details.bk-list > summary:active { background: color-mix(in srgb, var(--accent) 16%, var(--input)); }
+details.bk-list > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+details.bk-list > summary::after { content: "Show \25BE"; margin-left: auto; flex: none; padding: 4px 11px; border: 1px solid var(--accent);
+  border-radius: 999px; color: var(--accent); font-size: calc(12.5px * var(--fs, 1)); font-weight: 600; white-space: nowrap; }
+details.bk-list[open] > summary::after { content: "Hide \25B4"; background: var(--accent); color: var(--play-fg); }
+.theme-studio details.bk-list[open] > summary::after { color: #111; }
+.theme-midnight details.bk-list[open] > summary::after { color: #fff; }
+
+/* Settings › YouTube › the YouTube tool: "Update automatically" (an on / off switch) and when it last checked */
+.set-row.yt-auto { display: flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
+.set-row.yt-auto input { position: absolute; opacity: 0; width: 0; height: 0; }
+.yt-sw { position: relative; width: 40px; height: 22px; flex: none; border-radius: 999px; background: var(--track); transition: background .15s; }
+.yt-sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+.yt-auto input:checked + .yt-sw { background: var(--accent); }
+.yt-auto input:checked + .yt-sw::after { transform: translateX(18px); }
+.yt-auto input:focus-visible + .yt-sw { outline: 2px solid var(--accent); outline-offset: 2px; }
+.yt-auto .sub { color: var(--muted); }
+.yt-checked .ok { color: #3fb950; font-weight: 600; }
+
+/* the YouTube tab: the live channels, one button each (Settings › YouTube keeps the list) */
+.tv-live-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tv-live-lbl { font-weight: 600; margin-right: 2px; }
+.tv-live { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--accent); background: var(--input); color: var(--text); font-weight: 600; max-width: 100%; }
+.tv-live span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-live svg { width: 18px; height: 18px; flex: none; color: #ff4e45; }
+.tv-live:hover { background: color-mix(in srgb, var(--accent) 12%, var(--input)); }
+.tv-live.on { background: var(--accent); color: var(--play-fg); }
+.theme-studio .tv-live.on { color: #111; } .theme-midnight .tv-live.on { color: #fff; }
+.tv-live.on svg { color: currentColor; }
+
+/* Settings › Display: the interface size zooms the whole page (kept in this browser) */
+#app { zoom: var(--zoom, 1); }
+.text-size { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.text-size select { flex: 0 0 auto; min-width: 130px; }
+.dlg-body .ts-btn { padding: 4px 10px !important; font-weight: 700; min-width: 40px; }
+.dlg-body .ts-btn.big { font-size: calc(16px * var(--fs)); }
+/* Settings › Show / hide */
+.show-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 16px; }
+.show-group { grid-column: 1 / -1; color: var(--muted); font-size: calc(12px * var(--fs)); margin-top: 6px; font-weight: 600; }
+.show-checks label { display: flex; align-items: center; gap: 7px; cursor: pointer; padding: 2px 0; }
+#app.hide-favs .vrow.coll[data-coll="favs"],
+#app.hide-recent .vrow.coll[data-coll="recent"],
+#app.hide-most .vrow.coll[data-coll="most"],
+#app.hide-yt .vrow.coll[data-coll="yt"],
+#app.hide-live .vrow.coll[data-coll="live"],
+#app.hide-addAll #addAllBtn,
+#app.hide-rescan #rescanBtn,
+#app.hide-upload #uploadBtn,
+#app.hide-ytBtn #ytBtn,
+#app.hide-schedBtn #schedBtn,
+#app.hide-queueTools .queue-pane .q-tools,
+#app.hide-queueMore #queueMoreBtn,
+#app.hide-favBtn #favBtn,
+#app.hide-times .seek-row .time, #app.hide-times #curTime, #app.hide-times #durTime,
+#app.hide-shuffle #shuffleBtn,
+#app.hide-loopAll #loopAllBtn,
+#app.hide-loopOne #loopOneBtn,
+#app.hide-stop #stopBtn,
+#app.hide-stopAfter #stopAfterBtn,
+#app.hide-clearAtEnd #clearAtEndBtn,
+#app.hide-removePlayed #removePlayedBtn,
+#app.hide-black #blackBtn,
+#app.hide-volume .vol-g,
+#app.hide-speed #speedMini,
+#app.hide-picSecs .mode-secs,
+#app.hide-sleep #sleepMini,
+#app.hide-splitArrow #splitArrow,
+#app.hide-tvDot #tvDot,
+#app.hide-themePick .theme-pick { display: none !important; }
+
+/* ================= From the audio player: Playlists, the Scheduler (and TV Scheduler), Coming up, the sleep timer ================= */
+.pl-list .row { min-height: 34px; }
+.pl-list .row button { padding: 4px 9px !important; font-size: calc(12px * var(--fs)); }
+.sleep-left { font-size: calc(11px * var(--fs)); font-variant-numeric: tabular-nums; color: var(--accent); }
+.mmark { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--muted); }
+.mmark svg { width: 14px; height: 14px; }
+.sched-btn { color: #F5C400; }
+.theme-serene .sched-btn { color: #C99A00; }
+.sched-btn:hover { color: #FFD43B; }
+.sched-btn.on { color: #FFD43B; background: rgba(245, 196, 0, .2); box-shadow: 0 0 0 1px rgba(245, 196, 0, .45); }
+.theme-serene .sched-btn.on { color: #A87F00; }
+.sched-dialog { width: min(660px, 96vw); }
+.sched-dialog .dlg-hdr .sched-master { margin-left: auto; margin-right: 6px; display: flex; align-items: center; gap: 6px;
+  font-size: calc(12px * var(--fs)); font-weight: normal; text-transform: none; letter-spacing: 0; color: var(--text); cursor: pointer; }
+.sched-list { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.sched-list.all-off .sched-row { opacity: .55; }
+.sched-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.sched-row:last-child { border-bottom: none; }
+.sched-row:hover { background: var(--hover); }
+.sched-row .t, .se-song .t, .se-res .t { flex: 1; min-width: 0; }
+.sched-row .t > div:first-child, .se-song .t > div:first-child, .se-res .t > div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sched-row.off .t { opacity: .55; }
+.sched-next { white-space: nowrap; }
+.sched-en { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
+.sched-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.sched-now { display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin-bottom: 10px; border-radius: var(--radius);
+  background: rgba(239, 159, 39, .16); border: 1px solid rgba(239, 159, 39, .55); font-size: calc(12.5px * var(--fs)); line-height: 1.45; }
+.sched-now svg { width: 18px; height: 18px; flex: none; color: #EF9F27; }
+.sched-now span { flex: 1; min-width: 0; }
+#schedEditView h4 { margin: 14px 0 6px; }
+#schedEditView h4 .sub { text-transform: none; letter-spacing: 0; font-weight: normal; }
+.se-songs { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 8px; max-height: 240px; overflow: auto; }
+.se-song { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+.se-song:last-child { border-bottom: none; }
+.se-song .num { width: 20px; text-align: right; color: var(--muted); flex: none; font-size: calc(11px * var(--fs)); }
+.se-songs .empty.small { padding: 12px; }
+.se-search { margin: 0 0 6px; }
+.se-results { border: 1px solid var(--border); border-radius: var(--radius); max-height: 230px; overflow: auto; margin-bottom: 8px; background: var(--panel2); }
+.se-res { display: flex; align-items: center; gap: 8px; padding: 5px 10px; cursor: pointer; border-bottom: 1px solid var(--border); }
+.se-res:hover { background: var(--hover); }
+.se-res .plus { color: var(--accent); flex: none; display: inline-flex; }
+.se-res .plus svg { width: 16px; height: 16px; }
+.se-more { padding: 6px 10px; }
+.se-add-btns select { flex: 1; min-width: 160px; }
+.se-times { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.se-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 14px; background: var(--chip); color: var(--text);
+  font-variant-numeric: tabular-nums; font-size: calc(13px * var(--fs)); }
+.se-chip button { border: none; background: none; color: var(--muted); padding: 2px; display: inline-flex; cursor: pointer; }
+.se-chip button svg { width: 13px; height: 13px; }
+/* a time without the end a YouTube live needs */
+.se-chip.warn { box-shadow: inset 0 0 0 1.5px #e0a800; }
+/* start … until (end, optional) */
+.se-time-row { flex-wrap: wrap; gap: 6px; }
+.se-until { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.se-seg { flex-wrap: wrap; max-width: 100%; }
+.se-seg button { white-space: nowrap; }
+.se-days { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+.se-days[hidden] { display: none; }
+.se-days button { min-width: 46px; padding: 5px 8px; border-radius: 14px; border: 1px solid var(--border); background: var(--input); color: var(--muted); cursor: pointer; }
+.se-days button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+#seVolRow input[type=range] { flex: 1; }
+/* a scheduled song in the queue: amber, with a clock */
+.row.q.sched { background: rgba(239, 159, 39, .14); box-shadow: inset 3px 0 0 #EF9F27; }
+.row.q.sched.cur { background: rgba(239, 159, 39, .26); }
+.row.q.sched .sub { color: #BA7517; }
+.row.q.sched .sub svg { width: 12px; height: 12px; vertical-align: -2px; }
+.theme-midnight .row.q.sched .sub, .theme-serene-dark .row.q.sched .sub, .theme-studio .row.q.sched .sub { color: #FAC775; }
+/* hidden parts of the Scheduler window stay hidden (the day buttons showed with "Every day" chosen) */
+#schedModal [hidden] { display: none !important; }
+/* Scheduler choices (Play on / After the scheduled songs): the chosen one is lit, like the YouTube window's */
+.dlg-body .se-seg button { border: none !important; border-left: 1px solid var(--border) !important; border-radius: 0 !important;
+  background: transparent !important; color: var(--muted) !important; white-space: nowrap; }
+.dlg-body .se-seg button:first-child { border-left: none !important; }
+.dlg-body .se-seg button:hover { color: var(--text) !important; background: var(--chip) !important; }
+.dlg-body .se-seg button.on { background: var(--accent) !important; color: var(--play-fg) !important; font-weight: 600; }
+.theme-midnight .dlg-body .se-seg button.on { color: #fff !important; }
+.theme-studio .dlg-body .se-seg button.on { background: #e5484d !important; color: #fff !important; }
+.dlg-body .se-days button { background: var(--input) !important; color: var(--muted) !important; border: 1px solid var(--border) !important; }
+.dlg-body .se-days button:hover { color: var(--text) !important; }
+.dlg-body .se-days button.on { background: var(--accent) !important; border-color: var(--accent) !important; color: var(--play-fg) !important; font-weight: 600; }
+.theme-midnight .dlg-body .se-days button.on { color: #fff !important; }
+.theme-studio .dlg-body .se-days button.on { background: #e5484d !important; border-color: #e5484d !important; color: #fff !important; }
+.ts-list .sched-row .tv-thumb { width: 64px; }
+.ts-list + .set-note { margin-top: 8px; }
+.ts-list .sched-row.on-now { box-shadow: inset 3px 0 0 var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.ts-show button { white-space: nowrap; }
+.ts-more { margin: 8px 0 4px; }
+.ts-more .tv-pick-grid { max-height: 260px; }
+.ts-more .ts-none { margin: 6px 0; }
+.ts-more .ts-src { margin-bottom: 6px; }
+.ts-more #tsYt { flex: 1; min-width: 0; }
+.ts-links { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; margin-top: 4px; }
+.ts-links button { display: flex; align-items: center; gap: 8px; text-align: left; padding: 4px 6px; font-weight: normal; min-width: 0; }
+.ts-links button.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.ts-links .tv-thumb { width: 64px; }
+.ts-links button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.se-add-btns button i { width: 15px; height: 15px; vertical-align: -3px; margin-right: 2px; }
+.se-copy-note { margin-top: 2px; }
+#settingsModal .sched-sum { color: var(--muted); }
+#settingsModal .sched-sum b { color: var(--text); }
+#settingsModal .set-row.inline button i { width: 15px; height: 15px; vertical-align: -3px; margin-right: 2px; }
+/* coming up within the hour: above the queue, amber, with the time */
+.sched-soon { flex: none; max-height: 40%; overflow-y: auto; margin: 0 6px 6px; border-radius: var(--row-radius, 8px);
+  background: rgba(239, 159, 39, .10); box-shadow: inset 3px 0 0 #EF9F27; border: 1px dashed rgba(239, 159, 39, .55); }
+.sched-soon[hidden] { display: none; }
+.soon-hdr { display: flex; align-items: center; gap: 6px; padding: 6px 10px 2px; font-size: calc(11.5px * var(--fs)); font-weight: 700;
+  letter-spacing: .03em; text-transform: uppercase; color: #BA7517; }
+.soon-hdr svg { width: 13px; height: 13px; }
+.row.soon-row { display: flex; align-items: center; gap: 10px; padding: 5px 10px 6px; cursor: pointer; background: none; }
+.row.soon-row:hover { background: rgba(239, 159, 39, .16); }
+.row.soon-row + .row.soon-row { border-top: 1px solid rgba(239, 159, 39, .25); }
+.soon-time { flex: none; display: flex; flex-direction: column; align-items: center; min-width: 50px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.soon-time b { font-size: calc(15px * var(--fs)); color: #BA7517; }
+.soon-time small { font-size: calc(11px * var(--fs)); color: var(--muted); white-space: nowrap; }
+.row.soon-row .t { min-width: 0; flex: 1; }
+.row.soon-row .t > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.soon-row .sub { color: #BA7517; }
+.theme-midnight .soon-hdr, .theme-serene-dark .soon-hdr, .theme-studio .soon-hdr,
+.theme-midnight .soon-time b, .theme-serene-dark .soon-time b, .theme-studio .soon-time b,
+.theme-midnight .row.soon-row .sub, .theme-serene-dark .row.soon-row .sub, .theme-studio .row.soon-row .sub { color: #FAC775; }
+@media (max-width: 560px) {
+  .sched-row { flex-wrap: wrap; }
+  .sched-row .sched-next { order: 5; width: 100%; padding-left: 24px; }
+  .se-seg button { flex: 1 1 auto; }
+}
+/* a scheduled video in the queue: amber, with a clock */
+.qrow.sched { background: rgba(239, 159, 39, .14); box-shadow: inset 3px 0 0 #EF9F27; }
+.qrow.sched.cur { background: rgba(239, 159, 39, .26); }
+.qrow.sched .sub { color: #BA7517; }
+.qrow.sched .sub svg { width: 12px; height: 12px; vertical-align: -2px; }
+.theme-midnight .qrow.sched .sub, .theme-serene-dark .qrow.sched .sub, .theme-studio .qrow.sched .sub { color: #FAC775; }
+#tvSchedModal [hidden], #playlistModal [hidden] { display: none !important; }
+.q-tools { display: inline-flex; align-items: center; gap: inherit; }
+.sched-now { margin: 0 6px 6px; }
+.queue-pane .sched-now[hidden] { display: none; }
+.pl-list { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.pl-list .row { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.pl-list .row:last-child { border-bottom: none; }
+.pl-list .row .t { flex: 1; min-width: 0; }
+.pl-list .row .t > div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.gap-note { color: var(--accent); }
+
+/* a new pendrive: the bar above the Library */
+.pd-bar { flex: none; display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; }
+.pd-bar[hidden] { display: none; }
+.pd-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--accent); }
+.pd-row .pd-ic { flex: none; display: inline-flex; color: var(--accent); }
+.pd-row .pd-ic svg { width: 22px; height: 22px; }
+.pd-row .t { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pd-row .t b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pd-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.pd-btns button { min-height: 32px; padding: 0 12px; }
+/* the TV Scheduler card under Screen settings on every TV tab */
+.ts-card { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 56px; padding: 10px 14px; margin: 0 0 12px; border: 1.5px solid #EF9F27; border-radius: 12px; background: var(--input); }
+.ts-card .ts-card-ic { flex: none; display: inline-flex; color: #EF9F27; }
+.ts-card .ts-card-ic svg { width: 20px; height: 20px; }
+.ts-card .t { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ts-card .t b:first-child { font-weight: 600; }
+.ts-card button { min-height: 34px; padding: 0 14px; }
+.ts-card > .tv-thumb { width: 72px; }
+.ts-card.on-now { background: rgba(239, 159, 39, .12); }
+.ts-card button svg { width: 14px; height: 14px; vertical-align: -2px; }
+
+.tv-row button[data-tvat] svg { width: 14px; height: 14px; vertical-align: -2px; }
+
+/* Undo the last removal from the queue: a small icon beside the YouTube one */
+.undo-btn { color: var(--accent); }
+.undo-btn[hidden] { display: none; }

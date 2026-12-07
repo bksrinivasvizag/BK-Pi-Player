@@ -36,7 +36,7 @@ let ytKey = 0;
     const l = JSON.parse(localStorage.getItem(YT_LS) || '[]');
     for (const r of Array.isArray(l) ? l : []) {
       if (!r || !r.link || !Array.isArray(r.items) || !r.items.length) continue;
-      ytRows.push({ k: ++ytKey, link: String(r.link), kind: r.kind === 'list' ? 'list' : 'video', id: String(r.id || ''), state: 'ok', items: r.items.slice(0, 500), playlist: String(r.playlist || ''), live: !!r.live, mode: r.mode === 'download' && !r.live ? 'download' : 'stream' });
+      ytRows.push({ k: ++ytKey, link: String(r.link), kind: r.kind === 'list' ? 'list' : 'video', id: String(r.id || ''), state: 'ok', items: r.items.slice(0, 500), playlist: String(r.playlist || ''), live: !!r.live, mode: (r.mode === 'download' || r.mode === 'save') && !r.live ? r.mode : 'stream' });
     }
   } catch {}
 })();
@@ -51,7 +51,25 @@ const loadYtTool = loader(async () => {
   $('#ytWhere').textContent = r.folder ? `Downloads are saved on the Pi in: ${r.folder}` : '';
   $('#ytFolderPath').textContent = r.folder || '';
   $('#ytToolInfo').textContent = r.installed ? (r.version ? 'version ' + r.version : 'ready') : 'is fetched the first time you add a YouTube link';
+  showYtAuto(r);
 });
+function ytCheckedText(r) {
+  if (!r.installed) return '';
+  if (!r.checked) return r.auto ? 'Not checked yet — it checks within a day' : 'Updates only when you press “Update now”';
+  const d = new Date(r.checked), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+  const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const day = d.toDateString() === now.toDateString() ? 'today' : d.toDateString() === y.toDateString() ? 'yesterday' : d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  return `Last checked ${day} at ${t}`;
+}
+function showYtAuto(r) {
+  const c = $('#ytAutoChk'); if (c) c.checked = r.auto !== false;
+  const el = $('#ytChecked'); if (el) el.textContent = ytCheckedText(r);
+}
+$('#ytAutoChk').addEventListener('change', async (e) => {
+  const r = await q('ytAuto', { on: e.target.checked }, true);
+  if (!r.ok) { e.target.checked = !e.target.checked; toast(r.error || 'Couldn’t save', true); } else toast(r.msg);
+});
+
 function openYT(prefill) {
   if (prefill) ytAddLinks(prefill);
   setSelect($('#ytWhereSel'), S.ytWhere);
@@ -90,7 +108,7 @@ function ytAddLinks(text) {
   for (const l of links) {
     if (ytRows.some(r => r.kind === l.kind && r.id === l.id)) continue;
     const link = l.kind === 'video' ? 'https://www.youtube.com/watch?v=' + l.id : 'https://www.youtube.com/playlist?list=' + l.id;
-    const row = { k: ++ytKey, link, kind: l.kind, id: l.id, state: 'loading', items: [], mode: S.ytMode === 'download' ? 'download' : 'stream' };
+    const row = { k: ++ytKey, link, kind: l.kind, id: l.id, state: 'loading', items: [], mode: S.ytMode === 'download' || S.ytMode === 'save' ? S.ytMode : 'stream' };
     ytRows.push(row); added++;
     ytResolveRow(row);
   }
@@ -113,7 +131,7 @@ function renderYtList() {
         : r.playlist ? `Playlist · ${videosWord(r.items.length)}`
         : r.live ? `● LIVE · ${(first && first.channel) || 'YouTube'} · can only stream`
         : [(first && first.channel) || 'YouTube', first && first.duration ? fmtTime(first.duration) : ''].filter(Boolean).join(' · ');
-      const modes = (r.live ? [['stream', 'Stream']] : [['stream', 'Stream'], ['download', 'Download']])
+      const modes = (r.live ? [['stream', 'Stream']] : [['stream', 'Stream'], ['download', 'Download'], ['save', 'Save only']])
         .map(([m, l]) => `<button type="button" data-m="${m}" class="${r.mode === m ? 'on' : ''}" aria-pressed="${r.mode === m}">${l}</button>`).join('');
       return `<div class="yt-row ${r.state}" data-k="${r.k}" title="${esc(r.link)}">
         <span class="thumb">${thumbId ? `<img src="https://i.ytimg.com/vi/${esc(thumbId)}/mqdefault.jpg" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}${r.playlist ? `<span class="tdur">☰ ${r.items.length}</span>` : ''}</span>
@@ -126,14 +144,16 @@ function renderYtList() {
   const ok = ytRows.filter(r => r.state === 'ok');
   const vids = ytRows.reduce((n, r) => n + ytVideosIn(r), 0);
   const loading = ytRows.some(r => r.state === 'loading');
-  const nDl = ok.filter(r => r.mode === 'download').length, nSt = ok.length - nDl;
+  const nDl = ok.filter(r => r.mode === 'download').length, nSv = ok.filter(r => r.mode === 'save').length, nSt = ok.length - nDl - nSv;
   $('#ytCount').textContent = !ytRows.length ? 'No videos yet'
-    : `${ytRows.length} link${ytRows.length === 1 ? '' : 's'} · ${videosWord(vids)}${loading ? ' (reading…)' : ''}` + (ok.length ? ` · ${nSt} stream, ${nDl} download` : '');
+    : `${ytRows.length} link${ytRows.length === 1 ? '' : 's'} · ${videosWord(vids)}${loading ? ' (reading…)' : ''}` + (ok.length ? ` · ${nSt} stream, ${nDl} download` + (nSv ? `, ${nSv} save only` : '') : '');
   $$('#ytSetAll button').forEach(b => { const on = ok.length > 0 && ok.every(r => r.mode === b.dataset.m || (r.live && b.dataset.m === 'stream')); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
   const go = $('#ytGoBtn');
   const n = ok.reduce((c, r) => c + r.items.length, 0);
   go.disabled = !ok.length;
-  go.textContent = !ok.length ? 'Add to the queue' : loading ? `Add ${videosWord(n)} to the queue (still reading…)` : `Add ${videosWord(n)} to the queue`;
+  const nQ = ok.filter(r => r.mode !== 'save').reduce((c, r) => c + r.items.length, 0), onlySave = ok.length > 0 && !nQ;
+  const goTxt = onlySave ? `Save ${videosWord(n)} on the Pi` : nQ === n ? `Add ${videosWord(n)} to the queue` : `Add ${videosWord(nQ)}, save ${videosWord(n - nQ)}`;
+  go.textContent = !ok.length ? 'Add to the queue' : loading ? `${goTxt} (still reading…)` : goTxt;
   $('#ytCancelBtn').textContent = ytRows.length ? 'Cancel' : 'Close';
 }
 async function ytAddAll() {
@@ -146,8 +166,8 @@ async function ytAddAll() {
   const quality = $('#ytQuality2').value;
   const list = [];
   for (const r of rows) for (const v of r.items) {
-    const dl = r.mode === 'download' && !v.live;
-    list.push({ id: v.id, title: v.title || 'YouTube video', duration: +v.duration || 0, mode: dl ? 'download' : 'stream', ...(dl ? { quality } : {}) });
+    const dl = (r.mode === 'download' || r.mode === 'save') && !v.live;
+    list.push({ id: v.id, title: v.title || 'YouTube video', duration: +v.duration || 0, mode: dl ? r.mode : 'stream', ...(dl ? { quality } : {}) });
   }
   go.disabled = true;
   const r = await q('ytAdd', { rows: list, where });

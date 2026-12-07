@@ -122,3 +122,18 @@ test('shuffle once keeps the playing song first', async () => {
   assert.equal(P.S.queue.length, 4);
   await app.stop();
 });
+
+test('one song removed can be undone too — only the last removal', async () => {
+  const { app, P, H, files } = await setup();
+  await H.add({ paths: files });
+  await H.removeAt({ id: P.entryId(P.S.queue[1]) });
+  assert.deepEqual(names(P), ['a', 'c', 'd']);
+  assert.equal(P.state().canUndo, true);
+  await H.removeAt({ id: P.entryId(P.S.queue[2]) });
+  assert.deepEqual(names(P), ['a', 'c']);
+  assert.equal((await H.undo()).ok, true);
+  assert.deepEqual(names(P), ['a', 'c', 'd'], 'only the last one comes back');
+  assert.equal(P.state().canUndo, false);
+  assert.equal((await H.undo()).ok, false);
+  await app.stop();
+});

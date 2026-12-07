@@ -2,7 +2,7 @@
 // collide with the video player's, so everything it keeps is stored as "audio.<key>" — except the keys that belong to
 // the SHARED parts (one remote key, one TV, one set of NAS connections, one clock, one update source).
 // Same methods as Config (get / set / saveSoon / saveNow / replaceAndFreeze / data), so the audio code is unchanged.
-const SHARED = ['remote', 'tv', 'tvHold', 'tvSchedules', 'tvSchedOn', 'tvSchedSkip', 'nas', 'clockSet', 'updateRepo', 'playerName', 'ytChannels'];   // (ytChannels: the YouTube live channels — one list for both players)   // (playerName: one name for this Pi — both players show it)
+const SHARED = ['remote', 'tv', 'tvHold', 'tvSchedules', 'tvSchedOn', 'tvSchedSkip', 'tvNas', 'nas', 'clockSet', 'updateRepo', 'playerName', 'ytChannels', 'ytAuto', 'ytChecked'];   // (ytAuto, ytChecked: one YouTube tool for both players — one switch, one last check)   // (ytChannels: the YouTube live channels — one list for both players)   // (playerName: one name for this Pi — both players show it)
 const PREFIX = 'audio.';
 
 class AudioConfig {

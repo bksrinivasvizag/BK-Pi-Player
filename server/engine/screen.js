@@ -348,6 +348,8 @@ class MpvScreen extends EventEmitter {
     await this.send(['set_property', 'keepaspect', look.fit !== 'stretch']).catch(() => {});
     await this.send(['set_property', 'panscan', look.fit === 'fill' ? 1 : 0]).catch(() => {});
     await this.send(['set_property', 'video-rotate', rotation(look.rotate)]).catch(() => {});
+    // a picture (or a paused video) has no next frame to show the new look on: the frame is drawn again now
+    await this.send(['seek', 0, 'relative+exact']).catch(() => {});
   }
 }
 
@@ -363,6 +365,7 @@ class MockScreen extends EventEmitter {
   async show(file, { loop = false, format = '', imageSecs = 0, queue = false, start = 0, speed = 1, paused = false } = {}) {
     if (!this.open) throw new Error('The screen is not open');
     if (isUrl(file) && this.ytFail) throw new Error(`YouTube: ${this.ytFail}`);
+    this.shows = (this.shows || 0) + 1;
     this.shown = file; this.loop = loop === 'playlist' || loop === 'gapless' ? loop : !!loop; this.format = format; this.imageSecs = imageSecs;
     this.queueFile = !!queue; this.pos = queue ? start || 0 : 0; this.dur = queue ? this.fakeDur || 60 : 0; this.speed = queue ? speed : 1; this.paused = !!(queue && paused);
   }
