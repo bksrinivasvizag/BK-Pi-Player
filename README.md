@@ -1,5 +1,23 @@
 # BK (Pi) Player
 
+## Download BK (Pi) Player 1.1.3
+
+On the Raspberry Pi, run this one command (it downloads and installs the newest version):
+
+```bash
+curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
+```
+
+Or download the files yourself and copy them to the Pi:
+
+| File | What it is |
+|---|---|
+| [bk-video-player-pi-1.1.3.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.1.3/bk-video-player-pi-1.1.3.tar.gz) | the player (the file name keeps the old product name, so Pis that are already installed can update from it) |
+| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.1.3/install.sh) | the installer: `sudo bash install.sh --from ./bk-video-player-pi-1.1.3.tar.gz` |
+| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.1.3/SHA256SUMS) | checksums to check the download |
+
+Step by step: [INSTALL.md](INSTALL.md). The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest).
+
 One app for a **Raspberry Pi** with two players in it (one of them active at a time — see below), controlled from a browser on the same network (a phone, a tablet
 or a PC):
 
