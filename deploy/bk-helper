@@ -8,7 +8,7 @@
 #   nas-add ID smb|nfs HOST SHARE /mnt/bk-nas/NAME USER|guest    (password on stdin)
 #   nas-remove ID /mnt/bk-nas/NAME
 #   nas-retry ID /mnt/bk-nas/NAME
-#   update /var/lib/bk-video-player/updates/bk-video-player-pi-X.Y.Z.tar.gz X.Y.Z
+#   update /var/lib/bk-video-player/updates/bk-pi-player-X.Y.Z.tar.gz X.Y.Z
 #   net-set UUID auto                                   the Pi's address from the router (DHCP)
 #   net-set UUID manual ADDR/PREFIX GATEWAY DNS[,DNS]   a fixed (static) address
 #       (a NetworkManager cable / Wi-Fi connection; changed 3 s later, so the page gets its answer first;
@@ -54,7 +54,7 @@ RE_NASMP='^/mnt/bk-nas/[a-z0-9-]{1,48}$'
 RE_USBMP='^/media/bk/[A-Za-z0-9_. -]{1,64}$'
 RE_DEV='^/dev/(sd[a-z]+[0-9]*|mmcblk[1-9]p?[0-9]*|nvme[0-9]+n[0-9]+(p[0-9]+)?)$'
 RE_VER='^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}$'
-RE_UPD="^${UPDATES}/bk-video-player-pi-[0-9A-Za-z.-]+\\.tar\\.gz\$"
+RE_UPD="^${UPDATES}/(bk-pi-player|bk-video-player-pi)-[0-9A-Za-z.-]+\\.tar\\.gz\$"     # (the old file name: a release made before the rename)
 RE_UUID='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 RE_IP4='^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'
 has_bad()  { case "$1" in *\\*|*\"*|*\'*|*\`*|*\$*|*\;*|*\|*|*\&*|*\<*|*\>*|*\**|*\?*) return 0 ;; esac; [[ "$1" =~ [[:cntrl:]] ]]; }

@@ -795,6 +795,15 @@ test('slideshow: its own folder, each picture N seconds, by name or shuffled, ba
   await e.H.tvShow({ what: 'auto' }); assert.equal(e.music.running(), true);
   await e.H.tvSet({ mode: 'pictures' }); assert.equal(e.music.running(), false);
   await e.H.tvSet({ mode: 'slideshow' }); assert.equal(e.music.running(), true);
+  // hide a picture: out of the list, the music plays on; "Show now" one picture: no music; the slideshow again: music
+  assert.equal((await e.H.tvSlideHide({ name: '1.png' })).ok, true);
+  assert.deepEqual(listed().sort(), ['10.jpg', '2.jpg']);
+  assert.equal(e.music.running(), true);
+  assert.equal((await e.H.tvShow({ what: 'slide', name: '1.png' })).ok, true);
+  assert.deepEqual([e.shown(), e.music.running()], ['1.png', false]);
+  await e.H.tvShow({ what: 'auto' }); assert.equal(e.music.running(), true);
+  assert.equal((await e.H.tvSlideHide({ name: '1.png', hidden: false })).ok, true);
+  assert.deepEqual(listed().sort(), ['1.png', '10.jpg', '2.jpg']);
   // a preview for the page; deleting a picture and the music
   assert.equal((await request(port, 'GET', `/api/tvimg?k=${key}&slide=1&name=1.png`)).status, 200);
   assert.equal((await e.H.tvSlideDelete({ name: '2.jpg' })).ok, true);

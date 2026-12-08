@@ -234,6 +234,8 @@ class AudioMount extends EventEmitter {
           if (kind === 'web' && path.basename(file) === 'index.html') {
             t = t.replace('</head>', '<link rel="stylesheet" href="/chrome.css">\n</head>')
               .replace('</body>', '<script src="/chrome.js" data-page="audio"></script>\n<script src="/audio/bk-home.js"></script>\n</body>');
+            // Settings › the order of the sections (handles to drag them): the module the video page uses too, before the page's own script
+            t = t.replace('<script src="/audio/app.js"></script>', '<script src="/set-order.js"></script>\n$&');
           }
           // the phone remote: the mode bar of BK (Pi) Player's phone remote (Home, Pictures …), before its own script runs
           if (kind === 'phone' && path.basename(file) === 'index.html') {

@@ -1,4 +1,4 @@
-/* BK Video Player — the page for the Raspberry Pi video player. The four themes (Midnight, Studio, Serene, Serene Dark), the windows and the
+/* BK (Pi) Player — the page for the Raspberry Pi video player. The four themes (Midnight, Studio, Serene, Serene Dark), the windows and the
    Settings styles are the audio player's; the layout of the page (top bar, player card, library tiles, Up next) is new, further down. */
 
 /* ================= THEMES ================= */
@@ -180,7 +180,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .rq-card.big .rq-net { width: 100%; max-width: 360px; }
 .remote-info code { display: block; font-family: var(--mono); font-size: calc(12px * var(--fs)); background: var(--input); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; margin: 3px 0; user-select: all; word-break: break-all; }
 
-/* Add from YouTube: list of links (same window as BK Video Player) */
+/* Add from YouTube: list of links (same window as the Video player's) */
 .yt-dialog { width: 680px; }
 .yt-add-row { display: flex; gap: 8px; margin: 8px 0 10px; }
 .yt-add-row input { flex: 1; min-width: 0; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--input); color: var(--text);
@@ -504,7 +504,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .theme-serene #settingsModal .set-sec.open > .set-sec-head { background: var(--chip); }
 
 /* =====================================================================================================
-   BK Video Player — the page: top bar, the player card, the library tiles, "Up next", the windows.
+   BK (Pi) Player — the page: top bar, the player card, the library tiles, "Up next", the windows.
    (The themes above, and the Settings styles copied below this block, are the audio player's.)
    ===================================================================================================== */
 [hidden] { display: none !important; }
@@ -716,6 +716,9 @@ body.dragging-rows, body.dragging-rows * { user-select: none; -webkit-user-selec
 .settings-dialog { width: 780px; }
 .yt-dialog { width: 740px; }
 .dlg-hdr { cursor: default; touch-action: auto; padding-left: 18px; }
+/* Settings: its title bar moves the window (settings.js movableSettings); on a phone it is a sheet and stays put */
+#settingsModal .dlg-hdr { cursor: move; touch-action: none; user-select: none; }
+#settingsModal .dlg-hdr .drag-hint { font-weight: 400; font-size: calc(11px * var(--fs)); color: var(--muted); margin-left: 8px; }
 .dlg-body { -webkit-overflow-scrolling: touch; }
 .dlg-body button i[data-icon] { vertical-align: -3px; width: 15px; height: 15px; }
 .dlg-body button.danger:not(.icon-btn) { background: #e5484d; color: #fff; }
@@ -794,6 +797,8 @@ body.dragging-rows, body.dragging-rows * { user-select: none; -webkit-user-selec
   .modal { padding: 0; align-items: flex-end; }
   .dialog { width: 100%; max-width: 100%; max-height: 94dvh; margin: 0; border-radius: 16px 16px 0 0; }
   .settings-dialog { height: 94dvh; }
+  #settingsModal .dlg-hdr { cursor: default; touch-action: auto; }
+  #settingsModal .dlg-hdr .drag-hint { display: none; }
   .dlg-body { padding: 4px 12px 16px; }
   .set-row { flex-wrap: wrap; row-gap: 6px; }
   .set-row.check { flex-wrap: nowrap; }
@@ -930,6 +935,87 @@ body.dragging-rows, body.dragging-rows * { user-select: none; -webkit-user-selec
 .mode-page .mode-card { flex: 0 0 auto; overflow: visible; }
 .mode-page .tv-box .tv-list { max-height: none; overflow: visible; }
 
+/* The Slideshow screen (as on the BK Pi Slideshow page): the TV panel on the left, the Pictures panel on the right.
+   Its settings are in Settings (Screen (HDMI), Slideshow playback, Background music). */
+.mode-card.ss-card { max-width: 1180px; padding: 0; background: none; border: 0; box-shadow: none; }
+.ss-layout { display: grid; grid-template-columns: minmax(280px, 370px) minmax(0, 1fr); gap: 12px; align-items: start; }
+.ss-panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.ss-hdr { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--border); font-size: calc(11px * var(--fs)); text-transform: uppercase; letter-spacing: .08em; color: var(--hdr-color); font-weight: 600; }
+.ss-hdr .grow { flex: 1; }
+.ss-hdr .text-btn { border: 0; background: none; color: var(--accent); padding: 4px 8px; font-size: calc(12px * var(--fs)); font-weight: 600; text-transform: none; letter-spacing: 0; }
+.ss-hdr .text-btn:hover:enabled { background: var(--hover); }
+.ss-body { padding: 12px; }
+.ss-tv { position: sticky; top: 0; }          /* both panels start on the same line; the TV panel then stays in view while the page scrolls */
+.ss-frame { width: 100%; aspect-ratio: 16 / 9; background: #090a0d; border-radius: 8px; display: grid; place-items: center; overflow: hidden; color: var(--muted); font-size: calc(12px * var(--fs)); margin: 0 auto; text-align: center; padding: 0; }
+.ss-frame img { width: 100%; height: 100%; object-fit: var(--sizing, contain); }
+.ss-frame.vertical { aspect-ratio: 9 / 16; max-height: 60vh; width: auto; max-width: 100%; }
+.ss-label { margin-top: 10px; }
+.ss-title { font-size: calc(17px * var(--fs)); font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.ss-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 8px; }
+.ss-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
+.chip { border-radius: 999px; background: var(--chip); color: var(--chip-text); border: 1px solid transparent; padding: 6px 13px; font-size: calc(12.5px * var(--fs)); }
+.chip.on { background: var(--accent); color: var(--play-fg); font-weight: 600; }
+.theme-midnight .chip.on { color: #fff; }
+.chip:hover:enabled { border-color: var(--accent); }
+.chip:disabled { opacity: .45; cursor: default; }
+.ss-tv .ts-card { margin: 10px 0 0; }
+.ss-hint { color: var(--muted); font-size: calc(12px * var(--fs)); margin: 10px 0 0; line-height: 1.5; }
+/* "From the NAS": a drop-down — one line while closed (where it stands), the folder and its buttons inside */
+.ss-nas { border-bottom: 1px solid var(--border); }
+.ss-nas > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 10px 6px 12px; cursor: pointer; list-style: none; }
+.ss-nas > summary::-webkit-details-marker { display: none; }
+.ss-nas > summary:hover { background: var(--hover); }
+.ss-nas > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ss-nas > summary svg { width: 18px; height: 18px; flex: none; color: var(--accent); }
+.ss-nas > summary b { flex: none; }
+.ss-nas-sum { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-nas > summary .chev { margin-left: auto; display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center;
+  border-radius: 50%; background: var(--chip); color: var(--accent); flex: none; transition: transform .18s ease; transform: rotate(90deg); }
+.ss-nas > summary .chev svg { width: 16px; height: 16px; }
+.ss-nas[open] > summary .chev { transform: rotate(-90deg); }
+.ss-nas[open] > summary { background: var(--sel); }
+.ss-nas .tv-nas.flat { margin: 0; padding: 6px 12px 12px; border: 0; border-radius: 0; }
+.ss-list { max-height: min(66vh, 680px); overflow-y: auto; }
+.ss-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 12px; border-bottom: 1px solid var(--border); }
+.ss-row:last-child { border-bottom: 0; }
+.ss-row:hover { background: var(--hover); }
+.ss-row .t { flex: 1; min-width: 0; }
+.ss-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-thumb { width: 72px; height: 41px; flex: none; background: #090a0d; border-radius: 4px; overflow: hidden; display: block; }
+.ss-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ss-row.is-hidden .ss-thumb, .ss-row.is-hidden .name { opacity: .45; }
+.ss-btns { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.ss-btns button { padding: 3px 9px; font-size: calc(12px * var(--fs)); }
+.ss-empty { padding: 26px 12px; text-align: center; color: var(--muted); }
+.ss-note { padding: 8px 12px; border-top: 1px solid var(--border); display: grid; gap: 4px; }
+/* Pictures and Videos (loop): the strip of days above the list — a click adds or changes that day's picture / video */
+.ss-days-hd { padding: 8px 12px 0; }
+.ss-days { display: flex; gap: 6px; overflow-x: auto; padding: 6px 12px 10px; border-bottom: 1px solid var(--border); scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.tv-box .ss-days .tv-day { flex: 0 0 92px; }
+.tv-box .ss-days.vdays .tv-day { flex-basis: 84px; }
+.tv-box.portrait .ss-days .tv-day { flex-basis: 76px; }
+@media (max-width: 760px) {
+  .ss-layout { grid-template-columns: minmax(0, 1fr); }
+  .ss-tv { position: static; }
+}
+/* a phone: the row stays on ONE line — thumbnail, name, and the buttons (smaller) — the name gives way (…) */
+@media (max-width: 560px) {
+  #modeBox .ss-row { gap: 8px; padding: 6px 8px; }
+  #modeBox .ss-thumb { width: 48px; height: 27px; }
+  #modeBox .ss-btns { flex: none; flex-wrap: nowrap; gap: 3px; }
+  /* (stronger than the 44 px touch size of the dialogs' buttons: these small ones are what makes four fit beside the name) */
+  #modeBox .ss-row .ss-btns button { padding: 3px 6px; font-size: calc(11.5px * var(--fs)); min-height: 30px; white-space: nowrap; }
+  .ss-btns .more { display: none; }                  /* "Show now" is "Show" here (its tooltip says the rest) */
+  /* the panel's heading: "PICTURES (3)  Update from NAS…  + Add pictures" on one line, the two actions as plain links */
+  #modeBox .ss-hdr { gap: 2px; padding: 6px 4px 6px 12px; }
+  #modeBox .ss-hdr > span:first-child { white-space: nowrap; }
+  #modeBox .ss-hdr .text-btn { background: none; padding: 4px 6px; min-height: 32px; font-size: calc(12.5px * var(--fs)); white-space: nowrap; }
+  #modeBox .ss-row .t { flex: 1 1 0; }
+  #modeBox .ss-row .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* Settings › Screen (HDMI): the choice in one line under the title */
+.set-sec-head small { display: block; font-size: calc(12px * var(--fs)); font-weight: 400; color: var(--muted); }
+
 /* Date / time boxes (the picture for a day, the videos for a date): the theme's colours. The browser's own white box
    under the page's light text made the date almost invisible (01-12-2026 looked empty). */
 input[type="date"], input[type="time"], input[type="datetime-local"], .bk-time {
@@ -951,7 +1037,9 @@ input[type="date"], input[type="time"], input[type="datetime-local"], .bk-time {
 }
 
 /* ================= PROFILES, THE PLAYERS ROW ON HOME ================= */
-.set-sec.prof-off { display: none !important; }
+.set-sec.prof-off, .set-sec.ctx-off { display: none !important; }
+/* Storage › Local save paths on the Slideshow screen: only the slideshow's two folders (the bar and the drag handles of Settings: web/set-order.js) */
+#settingsModal.ss-ctx #localPaths .path-fields > label[data-path]:not([data-path="slides"]):not([data-path="music"]) { display: none !important; }
 .prof-cards { display: grid; gap: 8px; }
 .dlg-body .prof-card { display: flex; align-items: flex-start; gap: 12px; width: 100%; text-align: left; padding: 12px 14px; min-height: 56px; border: 2px solid var(--border); border-radius: 10px; background: var(--chip); }
 .prof-card .t { display: grid; gap: 2px; min-width: 0; }

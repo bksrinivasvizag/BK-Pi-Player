@@ -4,7 +4,7 @@
 # One command on the Pi (once the release is published):
 #   curl -fsSL https://github.com/<downloads-repo>/releases/latest/download/install.sh | sudo bash
 # Or from a release file copied to the Pi:
-#   sudo bash install.sh --from ./bk-video-player-pi-1.0.0.tar.gz
+#   sudo bash install.sh --from ./bk-pi-player-1.1.2.tar.gz
 # Options:  --port 8081   --from FILE   --repo OWNER/NAME   --uninstall
 # Running it again updates the player and keeps the settings, queue, playlists and library.
 set -euo pipefail
@@ -96,7 +96,7 @@ TMP=$(mktemp -d)
 if [ -z "$FROM" ]; then
   # the release file and its checksum from the public downloads repository
   curl -fsSL -o "$TMP/SHA256SUMS" "https://github.com/$REPO/releases/latest/download/SHA256SUMS" || fail "could not reach the downloads page (github.com/$REPO)"
-  FILE=$(awk '{print $2}' "$TMP/SHA256SUMS" | grep -E '^bk-video-player-pi-[0-9.]+\.tar\.gz$' | head -n1)
+  FILE=$(awk '{print $2}' "$TMP/SHA256SUMS" | grep -E '^(bk-pi-player|bk-video-player-pi)-[0-9.]+\.tar\.gz$' | head -n1)     # (a release made before the rename has the old file name)
   [ -n "$FILE" ] || fail "the release has no player file"
   curl -fsSL -o "$TMP/$FILE" "https://github.com/$REPO/releases/latest/download/$FILE"
   (cd "$TMP" && grep " $FILE\$" SHA256SUMS | sha256sum -c --quiet -) || fail "the download was damaged"

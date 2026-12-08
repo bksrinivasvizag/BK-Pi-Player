@@ -49,7 +49,8 @@ const VID_TYPES = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/qui
 // sound (videos and YouTube): 'tv' (the HDMI port the TV is on) · 'off' · a sound card's id (soundName: its name);
 //   volume 0…100, mute
 // slide*: the slideshow — each picture shows slideSecs seconds, by name or shuffled; slideMusic: the background
-//   music ('' none), slideLoop: again and again without a break
+//   music ('' none), slideLoop: again and again without a break, slideHidden: the names of pictures left out of the
+//   slideshow (they stay in its folder and can still be shown by hand or at a TV Scheduler time)
 // BK (Pi) Player: this is the audio player's TV (with the TV Scheduler) plus the video player's mode 'queue' (the main
 // one: it shows what the queue plays, vplayer.js); the four tabs of Settings › TV screen (pictures, videos, youtube,
 // slideshow) take the screen over until 'Play from the queue' is chosen again. Which modes may be used, and whether the
@@ -58,7 +59,7 @@ const DEFAULTS = { enabled: true, mode: 'queue', port: 'auto', fit: 'fit', rotat
   startOn: true, startSecs: 60, startShow: 'screen', startText: '', startQr: 'key', startPath: true,
   bootMode: 'last',      // when the Pi is switched on: 'last' (the mode it had; the queue plays on) or a mode (queue, pictures …)
   ytLink: '', ytTitle: '', ytLinks: [], ytQuality: 1080, sound: 'tv', soundName: '', volume: 100, mute: false,
-  slideSecs: 10, slideOrder: 'name', slideMusic: '', slideLoop: true };
+  slideSecs: 10, slideOrder: 'name', slideMusic: '', slideLoop: true, slideHidden: [] };
 const MODES = ['queue', 'pictures', 'videos', 'youtube', 'slideshow'];
 const BOOT_LABELS = { queue: 'the Video player', pictures: 'Pictures', videos: 'Videos (loop)', youtube: 'the YouTube link', slideshow: 'the Slideshow' };
 const SLIDE_MIN = 1, SLIDE_MAX = 3600;          // seconds each picture shows
@@ -259,6 +260,7 @@ class Tv extends EventEmitter {
     this.err = '';
     this.onPort = ''; this.onState = ''; this.lookSig = ''; this.shownSig = null;
     this.fails = 0; this.retryAt = 0;
+    this.slidePaused = false;         // "Pause" on the slideshow's screen
     this.applying = null; this.applyAgain = false;
     this.cleanDay = ''; this.thumbsRunning = 0; this.thumbWait = [];
     this.timers = [];
@@ -280,6 +282,7 @@ class Tv extends EventEmitter {
     if (!SLIDE_ORDERS.includes(o.slideOrder)) o.slideOrder = 'name';
     o.slideLoop = o.slideLoop !== false;
     o.slideMusic = typeof o.slideMusic === 'string' ? o.slideMusic : '';
+    o.slideHidden = Array.isArray(o.slideHidden) ? [...new Set(o.slideHidden.filter(s => typeof s === 'string' && s))] : [];
     return o;
   }
   // Settings › TV screen › When the Pi is switched on: a default mode (not the last one) — set before anything shows
@@ -598,8 +601,17 @@ class Tv extends EventEmitter {
     const h = this.hold(now);
     if (h && h.what === 'blank') return { what: 'blank', held: true };
     if (h && h.what === 'default') return dflt('', { held: true });
-    const slides = this.slideFiles();
-    if (!slides.length) return dflt('No slideshow pictures yet — add them in Settings › TV screen › Slideshow', { noSlides: true });
+    const all = this.slideFiles();
+    // one picture chosen by hand ("Show now"): it stays until midnight (or the next TV Scheduler change); it may be a hidden one
+    if (h && h.what === 'image' && h.src === 'slide') {
+      const f = all.find(x => x.name === h.name);
+      if (f) return { what: 'image', name: f.name, date: '', held: true, slide: true };
+    }
+    if (!all.length) return dflt('No slideshow pictures yet — add them in Settings › TV screen › Slideshow', { noSlides: true });
+    // hidden pictures are left out of the slideshow
+    const hidden = new Set(o.slideHidden || []);
+    const slides = all.filter(f => !hidden.has(f.name));
+    if (!slides.length) return dflt('Every slideshow picture is hidden — show one again in Settings › TV screen › Slideshow', { noSlides: true });
     return { what: 'slides', name: `${slides.length} picture${slides.length === 1 ? '' : 's'}, ${secsText(o.slideSecs)} each`, slideshow: true, count: slides.length, first: slides[0].name, slides };
   }
   // the list of pictures for the TV's mpv (an m3u file), by name or shuffled → its signature (changed: shown anew)
@@ -918,7 +930,7 @@ class Tv extends EventEmitter {
     const h = this.hold(now);
     if (h && h.what === 'blank') return { what: 'blank', held: true };
     if (h && h.what === 'default') return dflt('', { held: true });
-    if (h && h.what === 'image') { const f = files.find(x => x.name === h.name); if (f) return { what: 'image', name: f.name, date: f.date || '', held: true }; }
+    if (h && h.what === 'image' && !h.src) { const f = files.find(x => x.name === h.name); if (f) return { what: 'image', name: f.name, date: f.date || '', held: true }; }
     // the TV Scheduler: a black screen, the default picture, one chosen picture
     if (o.fixed === 'black') return { what: 'blank', sched: true };
     if (o.fixed === 'default') return dflt('', { sched: true });
@@ -1206,6 +1218,7 @@ class Tv extends EventEmitter {
             } else if (want.slideshow) {
               this.writeSlideList(want.slides, o);
               await this.screen.show(file, { loop: 'playlist', imageSecs: o.slideSecs });
+              this.slidePaused = false;           // (a new list starts playing)
               this.log(`tv: slideshow — ${want.slides.length} picture(s), ${o.slideSecs} s each${o.slideOrder === 'shuffle' ? ', shuffled' : ''}`);
             } else if (file) await this.screen.show(file, { loop: !!want.video });
             else await this.screen.blank();
@@ -1274,7 +1287,7 @@ class Tv extends EventEmitter {
       mode: eo.mode, base: o.mode, sv: this.schedV || 0, ...sched, video: !!this.cur.video, ...(this.cur.queue ? { queue: true } : {}), ...sound,
       ...(this.cur.youtube ? { youtube: true, link: this.cur.url || '', opening: !!this.cur.opening } : {}),
       // the slideshow: its first picture (a small copy for the pages), the music playing now
-      ...(this.cur.slideshow ? { slideshow: true, first: this.cur.first || '', music: this.musicSig ? o.slideMusic : '' } : {}),
+      ...(this.cur.slideshow ? { slideshow: true, first: this.cur.first || '', music: this.musicSig ? o.slideMusic : '', ...(this.slidePaused ? { paused: true } : {}) } : {}),
       ...(this.cur.slide ? { slide: true } : {}),         // (a TV Scheduler time: one of the slideshow's pictures)
       ...(note ? { note } : {}),
       ...(this.cur.what === 'start' ? { left: Math.max(0, Math.round((this.startUntil - Date.now()) / 1000)) } : {}) };
@@ -1317,7 +1330,8 @@ class Tv extends EventEmitter {
       soundNow: { label: this.soundLabel, note: this.soundNote, auto: !!this.soundAuto },
       // the slideshow: its folder, its pictures (by name), its music files, what plays now
       slideFolder: this.slideFolder, musicFolder: this.musicFolder, slideLimits: [SLIDE_MIN, SLIDE_MAX],
-      slides: this.slideFiles().slice(0, 1000).map(f => ({ name: f.name, size: f.size, mtime: Math.round(f.mtime) })),
+      slides: this.slideFiles().slice(0, 1000).map(f => ({ name: f.name, size: f.size, mtime: Math.round(f.mtime), hidden: o.slideHidden.includes(f.name),
+        scheduled: this.schedUsesSlide(f.name).length })),
       musicFiles: this.musicFiles().map(f => ({ name: f.name, size: f.size, mtime: Math.round(f.mtime) })),
       musicNow: this.musicSig ? o.slideMusic : '', musicErr: this.musicErr,
       // the TV Scheduler (Settings › TV screen's line): on, how many times, the next two
@@ -1528,11 +1542,20 @@ class Tv extends EventEmitter {
     if (yt && (what === 'image' || what === 'video')) return { ok: false, error: 'The YouTube link plays — choose another link instead' };
     // the slideshow: the next picture now; one picture or video is not chosen while it plays
     const slides = e.mode === 'slideshow';
-    if (what === 'next') {
+    if (what === 'next' || what === 'prev') {
       if (!slides || !this.cur.slideshow || !this.cur.shown) return { ok: false, error: 'The slideshow is not on the TV' };
-      await this.screen.next?.();
-      return { ok: true, msg: 'TV: the next picture' };
+      await (what === 'next' ? this.screen.next?.() : this.screen.prev?.());
+      return { ok: true, msg: what === 'next' ? 'TV: the next picture' : 'TV: the picture before' };
     }
+    // Pause / Play: the picture on the TV stays (the slideshow's timer stops) until it is pressed again
+    if (what === 'pause') {
+      if (!slides || !this.cur.slideshow || !this.cur.shown) return { ok: false, error: 'The slideshow is not on the TV' };
+      this.slidePaused = !this.slidePaused;
+      await this.screen.setPause?.(this.slidePaused);
+      this.emit('change');
+      return { ok: true, msg: this.slidePaused ? 'TV: the slideshow is paused' : 'TV: the slideshow plays on' };
+    }
+    if (what === 'auto' && this.slidePaused) { this.slidePaused = false; await this.screen.setPause?.(false); }   // "Slideshow" plays it again
     if (slides && (what === 'image' || what === 'video')) return { ok: false, error: 'The slideshow plays — add or remove its pictures in Settings › TV screen' };
     let hold = null, msg;
     if (what === 'auto' && yt) { this.ytFail = null; this.shownSig = null; }          // tried again at once
@@ -1554,6 +1577,12 @@ class Tv extends EventEmitter {
       const n = path.basename(String(name || ''));
       if (!this.files().some(f => f.name === n)) return { ok: false, error: 'That picture was not found' };
       hold = { what, name: n, until }; msg = `TV: “${n}” until ${untilTxt}`;
+    } else if (what === 'slide') {
+      // "Show now" on one of the slideshow's pictures (a hidden one too): it stays until midnight, or the next TV Scheduler change
+      const n = path.basename(String(name || ''));
+      if (!slides) return { ok: false, error: 'The slideshow is not on the TV — choose Slideshow in Settings › TV screen first' };
+      if (!this.slideFiles().some(f => f.name === n)) return { ok: false, error: 'That picture was not found' };
+      hold = { what: 'image', name: n, src: 'slide', until }; msg = `TV: “${n}” until ${untilTxt}`;
     } else return { ok: false, error: 'unknown' };
     this.cfg.set({ tvHold: hold });
     if (this.starting()) { this.startUntil = 0; clearTimeout(this.startTimer); }     // a choice ends the start screen
@@ -1615,13 +1644,37 @@ class Tv extends EventEmitter {
     this.musicSig = '';
     this.emit('saved'); await this.apply(); this.emit('change');
   }
+  // the TV Scheduler times that show one of the slideshow's pictures
+  schedUsesSlide(n) { return this.schedItems().filter(i => i.show === 'picture' && i.src === 'slide' && i.file === n); }
   async removeSlide(name) {
     const n = path.basename(String(name || ''));
     if (!isImage(n) || !this.slideFiles().some(f => f.name === n)) return { ok: false, error: 'That picture was not found' };
+    // a picture with a TV Scheduler time is not deleted: that time would show a default screen instead of it
+    const used = this.schedUsesSlide(n);
+    if (used.length) {
+      const it = used[0], more = used.length > 1 ? ` (and ${used.length - 1} more)` : '';
+      return { ok: false, error: `“${n}” is in the TV Scheduler (${it.from}–${it.until}, ${this.schedWhen(it)})${more} — delete that time first, then the picture` };
+    }
     try { await fsp.unlink(path.join(this.slideFolder, n)); } catch { return { ok: false, error: 'Could not delete the picture' }; }
+    const o = this.opts();
+    if (o.slideHidden.includes(n)) this.cfg.set({ tv: { ...o, slideHidden: o.slideHidden.filter(x => x !== n) } });
+    const h = this.cfg.get('tvHold', null);
+    if (h && h.what === 'image' && h.src === 'slide' && h.name === n) this.cfg.set({ tvHold: null });     // (the picture shown by hand is gone)
     this.picsV++;
     this.emit('saved'); await this.apply(); this.emit('change');
     return { ok: true, msg: `Deleted “${n}” from the slideshow` };
+  }
+  // Hide / Unhide: a hidden picture stays in the slideshow's folder, but is left out of the slideshow
+  async setSlideHidden(name, hidden) {
+    const n = path.basename(String(name || ''));
+    if (!isImage(n) || !this.slideFiles().some(f => f.name === n)) return { ok: false, error: 'That picture was not found' };
+    const o = this.opts(), has = o.slideHidden.includes(n), want = hidden !== false;
+    if (has === want) return { ok: true, msg: want ? `“${n}” is already hidden` : `“${n}” is already in the slideshow` };
+    this.cfg.set({ tv: { ...o, slideHidden: want ? [...o.slideHidden, n] : o.slideHidden.filter(x => x !== n) } });
+    this.picsV++;
+    this.emit('saved'); await this.apply(); this.emit('change');
+    const left = this.slideFiles().filter(f => !this.opts().slideHidden.includes(f.name)).length;
+    return { ok: true, msg: want ? `“${n}” is hidden — left out of the slideshow${left ? '' : ' (every picture is hidden now)'}` : `“${n}” is in the slideshow again` };
   }
   async removeMusic(name) {
     const n = path.basename(String(name || ''));

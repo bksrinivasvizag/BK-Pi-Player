@@ -2023,6 +2023,12 @@ async function loadOptions() {
     openSetSec(sec.classList.contains('open') ? null : sec.dataset.sec);
   });
 })();
+// Every section has a handle (⋮⋮) to drag it where you want it; one order for this page and the video player's page, kept on the Pi
+// (/set-order.js, the same file the video player's page uses — an older server without it simply has no handles)
+// Settings shows only what the audio player needs; "Show all settings" (the note, last in the window) brings back the rest — Theme, Start screen.
+const AUDIO_SETTINGS = { label: 'Audio player', names: ['What this Pi does', 'Display', 'Show / hide', 'Sound output', 'Bluetooth', 'Playback', 'Extra features',
+  'YouTube', 'Scheduler', 'Storage', 'Backup (to the NAS)', 'Phone, tablet and Companion', 'Network (the Pi\'s address)', 'This Pi', 'Keyboard shortcuts'] };
+if (window.SetOrder) SetOrder.init({ modal: '#settingsModal', ask: (name, args) => q(name, args, true), scope: () => AUDIO_SETTINGS });
 // open one section (and close the others); null closes them all
 function openSetSec(name) {
   let opened = null;
@@ -2035,8 +2041,10 @@ function openSetSec(name) {
   if (opened) setTimeout(() => opened.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 30);
 }
 function openSettings(section = null) {
+  if (window.SetOrder) SetOrder.reveal(section);     // (only what the audio player needs — a section asked for by name is always there)
   openSetSec(section);                 // opens with every section folded (or the one asked for)
   openModal('#settingsModal');
+  if (window.SetOrder) { SetOrder.apply(); SetOrder.load(); }       // ("What this Pi does" is added to the window by chrome.js, so the order is applied again here)
   loadSettings(); loadDevices(); loadStorage(); loadSystem(); refreshYtTool(); renderYtChannels(); loadSchedSettings(); loadNet(); loadBackup(); loadTv(); loadWifi(); loadRegion(); loadBt();
   showRemote();
 }
@@ -3769,7 +3777,7 @@ function drawTv(t, box) {
   const hu = ` (until ${n.holdUntil || 'midnight'})`;
   const what = { start: `Start screen${n.left ? ` (${n.left} s more)` : ''}`, today: `Today’s ${kind}`,
     default: nv && n.video ? `The default video${n.held ? hu : n.note ? ` — ${n.note}` : ''}` : n.held ? `The default screen${hu}` : n.note ? `The default screen — ${n.note}` : 'The default screen',
-    image: n.held ? `A chosen ${kind}${hu}` : n.sched ? `The scheduled ${kind}` : `A chosen ${kind}`, blank: n.held ? `Black screen${hu}` : 'Black screen',
+    image: n.held ? `A chosen ${nsl ? 'slideshow picture' : kind}${hu}` : n.sched ? `The scheduled ${kind}` : `A chosen ${kind}`, blank: n.held ? `Black screen${hu}` : 'Black screen',
     youtube: n.opening ? 'Opening the YouTube link…' : n.held ? `Another YouTube link${hu}` : 'The YouTube link', slides: 'The slideshow',
     none: `The default screen, without a default picture${n.note ? ` — ${n.note}` : ''}` }[n.what] || '';
   // a TV Scheduler time on now (with "show the tab's screen instead"), or one set aside by hand (with "back to it")
@@ -3784,7 +3792,7 @@ function drawTv(t, box) {
   const autoWord = fixed ? 'The scheduled screen' : null;
   const seg = (nv ? [['auto', autoWord || 'Video of the day'], ['default', 'Default video'], ['blank', 'Black screen'], ['custom', 'Custom video…']]
     : nyt ? [['auto', 'The YouTube link'], ['default', 'Default picture'], ['blank', 'Black screen']]
-    : nsl ? [['auto', 'Slideshow'], ['default', 'Default picture'], ['blank', 'Black screen'], ['next', 'Next picture ›']]
+    : nsl ? [['auto', 'Slideshow'], ['default', 'Default picture'], ['next', 'Next picture ›']]       // (no black screen in the slideshow)
     : [['auto', autoWord || 'Picture of the day'], ['default', 'Default picture'], ['blank', 'Black screen'], ['custom', 'Custom picture…']])
     .map(([k, l]) => `<button data-tvshow="${k}"${holdKind === k ? ' class="on"' : ''}>${esc(l)}</button>`).join('');
   // the sound (videos, YouTube): mute at hand; muted by itself while the player uses the same sound card
@@ -3809,7 +3817,7 @@ function drawTv(t, box) {
         <div class="sub">Now on the TV</div>
         <div><b>${esc(what)}</b></div>
         ${n.name ? `<div class="sub">${esc(n.name)}${n.video ? ' · plays in a loop' : ''}</div>` : ''}
-        ${n.error ? `<div class="tv-err">${esc(n.error)}</div>` : ''}
+        ${n.error ? `<div class="tv-err tv-problem"><b>The TV player has a problem.</b> ${esc(n.error)} <span class="sub">It tries again by itself.</span></div>` : ''}
         ${schedNow}
         ${ST.clockWait && !nyt && !nsl ? `<div class="set-row inline"><button id="tvClockSet" class="primary" title="No internet: set the Pi’s clock to the time of this computer / phone (${esc(devTime())})">Set the Pi’s clock to this device’s time</button></div>` : ''}
         <div class="seg yt-seg tv-seg">${seg}</div>
@@ -3858,8 +3866,11 @@ function drawTv(t, box) {
     // ---- the slideshow: its own folder of pictures, the time each, the order, its background music
     const secsOwn = tvSlideOwn || !SLIDE_PRESETS.includes(+t.slideSecs);
     const secsLabel = (s) => (s < 60 ? `${s} second${s === 1 ? '' : 's'}` : s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s / 60} minute${s > 60 ? 's' : ''}`);
-    const rows = slides.map((f, i) => `<div class="row tv-row">${tvSlideThumb(f.name, f.mtime)}<div class="t"><div>${esc(f.name)}</div><div class="sub">${i + 1} of ${slides.length} · ${fmtBytes(f.size)}</div></div>
-        <button data-tvslidedel="${i}" class="danger" title="Delete this picture from the slideshow">Delete</button></div>`).join('');
+    const hiddenN = slides.filter(f => f.hidden).length;
+    const rows = slides.map((f, i) => `<div class="row tv-row tv-slide${f.hidden ? ' is-hidden' : ''}">${tvSlideThumb(f.name, f.mtime)}<div class="t"><div>${esc(f.name)}</div><div class="sub">${f.hidden ? '<span class="se-where wait">hidden</span> ' : ''}${i + 1} of ${slides.length} · ${fmtBytes(f.size)}${f.scheduled ? ` · ${f.scheduled} TV Scheduler time${f.scheduled === 1 ? '' : 's'}` : ''}</div></div>
+        <button data-tvslidenow="${i}" title="Show this picture on the TV until midnight${f.hidden ? ' (it stays hidden from the slideshow)' : ''}">Show now</button>
+        <button data-tvslidehide="${i}" title="${f.hidden ? 'Put this picture back in the slideshow' : 'Leave this picture out of the slideshow — it stays in the list, and can still be shown'}">${f.hidden ? 'Unhide' : 'Hide'}</button>
+        <button data-tvslidedel="${i}" class="danger" title="${f.scheduled ? 'It has a TV Scheduler time — delete that time first' : 'Delete this picture from the slideshow'}">Delete</button></div>`).join('');
     const musics = t.musicFiles || [];
     const mrows = musics.map((f, i) => `<div class="row tv-row${f.name === t.slideMusic ? ' on' : ''}"><span class="tv-thumb tv-music">♪</span><div class="t"><div>${esc(f.name)}</div><div class="sub">${f.name === t.slideMusic ? '<span class="se-where pi">chosen</span> ' : ''}${fmtBytes(f.size)}</div></div>
         ${f.name === t.slideMusic ? '' : `<button data-tvmusicuse="${i}" title="The background music of the slideshow">Use</button>`}<button data-tvmusicdel="${i}" class="danger" title="Delete this music file from the Pi">Delete</button></div>`).join('');
@@ -3867,20 +3878,20 @@ function drawTv(t, box) {
     <div class="bk-part"><b>Slideshow</b> — the pictures in their own folder (${esc(t.slideFolder || '')}), one after another, again and again. The Pi starts straight into the slideshow every time it is switched on (no start screen).</div>
     <div class="set-row inline tv-add">
       <button id="tvAddSlides" class="primary" title="Choose pictures on this computer — several at once">Add pictures…</button>
-      <span class="sub">${slides.length ? `${slides.length} picture${slides.length === 1 ? '' : 's'}, in the order of their names (1, 2, … 10)` : 'No pictures yet'}</span>
+      <span class="sub">${slides.length ? `${slides.length} picture${slides.length === 1 ? '' : 's'}${hiddenN ? ` (${hiddenN} hidden)` : ''}, in the order of their names (1, 2, … 10)` : 'No pictures yet'}</span>
     </div>
     <div class="set-row tv-keep">Change the picture every <select id="tvSlideSecs">${opt([...SLIDE_PRESETS.map(s => [s, secsLabel(s)]), ['custom', 'Seconds of my own…']], secsOwn ? 'custom' : t.slideSecs)}</select>
       ${secsOwn ? `<span class="tv-keep-own"><input type="number" id="tvSlideSecsOwn" min="1" max="3600" step="1" value="${+t.slideSecs || 10}"> seconds <button id="tvSlideSecsSave"${tvSlideOwn && !SLIDE_PRESETS.includes(+t.slideSecs) ? '' : ' class="primary"'}>Save</button></span>` : ''}</div>
     <div class="set-row">Order <span class="seg yt-seg tv-orient">${[['name', 'By name'], ['shuffle', 'Shuffle']].map(([k, l]) => `<button data-tvslideorder="${k}"${(t.slideOrder || 'name') === k ? ' class="on"' : ''}>${l}</button>`).join('')}</span></div>
-    <div class="set-note">The pictures change without a black gap. JPG, PNG, WebP, BMP or GIF; a picture with the same name replaces the old one. Upright pictures fill a vertical TV (Screen › Vertical below).</div>
-    <details class="bk-list tv-list"${slides.length ? ' open' : ' hidden'}><summary>The slideshow’s pictures (${slides.length})</summary>${rows}</details>
+    <div class="set-note">The pictures change without a black gap. JPG, PNG, WebP, BMP or GIF; a picture with the same name replaces the old one. Upright pictures fill a vertical TV (Screen › Vertical below). <b>Show now</b> puts one picture on the TV until midnight, <b>Hide</b> leaves one out of the slideshow without deleting it, and a picture with a TV Scheduler time cannot be deleted until that time is deleted.</div>
+    <details class="bk-list tv-list"${slides.length ? ' open' : ' hidden'}><summary>The slideshow’s pictures (${slides.length}${hiddenN ? `, ${hiddenN} hidden` : ''})</summary>${rows}</details>
     <div class="bk-part"><b>Background music</b> — plays while the slideshow is on the TV (${esc(t.musicFolder || '')})</div>
     <label class="set-row">Music <select id="tvSlideMusic">${opt([['', musics.length ? 'None — no music' : 'None — add a music file'], ...musics.map(f => [f.name, f.name])], t.slideMusic || '')}</select></label>
     <div class="set-row inline tv-add">
       <button id="tvAddMusic" title="An MP3 (or M4A, OGG, FLAC, WAV) from this computer">Add music…</button>
       <label class="check"><input type="checkbox" id="tvSlideLoop"${t.slideLoop !== false ? ' checked' : ''}> Loop the music without a break</label>
     </div>
-    ${t.musicErr ? `<div class="tv-err">${esc(t.musicErr)}</div>` : ''}
+    ${t.musicErr ? `<div class="tv-err tv-problem"><b>The slideshow music has a problem.</b> ${esc(t.musicErr)}</div>` : ''}
     <div class="set-note">With <b>Loop</b>, the music starts again at once when it ends — the end joins the start without a pause (an MP3 made from a looping track loops seamlessly). Without it, the music plays once. Sound card, volume and mute: under <b>Sound</b> below.</div>
     <details class="bk-list tv-list"${musics.length ? '' : ' hidden'}><summary>Music files (${musics.length})</summary>${mrows}</details>`;
   } else if (yt) {
@@ -4153,9 +4164,12 @@ tvListen('click', async (e) => {
     loadTv(); return;
   }
   if (b.dataset.tvslideorder) { if (b.dataset.tvslideorder !== (TV.slideOrder || 'name')) tvSet({ slideOrder: b.dataset.tvslideorder }); return; }
+  if (b.dataset.tvslidenow !== undefined && sf('tvslidenow')) { await q('tvShow', { what: 'slide', name: sf('tvslidenow').name }); loadTv(); return; }
+  if (b.dataset.tvslidehide !== undefined && sf('tvslidehide')) { const x = sf('tvslidehide'); await q('tvSlideHide', { name: x.name, hidden: !x.hidden }); loadTv(); return; }
   if (b.dataset.tvslidedel !== undefined && sf('tvslidedel')) {
     const x = sf('tvslidedel');
-    if (!(await confirmBox({ message: `Delete “${x.name}” from the slideshow?`, ok: 'Delete', danger: true }))) return;
+    // a picture with a TV Scheduler time: the Pi says which time, and nothing is deleted
+    if (!x.scheduled && !(await confirmBox({ message: `Delete “${x.name}” from the slideshow?`, ok: 'Delete', danger: true }))) return;
     await q('tvSlideDelete', { name: x.name }); loadTv(); return;
   }
   if (b.dataset.tvmusicuse !== undefined && mf('tvmusicuse')) { tvSet({ slideMusic: mf('tvmusicuse').name }); return; }
@@ -4326,7 +4340,8 @@ function editTvTime(it) {
 }
 function renderTsEditor() {
   const it = tsItem; if (!it) return;
-  $('#tsShow').innerHTML = TS_SHOWS.map(([k, l]) => `<button data-show="${k}"${it.show === k ? ' class="on"' : ''}>${esc(l)}</button>`).join('');
+  // (no "Black screen" to choose any more — a TV time that already shows it keeps it, and the button stays while that time is edited)
+  $('#tsShow').innerHTML = TS_SHOWS.filter(([k]) => k !== 'black' || it.show === 'black').map(([k, l]) =>`<button data-show="${k}"${it.show === k ? ' class="on"' : ''}>${esc(l)}</button>`).join('');
   tsRenderMore();
   $('#tsRepeat').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.r === it.ui));
   $('#tsDateRow').hidden = it.ui !== 'date';

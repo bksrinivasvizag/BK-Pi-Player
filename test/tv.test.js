@@ -743,6 +743,80 @@ test('slideshow: its own folder, each picture N seconds, by name or shuffled, ba
   await e.app.stop();
 });
 
+test('slideshow: hide / show a picture, show one now, no deleting a picture that has a TV Scheduler time', async () => {
+  const e = await setup();
+  fs.mkdirSync(e.T.slideFolder, { recursive: true });
+  for (const n of ['1.png', '2.jpg', '10.jpg']) fs.writeFileSync(path.join(e.T.slideFolder, n), n.endsWith('png') ? PNG : JPG);
+  await e.H.tvSet({ enabled: true, mode: 'slideshow' });
+  const listed = () => fs.readFileSync(e.T.slideList, 'utf8').trim().split('\n').slice(1).map(l => path.basename(l));
+  const rows = async () => (await e.H.tv()).slides.map(s => [s.name, s.hidden, s.scheduled]);
+  assert.deepEqual(listed(), ['1.png', '2.jpg', '10.jpg']);
+
+  // Hide: out of the slideshow's list at once, still in its folder and in the page's list (marked), kept in the settings
+  const h = await e.H.tvSlideHide({ name: '2.jpg' });
+  assert.equal(h.ok, true, h.error); assert.match(h.msg, /hidden/);
+  assert.deepEqual(listed(), ['1.png', '10.jpg']);
+  assert.deepEqual(await rows(), [['1.png', false, 0], ['2.jpg', true, 0], ['10.jpg', false, 0]]);
+  assert.match(e.T.brief().name, /^2 pictures/);
+  assert.deepEqual(e.T.opts().slideHidden, ['2.jpg']);
+  assert.match((await e.H.tvSlideHide({ name: '2.jpg' })).msg, /already hidden/);
+  assert.match((await e.H.tvSlideHide({ name: 'nothing.jpg' })).error, /not found/);
+  assert.match((await e.H.tvSlideHide({ name: '../2.jpg', hidden: false })).msg, /in the slideshow again|already in the slideshow/);
+
+  // Previous / Pause: the screen's player goes back one picture, and its timer stops until Pause is pressed again
+  assert.equal((await e.H.tvShow({ what: 'prev' })).ok, true);
+  assert.equal(e.screen.prevs, 1);
+  assert.equal((await e.H.tvShow({ what: 'pause' })).ok, true);
+  assert.deepEqual([e.screen.paused, e.T.brief().paused], [true, true]);
+  assert.equal((await e.H.tvShow({ what: 'pause' })).ok, true);
+  assert.deepEqual([e.screen.paused, e.T.brief().paused], [false, undefined]);
+  await e.H.tvShow({ what: 'pause' });
+  await e.H.tvShow({ what: 'auto' });                                    // "Slideshow" plays it on again
+  assert.deepEqual([e.screen.paused, e.T.brief().paused], [false, undefined]);
+
+  // Show now: one picture on the TV until midnight — a hidden one too — then "Slideshow" brings the list back
+  const s = await e.H.tvShow({ what: 'slide', name: '2.jpg' });
+  assert.equal(s.ok, true, s.error);
+  assert.equal(e.screen.shown, path.join(e.T.slideFolder, '2.jpg'));
+  assert.deepEqual([e.T.brief().what, e.T.brief().held, e.T.brief().slide], ['image', true, true]);
+  assert.equal((await e.H.tvShow({ what: 'slide', name: 'nothing.jpg' })).ok, false);
+  assert.equal((await e.H.tvShow({ what: 'auto' })).ok, true);
+  assert.deepEqual([e.screen.shown, e.T.brief().what], [e.T.slideList, 'slides']);
+  await e.H.tvSet({ mode: 'pictures' });
+  assert.match((await e.H.tvShow({ what: 'slide', name: '2.jpg' })).error, /slideshow is not on the TV/);
+  await e.H.tvSet({ mode: 'slideshow' });
+  // a picture shown by hand that is deleted: the slideshow plays again
+  assert.equal((await e.H.tvShow({ what: 'slide', name: '10.jpg' })).ok, true);
+  assert.equal(e.shown(), '10.jpg');
+
+  // every picture hidden: the default screen says so; one shown again, the slideshow is back
+  for (const n of ['1.png', '2.jpg', '10.jpg']) await e.H.tvSlideHide({ name: n });
+  await e.H.tvShow({ what: 'auto' });
+  assert.match(e.T.brief().note, /Every slideshow picture is hidden/);
+  await e.H.tvSlideHide({ name: '1.png', hidden: false });
+  assert.equal(e.T.brief().what, 'slides');
+  assert.deepEqual(listed(), ['1.png']);
+  for (const n of ['2.jpg', '10.jpg']) await e.H.tvSlideHide({ name: n, hidden: false });
+
+  // a picture with a TV Scheduler time is not deleted — the error names the time; without the time it goes
+  const sch = await e.H.tvSchedSave({ from: '16:00', until: '17:00', show: 'picture', src: 'slide', file: '1.png', repeat: 'date', date: '2026-11-27' });
+  assert.equal(sch.ok, true, sch.error);
+  assert.deepEqual((await rows())[0], ['1.png', false, 1]);
+  const refused = await e.H.tvSlideDelete({ name: '1.png' });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /“1\.png” is in the TV Scheduler \(16:00–17:00, today only\)/);
+  assert.ok(fs.existsSync(path.join(e.T.slideFolder, '1.png')));
+  assert.equal((await e.H.tvSchedDelete({ id: e.T.schedItems()[0].id })).ok, true);
+  await e.H.tvSlideHide({ name: '2.jpg' });
+  await e.H.tvShow({ what: 'slide', name: '2.jpg' });
+  assert.equal((await e.H.tvSlideDelete({ name: '1.png' })).ok, true);
+  assert.equal((await e.H.tvSlideDelete({ name: '2.jpg' })).ok, true);
+  assert.deepEqual(e.T.opts().slideHidden, [], 'a deleted picture is not remembered as hidden');
+  assert.equal(e.app.cfg.get('tvHold'), null, 'the picture shown by hand is gone');
+  assert.deepEqual([e.T.brief().what, listed()], ['slides', ['10.jpg']]);
+  await e.app.stop();
+});
+
 test('slideshow after power-on: no start screen — the slideshow at once', async () => {
   const root = tmpDir();
   fs.mkdirSync(path.join(root, 'videos', 'TV', 'Slideshow'), { recursive: true });

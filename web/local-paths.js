@@ -40,6 +40,7 @@
       for (const [name, label] of Object.entries(labels)) {
         const row = document.createElement('label');
         row.className = 'set-row inline';
+        row.dataset.path = name;           // (the Slideshow screen lists only its own two: images and music)
         row.textContent = label;
         const input = document.createElement('input');
         input.type = 'text';

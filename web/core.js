@@ -315,8 +315,8 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---- are you sure? ----
-// the heading: the player's own title on the Video player page, "BK (Pi) Player" on Home, Settings and the TV modes
-function confirmBox({ message, detail = '', ok = 'OK', cancel = 'Cancel', danger = false, title = (typeof ROUTE !== 'undefined' && ROUTE === 'player' ? 'BK Video Player' : 'BK (Pi) Player') }) {
+// the heading: the app's name, "BK (Pi) Player", on every screen
+function confirmBox({ message, detail = '', ok = 'OK', cancel = 'Cancel', danger = false, title = 'BK (Pi) Player' }) {
   return new Promise((resolve) => {
     const m = $('#confirmModal');
     closeModal(m);

@@ -175,6 +175,26 @@ test('video+display / video: no audio player, no audio engines, /audio/ refused'
   }
 });
 
+test('Settings › the order of the sections is one list for the video page and the audio page, and both pages load the module that drags them', async () => {
+  const env = await make(ALL);
+  const p = env.port;
+  assert.deepEqual((await env.aq('settingsOrder')).order, []);
+  assert.equal((await env.aq('settingsOrderSet', { order: ['Storage', ' Theme ', 'Storage'] })).ok, true);       // arranged on the audio page …
+  assert.deepEqual((await env.q('settingsOrder')).order, ['Storage', 'Theme']);                                  // … the video page shows it too
+  assert.deepEqual(env.app.cfg.get('settingsOrder'), ['Storage', 'Theme']);
+  assert.equal(env.app.cfg.get('audio.settingsOrder'), undefined, 'stored once, not under audio.*');
+  assert.equal((await env.aq('settingsOrderSet', { order: 'no' })).ok, false);
+  assert.equal((await env.q('settingsOrderSet', { order: [] })).ok, true);                                        // reset on the video page: both are back to their own order
+  assert.deepEqual((await env.aq('settingsOrder')).order, []);
+  const mod = await request(p, 'GET', '/set-order.js');
+  assert.equal(mod.status, 200); assert.match(mod.text, /window\.SetOrder = /);
+  const audio = (await request(p, 'GET', '/audio/')).text, video = (await request(p, 'GET', '/')).text;
+  const at = (t, s) => t.indexOf(s);
+  assert.ok(at(audio, 'src="/set-order.js"') > 0 && at(audio, 'src="/set-order.js"') < at(audio, 'src="/audio/app.js"'), 'before the audio page own script');
+  assert.ok(at(video, 'src="/set-order.js"') > 0 && at(video, 'src="/set-order.js"') < at(video, 'src="/settings.js"'), 'before the video page Settings');
+  await env.app.stop();
+});
+
 test('the ytResolve / ytAdd / youtube handlers need the video player', async () => {
   const env = await make('audio+display');
   for (const n of ['ytResolve', 'ytAdd', 'youtube']) assert.match((await env.q(n, { text: 'https://youtu.be/abcdefghijk', rows: [] })).error, OFF, n);

@@ -285,6 +285,8 @@ class MpvScreen extends EventEmitter {
   }
   // the slideshow: the next picture now
   async next() { if (this.conn) await this.send(['playlist-next', 'force']).catch(() => {}); }
+  // … the picture before (the last one, from the first: the list loops)
+  async prev() { if (this.conn) await this.send(['playlist-prev', 'force']).catch(() => {}); }
   // the YouTube video's title (or the file's name)
   async title() { const t = await this.get('media-title'); return typeof t === 'string' ? t : ''; }
   // how the TV's player is doing (Settings › TV screen): the picture, the decoder, frames dropped, the cache, and
@@ -380,6 +382,7 @@ class MockScreen extends EventEmitter {
   // tests: the video played to its end
   finish() { this.emit('finished'); }
   async next() { this.nexts++; }
+  async prev() { this.prevs = (this.prevs || 0) + 1; }
   async title() { return this.shown && isUrl(this.shown) ? 'A YouTube video' : ''; }
   async stats() {
     if (!this.open) return null;

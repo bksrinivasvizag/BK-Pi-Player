@@ -112,7 +112,7 @@ See **[INSTALL.md](INSTALL.md)** for the step by step. On the Pi, once a release
 curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
-Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-video-player-pi-1.0.0.tar.gz`.
+Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.1.2.tar.gz`.
 Options: `--port 8081`, `--uninstall`. The audio player is part of the app (no second install, no second port). The
 installer also sets up Bluetooth sound (BlueALSA, a pairing agent) — it stays off until turned on in Settings › Bluetooth.
 
@@ -140,7 +140,7 @@ On the Pi: `bk-player link` · `status` · `logs` · `restart`.
 npm install
 npm run dev        # the player with a pretend screen: http://localhost:8081/?k=bkpi (key in .dev-data/config.json)
 npm test           # automated tests (pretend screen)
-node deploy/make-release.js   # dist/: bk-video-player-pi-<version>.tar.gz, install.sh, SHA256SUMS
+node deploy/make-release.js   # dist/: bk-pi-player-<version>.tar.gz, install.sh, SHA256SUMS
 ```
 
 With mpv installed on the PC, `node server/index.js --engine mpv` plays on a real screen there too (`BKP_TV_VO=gpu`

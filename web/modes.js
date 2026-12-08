@@ -58,8 +58,8 @@ window.addEventListener('hashchange', showRoute);
 function showName() {
   const n = ST.name || '', m = modeByRoute(ROUTE);
   const el = $('#tbName'); if (el) { el.hidden = !n; el.textContent = n; }
-  // each player its own title (the audio player's page says "BK Audio Player"); Home and the TV screen modes: BK (Pi) Player
-  const brand = ROUTE === 'player' ? 'BK Video Player' : 'BK (Pi) Player';
+  // the app's name on every screen of this page, the Video player's too (the audio player's own page says "BK Audio Player")
+  const brand = 'BK (Pi) Player';
   const bn = $('#tbBrand .brand-name'); if (bn) bn.textContent = brand;
   document.title = [n, ROUTE === 'player' ? '' : m ? m.label : '', brand].filter(Boolean).join(' — ');
 }

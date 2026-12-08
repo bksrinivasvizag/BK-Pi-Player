@@ -625,7 +625,8 @@ function editTvTime(it) {
 function renderTsEditor() {
   const it = tsItem; if (!it) return;
   // (the YouTube link only where this Pi has YouTube, or a time that already shows one)
-  $('#tsShow').innerHTML = TS_SHOWS.filter(([k]) => k !== 'youtube' || (ST.tvModes || []).includes('youtube') || it.show === 'youtube').map(([k, l]) => `<button type="button" data-show="${k}"${it.show === k ? ' class="on"' : ''}>${esc(l)}</button>`).join('');
+  // (no "Black screen" to choose any more — a TV time that already shows it keeps it, and the button stays while that time is edited)
+  $('#tsShow').innerHTML = TS_SHOWS.filter(([k]) => (k !== 'youtube' || (ST.tvModes || []).includes('youtube') || it.show === 'youtube') && (k !== 'black' || it.show === 'black')).map(([k, l]) => `<button type="button" data-show="${k}"${it.show === k ? ' class="on"' : ''}>${esc(l)}</button>`).join('');
   tsRenderMore();
   $$('#tsRepeat button').forEach(b => b.classList.toggle('on', b.dataset.r === it.ui));
   $('#tsDateRow').hidden = it.ui !== 'date';

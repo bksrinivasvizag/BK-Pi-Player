@@ -1,6 +1,7 @@
 .storage-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-flow: column;                 /* the tabs share the row, also when one is hidden (the Slideshow screen has no Library folders) */
+  grid-auto-columns: minmax(0, 1fr);
   gap: 4px;
   margin-bottom: 14px;
 }
@@ -12,5 +13,5 @@
 }
 #storageMenu [role="tabpanel"][hidden] { display: none; }
 @media (max-width: 600px) {
-  .storage-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .storage-tabs { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

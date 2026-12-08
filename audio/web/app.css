@@ -633,7 +633,7 @@ body.cue-off [data-act="cue"], body.cue-off #cueRow, body.cue-off .cue-only { di
 .media-filter i, .media-filter svg { width: 13px; height: 13px; }
 #app.hide-mediaFilter #mediaFilter, #app.hide-ytBtn #ytBtn { display: none !important; }
 .yt-btn i, .yt-btn svg { color: #ff3b30; }
-/* Add from YouTube: list of links (same window as BK Video Player) */
+/* Add from YouTube: list of links (same window as the Video player's) */
 .yt-dialog { width: 680px; }
 .yt-add-row { display: flex; gap: 8px; margin: 8px 0 10px; }
 .yt-add-row input { flex: 1; min-width: 0; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--input); color: var(--text);
@@ -1054,6 +1054,10 @@ button, .row, .splitter, .tw, .chk { touch-action: manipulation; }
 .tv-box .tv-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; }
 .tv-box .tv-row .tv-thumb { width: 72px; }
 .tv-box .tv-row .t { flex: 1; min-width: 0; }
+/* the slideshow's pictures: Show now, Hide, Delete — they wrap under the name on a narrow screen */
+.tv-box .tv-row.tv-slide { flex-wrap: wrap; }
+.tv-box .tv-row.tv-slide .t { flex: 1 1 150px; }
+.tv-box .tv-row.tv-slide.is-hidden .tv-thumb, .tv-box .tv-row.tv-slide.is-hidden .t > div:first-child { opacity: .55; }
 .tv-box .tv-row .t > div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tv-box .tv-list { max-height: 360px; overflow-y: auto; }
 /* a vertical TV: tall previews; fill / stretch shown as on the TV */

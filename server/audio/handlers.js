@@ -7,6 +7,7 @@ const { spawn } = require('child_process');
 const { clamp, coll, folderName, isInside, safeName, YT_WATCH } = require('./util');
 const { parseM3U, m3uText } = require('./playlists');
 const { TRANSITIONS, SPEEDS, QUALITIES } = require('./player');
+const SETORDER = require('../settings-order');
 
 function makeHandlers(ctx) {
   const { player: P, library: L, playlists: PL, youtube: Y, storage: ST, system: SYS, cfg } = ctx;
@@ -446,6 +447,9 @@ function makeHandlers(ctx) {
     system: async () => ({ ok: true, ...(await SYS.info()), playerName: cfg.get('playerName') || '', name: P.playerName() }),
     // the player's own name (Settings › This Pi) — '' : the Pi's network name again
     playerName: ({ name }) => { fresh(); const r = P.setPlayerName(name); P.toast(r.msg); return r; },
+    // Settings: the order of its sections, dragged by the user — one list for both pages, kept on the Pi (server/settings-order.js)
+    settingsOrder: () => SETORDER.get(cfg),
+    settingsOrderSet: ({ order }) => SETORDER.set(cfg, order),
     // the Pi's date and time (Settings › This Pi): check, and sync with internet time now
     clock: () => SYS.clock(),
     timeSync: async () => { fresh(); const r = await SYS.syncTime(); if (r.ok) { P.toast(r.msg); ctx.tv?.clockChanged(); } return r; },
@@ -475,6 +479,7 @@ function makeHandlers(ctx) {
     tv: () => ctx.tv.info(),
     tvStats: () => ctx.tv.stats(),
     tvSlideDelete: async ({ name }) => { fresh(); const r = await ctx.tv.removeSlide(name); if (r.ok) P.toast(r.msg); return r; },
+    tvSlideHide: async ({ name, hidden }) => { fresh(); const r = await ctx.tv.setSlideHidden(name, hidden !== false); if (r.ok) P.toast(r.msg); return r; },
     tvMusicDelete: async ({ name }) => { fresh(); const r = await ctx.tv.removeMusic(name); if (r.ok) P.toast(r.msg); return r; },
     tvSet: async (x) => { fresh(); const r = await ctx.tv.set(x || {}); if (r.ok && r.msg) P.toast(r.msg); return r; },
     // what: auto · default · blank · blanktoggle · image (name) — a choice lasts until midnight (or the next TV

@@ -2,7 +2,25 @@
    (Settings › TV screen is in tv.js, YouTube in youtube.js.) Most of it is the audio player's page, with videos instead of songs. */
 'use strict';
 let SET = {};        // the remote key and the links (made from the Pi's addresses)
-
+// Every screen's Settings lists only what that screen needs, most relevant first (the Slideshow's order: the screen, the pictures'
+// timing, the music, the times, then where the pictures come from and how to reach the Pi). Home lists everything.
+// "What this Pi does" is the first section on every screen (and on the audio player's page) until the user arranges them.
+// "Show all settings" (the note, last in the window) brings back the rest.
+const SS_SETTINGS = ['What this Pi does', 'Screen (HDMI)', 'Slideshow playback', 'Background music', 'Scheduler', 'Storage', 'Start screen',
+  'Phone, tablet and Companion', 'Network (the Pi\'s address)', 'This Pi'];
+// the same layout for the other TV screens: the screen, what is its own, the times and the storage, the start screen, the Pi itself
+const tvScope = (label, own) => ({ label, names: ['What this Pi does', 'Screen (HDMI)', ...own, 'Scheduler', 'Storage', 'Start screen',
+  'Phone, tablet and Companion', 'Network (the Pi\'s address)', 'This Pi'] });
+const SET_SCOPES = {
+  slideshow: { label: 'Slideshow', names: SS_SETTINGS },
+  pictures: tvScope('Pictures', ['Pictures']),
+  videos: tvScope('Videos (loop)', ['Videos (loop)']),
+  youtube: tvScope('YouTube link', ['YouTube']),
+  player: { label: 'Video player', names: ['What this Pi does', 'Display', 'Show / hide', 'Playback', 'YouTube', 'Screen (HDMI)', 'Scheduler', 'Storage',
+    'Phone, tablet and Companion', 'Network (the Pi\'s address)', 'This Pi', 'Keyboard shortcuts'] },
+};                       // (Home has none: everything is there)
+const onSlideshowScreen = () => { try { return ROUTE === 'slideshow'; } catch { return false; } };   // (ROUTE is made by modes.js, loaded later)
+const setScope = () => { try { return SET_SCOPES[ROUTE] || null; } catch { return null; } };
 // ---- Settings: each section folds open / closed with its arrow — one at a time, easier to read ----
 // (the sections are made here from the headings, so the window's markup stays plain)
 (function foldSettings() {
@@ -26,6 +44,39 @@ let SET = {};        // the remote key and the links (made from the Pi's address
     openSetSec(sec.classList.contains('open') ? null : sec.dataset.sec);
   });
 })();
+// Every section has a handle (⋮⋮) to drag it where the user wants it — on every screen; web/set-order.js (shared with the audio player's page)
+// keeps one order for both pages on the Pi. Until the user has arranged them, each screen's sections are in that screen's order, and only
+// the ones it needs are shown (SET_SCOPES).
+SetOrder.init({
+  modal: '#settingsModal', bar: '#setCtxBar', ask: (name, args) => q(name, args, true),
+  scope: setScope,
+  onChange: () => applyProfileUi(),      // ("Show all settings" / "Only the … settings": the Slideshow's Storage tabs follow)
+});
+// The Settings window can be moved by its title bar (as in the audio player): drag it where it is out of the way; double-click the bar to bring it
+// back to the middle. A phone shows it as a sheet from the bottom: not movable there.
+(function movableSettings() {
+  const d = $('#settingsModal .dialog'), hdr = d && d.querySelector('.dlg-hdr');
+  if (!hdr) return;
+  let ox = 0, oy = 0;                                    // how far it was moved from the middle
+  const put = (x, y) => {
+    const r = d.getBoundingClientRect(), bx = r.left - ox, by = r.top - oy;      // where it sits when not moved
+    ox = Math.min(Math.max(x, 120 - r.width - bx), innerWidth - 120 - bx);       // (the title bar stays inside the window)
+    oy = Math.min(Math.max(y, 4 - by), innerHeight - 44 - by);
+    d.style.translate = `${ox}px ${oy}px`;
+  };
+  const home = () => { ox = oy = 0; d.style.translate = ''; };
+  hdr.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button, select, input') || innerWidth <= 600) return;
+    e.preventDefault();
+    const sx = e.clientX - ox, sy = e.clientY - oy;
+    hdr.setPointerCapture(e.pointerId);
+    const move = (ev) => put(ev.clientX - sx, ev.clientY - sy);
+    const end = () => { hdr.removeEventListener('pointermove', move); hdr.removeEventListener('pointerup', end); hdr.removeEventListener('pointercancel', end); };
+    hdr.addEventListener('pointermove', move); hdr.addEventListener('pointerup', end); hdr.addEventListener('pointercancel', end);
+  });
+  hdr.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) home(); });
+  window.addEventListener('resize', () => { if (innerWidth <= 600) home(); else if (ox || oy) put(ox, oy); });
+})();
 // open one section (and close the others); null closes them all
 function openSetSec(name) {
   let opened = null;
@@ -38,9 +89,10 @@ function openSetSec(name) {
   if (opened) setTimeout(() => opened.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 30);
 }
 function openSettings(section = null) {
-  openSetSec(section);                 // opens with every section folded (or the one asked for)
+  SetOrder.reveal(section);            // (only what this screen needs — a section asked for by name is always there)
+  openSetSec(section);                // opens with every section folded (or the one asked for)
   openModal('#settingsModal');
-  loadStorage(); loadSystem(); loadNet(); loadWifi(); loadRegion(); loadTv(); openYtSettings(); loadProfile(); applyProfileUi();
+  loadStorage(); loadSystem(); loadNet(); loadWifi(); loadRegion(); loadTv(); openYtSettings(); loadProfile(); SetOrder.load(); applyProfileUi();
   renderLibFolders(); showRemote();
   if (typeof loadSchedSettings === 'function') loadSchedSettings();   // Settings › Playback and › Scheduler (sched.js)
   if (TV) renderTv();
@@ -807,15 +859,22 @@ $('#profLockBox').addEventListener('click', async (e) => {
 // what the profile switches off is hidden: nowhere does the video player / the YouTube link / the TV appear when it is off
 function applyProfileUi() {
   const v = feat('video'), d = feat('display'), y = feat('youtube');
-  const off = { 'TV screen — common': !(v || d), 'Start screen': !(v || d), 'YouTube': !y, 'Keyboard shortcuts': !v, 'Playback': !v, 'Scheduler': !(v || d) };
+  const off = { 'TV screen — common': !(v || d), 'Start screen': !(v || d), 'Screen (HDMI)': !(v || d), 'Slideshow playback': !(v || d), 'Background music': !(v || d), 'Pictures': !(v || d), 'Videos (loop)': !(v || d), 'YouTube': !y, 'Keyboard shortcuts': !v, 'Playback': !v, 'Scheduler': !(v || d) };
+  const ss = onSlideshowScreen() && !SetOrder.all();     // the Slideshow screen: only what the slideshow needs
   $('#storageLibrarySection').hidden = !v;
-  $$('#settingsModal .vsched-part').forEach(el => { el.hidden = !v; });      // (the video player's Scheduler; the TV Scheduler stays)
+  $$('#settingsModal .vsched-part').forEach(el => { el.hidden = !v || ss; });      // (the video player's Scheduler; the TV Scheduler stays)
   $$('#settingsModal .set-sec').forEach(s => s.classList.toggle('prof-off', !!off[s.dataset.sec]));
-  const sec = document.querySelector('#settingsModal .set-sec.open'); if (sec && sec.classList.contains('prof-off')) openSetSec(null);
+  SetOrder.apply();                   // the sections this screen needs (ctx-off), in the order kept on the Pi, the handles, and the note at the end
+  $('#settingsModal').classList.toggle('ss-ctx', ss);     // (CSS: Storage › Local save paths lists only the slideshow's two folders)
+  $('#tab-library').hidden = ss;                          // Storage: the video Library's folders are not the slideshow's
+  if (ss && $('#tab-library').getAttribute('aria-selected') === 'true') $('#tab-paths').click();
+  const sec = document.querySelector('#settingsModal .set-sec.open'); if (sec && (sec.classList.contains('prof-off') || sec.classList.contains('ctx-off'))) openSetSec(null);
   const yb = $('#ytBtn'); if (yb) yb.hidden = !y;
   $('#tvDot').hidden = !(v || d);
   if (typeof STO !== 'undefined' && STO && !$('#settingsModal').hidden) renderStorage();
 }
+// (the back button while Settings is open: another screen, another list)
+window.addEventListener('hashchange', () => setTimeout(() => { if (!$('#settingsModal').hidden) applyProfileUi(); }, 0));
 // a display mode chip: switched on / off for that profile (at least one stays on); the PIN when the section is locked
 async function toggleProfileMode(chip) {
   const pid = chip.dataset.pfor, id = chip.dataset.pmode;

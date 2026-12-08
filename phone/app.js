@@ -167,7 +167,7 @@
     if (st.lv !== undefined && st.lv !== seen.lv) { const first = seen.lv < 0; seen.lv = st.lv; if (!first && feat().video) libReload(); }
     renderNow(); renderModes(); clockBanner();
   }
-  const playerTitle = () => (st.name ? `${st.name} — ` : '') + 'BK Video Player';
+  const playerTitle = () => (st.name ? `${st.name} — ` : '') + 'BK (Pi) Player';
   const Q = () => st.q || {};
   const curItem = () => (Q().curId && queue.items.find((e) => e.id === Q().curId)) || null;
   const livePos = () => {
@@ -191,7 +191,7 @@
     if (t.slideshow && t.first) return `/api/tvimg?k=${KQ}&name=${encodeURIComponent(t.first)}&slide=1&v=${v}`;
     if (t.youtube) return ytPic(ytId(t.link));
     if (t.what === 'start' && !t.video) return `/api/tvimg?k=${KQ}&start=1&v=${v}`;
-    if (t.name && t.what !== 'blank' && t.what !== 'queue') return `/api/tvimg?k=${KQ}&name=${encodeURIComponent(t.name)}${t.video ? '&video=1' : '&prev=1'}&v=${v}`;
+    if (t.name && t.what !== 'blank' && t.what !== 'queue') return `/api/tvimg?k=${KQ}&name=${encodeURIComponent(t.name)}${t.video ? '&video=1' : t.slide ? '&slide=1' : '&prev=1'}&v=${v}`;   // (a slideshow picture shown by hand is in the slideshow's folder)
     return '';
   }
   function itemPic(it) {
@@ -645,8 +645,8 @@
     $('#modeView').hidden = !modeScreen();
     $('#modeBar').hidden = ROUTE === 'home' || noBar();
     $$('.mode-panel').forEach((p) => { p.hidden = !(modeScreen() && m && p.dataset.mode === m.id); });
-    // each player its own title: the Video player screen says "BK Video Player" (no song name in the tab); Home and the TV modes "BK (Pi) Player"
-    const br = $('.top .brand'); if (br) br.textContent = ROUTE === 'player' ? 'BK Video Player' : 'BK (Pi) Player';
+    // the app's name on every screen, the Video player's too (no song name in the tab of the Video player screen)
+    const br = $('.top .brand'); if (br) br.textContent = 'BK (Pi) Player';
     document.title = ROUTE === 'player' ? playerTitle() : m ? `${m.label} — BK (Pi) Player` : 'BK (Pi) Player';
     if (location.hash !== '#' + ROUTE) { try { history.replaceState(null, '', location.pathname + location.search + '#' + ROUTE); } catch {} }
     extDismissed = '';
@@ -889,15 +889,20 @@
     r('err').hidden = !err; r('err').textContent = err;
     setPic(r('pic'), pic);
     const mute = r('mute'); mute.textContent = isMuted() ? 'Sound on' : 'Mute'; mute.classList.toggle('on', isMuted()); mute.disabled = !!(t && t.on && live && t.sound === false);
-    const hold = tvInfo.hold || {};
-    if (m.id === 'pictures' || vids) {
-      const list = (vids ? tvInfo.videos : tvInfo.files) || [], chosen = hold.what === (vids ? 'video' : 'image') ? hold.name : '';
-      const sig = list.map((f) => f.name + f.mtime).join('|') + '|' + chosen;
+    // the pictures / videos of a mode, below its card: tap one to show it on the TV now (until midnight); the one on the TV now is marked
+    // (marked without drawing the tiles again: the slideshow moves on every few seconds)
+    const paintTiles = (list, tile, onTv) => {
+      const sig = list.map((f) => f.name + f.mtime + (f.hidden ? 'h' : '')).join('|');
       if (panelSig[m.id] !== sig) {
         panelSig[m.id] = sig;
-        r('list').innerHTML = list.map((f) => `<button type="button" class="tile${f.name === chosen ? ' chosen' : ''}" data-name="${esc(f.name)}" aria-label="Show ${esc(f.name)} on the TV">${thumb(`/api/tvimg?k=${KQ}&name=${encodeURIComponent(f.name)}${vids ? '&video=1' : '&prev=1'}&v=${f.mtime}`, vids ? 'video' : 'picture')}<span class="tname">${esc(f.name)}</span></button>`).join('');
+        r('list').innerHTML = list.map(tile).join('');
         r('listn').textContent = `(${list.length})`; r('listempty').hidden = !!list.length;
       }
+      r('list').querySelectorAll('.tile').forEach((b) => b.classList.toggle('chosen', !!onTv && b.dataset.name === onTv));
+    };
+    if (m.id === 'pictures' || vids) {
+      const onTv = live && ['today', 'image', 'default'].includes(t.what) && !!t.video === vids ? t.name : '';
+      paintTiles((vids ? tvInfo.videos : tvInfo.files) || [], (f) => `<button type="button" class="tile" data-name="${esc(f.name)}" aria-label="Show ${esc(f.name)} on the TV">${thumb(`/api/tvimg?k=${KQ}&name=${encodeURIComponent(f.name)}${vids ? '&video=1' : '&prev=1'}&v=${f.mtime}`, vids ? 'video' : 'picture')}<span class="tname">${esc(f.name)}</span></button>`, onTv);
     } else if (m.id === 'youtube') {
       const links = tvInfo.ytLinks || [];
       const sig = links.map((l) => l.link + '|' + l.title).join('~') + '|' + tvInfo.ytLink;
@@ -910,6 +915,8 @@
       const n = (tvInfo.slides || []).length;
       const next = p.querySelector('[data-tv="next"]'); next.disabled = !(live && t.slideshow);
       r('info').textContent = `${plural(n, 'picture')}${tvInfo.slideSecs ? ` · each for ${tvInfo.slideSecs} s` : ''} · ${tvInfo.slideOrder === 'shuffle' ? 'shuffled' : 'in order of the names'}${tvInfo.slideMusic ? ` · ♪ ${tvInfo.slideMusic}` : ''}. Pictures and music are added in the full page (Settings › TV screen).`;
+      paintTiles(tvInfo.slides || [], (f) => `<button type="button" class="tile${f.hidden ? ' dim' : ''}" data-name="${esc(f.name)}" aria-label="Show ${esc(f.name)} on the TV${f.hidden ? ' (hidden from the slideshow)' : ''}">${thumb(`/api/tvimg?k=${KQ}&name=${encodeURIComponent(f.name)}&slide=1&v=${f.mtime}`, 'picture')}<span class="tname">${esc(f.name)}</span></button>`,
+        live ? (t.slideshow ? t.first : t.slide ? t.name : '') : '');
     }
   }
   // whatever would put the mode on the TV asks first when something else is on it
@@ -923,7 +930,7 @@
     const b = e.target.closest('button'); const p = b && b.closest('.mode-panel'); if (!b || !p || b.disabled) return;
     const id = p.dataset.mode;
     if (b.dataset.tv) tvAct(id, { what: b.dataset.tv });
-    else if (b.dataset.name !== undefined) tvAct(id, { what: id === 'videos' ? 'video' : 'image', name: b.dataset.name });
+    else if (b.dataset.name !== undefined) tvAct(id, { what: id === 'videos' ? 'video' : id === 'slideshow' ? 'slide' : 'image', name: b.dataset.name });
     else if (b.dataset.link !== undefined) { const l = (tvInfo.ytLinks || [])[+b.dataset.link]; if (l) tvAct('youtube', { what: 'link', name: l.link }); }
   });
   // YouTube: a link pasted on this phone plays on the TV

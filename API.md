@@ -105,10 +105,16 @@ The state's `q.fav` says whether the playing item is a favourite; `q.hv` changes
 **Pendrives and NAS:** `storage` · `driveEject {path}` · `nasDiscover` · `nasShares` · `nasAdd` · `nasRemove {id}` · `nasRetry {id}`
 
 **TV screen:** `tv` (all its settings and lists) · `tvSet {…}` (`enabled`, `mode`, `port`, `fit`, `rotate`, `sound`,
-`volume`, `mute`, `ytLink`, `ytQuality`, slideshow and start screen settings) · `tvShow {what, name}` · `tvDefault {name}` ·
-`tvDelete {name}` · `tvVideoDefault {name}` · `tvVideoDelete {name}` · `tvSlideDelete {name}` · `tvMusicDelete {name}` ·
+`volume`, `mute`, `ytLink`, `ytQuality`, slideshow and start screen settings) · `tvShow {what, name}` (`what`: `auto`, `default`,
+`blank`, `next`, `image`, `video`, `link`, and `slide` — one of the slideshow's pictures, a hidden one too, until midnight) ·
+`tvDefault {name}` · `tvDelete {name}` · `tvVideoDefault {name}` · `tvVideoDelete {name}` · `tvSlideDelete {name}` (refused while
+a TV Scheduler time shows that picture) · `tvSlideHide {name, hidden}` (`hidden` defaults to true; a hidden picture stays in the
+folder but is left out of the slideshow) · `tvMusicDelete {name}` ·
 `tvStart` · `tvStats`
 
 **This Pi:** `system` · `clock` · `timeSync` · `timeSet {now}` · `wifi` · `wifiScan` · `wifiConnect` · `wifiForget` ·
 `wifiUp` · `wifiRadio` · `region` · `regionSet` · `net` · `netSet` · `netKeep` · `updateCheck` · `updateInstall` ·
 `remoteKey {key | newKey}` · `qr {text}` · `restartPlayer` · `reboot` · `shutdown`
+
+**Settings, the order of its sections (dragged by its handles on every screen of the video player's page and on the audio player's page — one list for both, the same on every device):** `settingsOrder` →
+`{order: [section names]}` · `settingsOrderSet {order}` (a list of names, at most 40; `[]` is each page's own order again). Both pages answer them (the audio player's as `/audio/api/q/settingsOrder…`); the list is one shared config key. A page keeps the names it does not have in the list, so the other page's arrangement is not lost.

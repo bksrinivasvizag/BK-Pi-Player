@@ -161,7 +161,12 @@
         <button type="button" class="chip" data-tv="mute" data-r="mute">Mute</button>
       </div>
       <p class="hint">A choice lasts until midnight; then the picture of the day shows again.</p>
-      <details class="links" data-r="listbox"><summary>Choose a picture to show <span class="muted" data-r="listn"></span></summary><div class="grid" data-r="list"></div><div class="empty" data-r="listempty" hidden>No pictures on the Pi yet.</div></details>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Pictures <span class="muted" data-r="listn"></span></h2></div>
+      <p class="hint pics-hint">Tap a picture to show it on the TV now.</p>
+      <div class="grid pics" data-r="list"></div>
+      <div class="empty" data-r="listempty" hidden>No pictures on the Pi yet.</div>
     </div>
   </section>
 
@@ -177,7 +182,12 @@
         <button type="button" class="chip" data-tv="mute" data-r="mute">Mute</button>
       </div>
       <p class="hint">A choice lasts until midnight; then the video of the day plays again (in a loop).</p>
-      <details class="links" data-r="listbox"><summary>Choose a video to play <span class="muted" data-r="listn"></span></summary><div class="grid" data-r="list"></div><div class="empty" data-r="listempty" hidden>No videos on the Pi yet.</div></details>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Videos <span class="muted" data-r="listn"></span></h2></div>
+      <p class="hint pics-hint">Tap a video to play it on the TV now (in a loop).</p>
+      <div class="grid pics" data-r="list"></div>
+      <div class="empty" data-r="listempty" hidden>No videos on the Pi yet.</div>
     </div>
   </section>
 
@@ -208,10 +218,15 @@
       <div class="tv-btns">
         <button type="button" class="chip" data-tv="auto">Slideshow</button>
         <button type="button" class="chip" data-tv="next">Next picture</button>
-        <button type="button" class="chip" data-tv="blank">Black screen</button>
         <button type="button" class="chip" data-tv="mute" data-r="mute">Mute</button>
       </div>
       <p class="hint" data-r="info"></p>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Pictures <span class="muted" data-r="listn"></span></h2></div>
+      <p class="hint pics-hint">Tap a picture to show it on the TV now.</p>
+      <div class="grid pics" data-r="list"></div>
+      <div class="empty" data-r="listempty" hidden>No slideshow pictures on the Pi yet. Add them in the full page.</div>
     </div>
   </section>
 

@@ -65,6 +65,31 @@ test('user-visible names: BK (Pi) Player (internal ids stay)', () => {
   for (const f of ['deploy/install.sh', 'deploy/bk-video-player.service', 'deploy/bk-helper', 'server/app.js']) assert.doesNotMatch(read(f), /BK Video Player \(PI\)/, f);
 });
 
+// The release file is called bk-pi-player-<version>.tar.gz. The installer, the in-app update and the helper accept the old
+// name too (bk-video-player-pi-…), so a release made before the rename still installs and updates.
+test('release file name: bk-pi-player-<version>.tar.gz, and the old name is still accepted by the installer, the update check and the helper', () => {
+  const pkg = JSON.parse(read('package.json'));
+  assert.equal(pkg.name, 'bk-pi-player');
+  assert.match(read('deploy/make-release.js'), /const TOP = 'bk-pi-player'/);
+  assert.match(read('deploy/make-release.js'), /\$\{TOP\}-\$\{pkg\.version\}\.tar\.gz/);
+  const newName = `bk-pi-player-${pkg.version}.tar.gz`, oldName = `bk-video-player-pi-${pkg.version}.tar.gz`;
+  // the installer: the file picked from the release's SHA256SUMS
+  const inst = read('deploy/install.sh').match(/grep -E '(\^\(bk-pi-player\|bk-video-player-pi\)[^']*\.tar\\\.gz\$)'/);
+  assert.ok(inst, 'the installer picks the archive with a grep -E pattern');
+  const instRe = new RegExp(inst[1]);
+  assert.ok(instRe.test(newName) && instRe.test(oldName));
+  assert.ok(!instRe.test('bk-audio-player-1.0.0.tar.gz') && !instRe.test('install.sh'));
+  // the helper: the file the app may ask it to install (a fixed folder, a strict name)
+  const hel = read('deploy/bk-helper').match(/RE_UPD="\^\$\{UPDATES\}\/\(([^)]+)\)-\[0-9A-Za-z\.-\]\+/);
+  assert.ok(hel, 'the helper checks the update file name');
+  assert.deepEqual(hel[1].split('|').sort(), ['bk-pi-player', 'bk-video-player-pi']);
+  // the in-app update check: the release asset
+  const sysSrc = read('server/system.js').match(/find\(a => \/(\^\(bk-pi-player\|bk-video-player-pi\)-\.\*\\\.tar\\\.gz\$)\/\.test/);
+  assert.ok(sysSrc, 'the update check looks for the new and the old file name');
+  const re = new RegExp(sysSrc[1].replace(/\\\./g, '\\.'));
+  assert.ok(re.test(newName) && re.test(oldName) && !re.test('install.sh'));
+});
+
 // A typo in the installer's package list ("\n" written instead of a line break) made apt look for a package called "n"
 // on the first real install. Every word of the apt-get line must look like an option or a Debian package name.
 test('the installer\'s apt-get package list has only real-looking package names', () => {

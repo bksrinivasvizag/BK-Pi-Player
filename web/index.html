@@ -315,8 +315,9 @@
   <!-- Settings -->
   <div class="modal" id="settingsModal" hidden>
     <div class="dialog settings-dialog" role="dialog" aria-modal="true" aria-label="Settings">
-      <div class="dlg-hdr"><span>Settings</span><button class="icon-btn" data-close title="Close (Esc)" aria-label="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-hdr" title="Drag to move"><span>Settings<span class="drag-hint">drag to move</span></span><button class="icon-btn" data-close title="Close (Esc)" aria-label="Close"><i data-icon="x"></i></button></div>
       <div class="dlg-body">
+        <div id="setCtxBar" class="set-ctx" hidden></div>
         <h4>What this Pi does</h4>
         <div class="set-note flush">Choose which parts of BK (Pi) Player run on this Pi. Only what is on shows on the Home screen and in Settings.</div>
         <div id="profileBox" class="prof-cards" role="radiogroup" aria-label="What this Pi does"><div class="sub">Reading…</div></div>
@@ -334,6 +335,22 @@
         <h4>Start screen</h4>
         <div class="set-note flush">Shown on the TV only when the Pi is switched on, for the time chosen — meanwhile the Pi gets the internet and sets its date and time, so the picture, video or YouTube link that follows is the right one. It is not shown again when a TV is plugged in later.</div>
         <div id="tvStartBox" class="bk-box tv-box"><div class="sub">Reading…</div></div>
+
+        <h4>Screen (HDMI)</h4>
+        <div class="set-note flush">The HDMI port, the picture size, horizontal or vertical, the sound card and the volume of the TV — the same for every TV mode.</div>
+        <div id="tvScreenSetBox" class="bk-box tv-box"><div class="sub">Reading…</div></div>
+
+        <h4>Slideshow playback</h4>
+        <div id="tvSlidePlayBox" class="bk-box tv-box"><div class="sub">Reading…</div></div>
+
+        <h4>Background music</h4>
+        <div id="tvSlideMusicBox" class="bk-box tv-box"><div class="sub">Reading…</div></div>
+
+        <h4>Pictures</h4>
+        <div id="tvPicSetBox" class="bk-box tv-box"><div class="sub">Reading…</div></div>
+
+        <h4>Videos (loop)</h4>
+        <div id="tvVidSetBox" class="bk-box tv-box"><div class="sub">Reading…</div></div>
 
         <h4>Display</h4>
         <label class="set-row">Interface size
@@ -683,6 +700,7 @@
 <script src="/split.js"></script>
 <script src="/youtube.js"></script>
 <script src="/tv.js"></script>
+<script src="/set-order.js"></script>
 <script src="/settings.js"></script>
 <script src="/display.js"></script>
 <script src="/sched.js"></script>

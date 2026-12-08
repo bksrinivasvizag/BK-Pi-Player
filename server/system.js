@@ -253,11 +253,11 @@ class System {
   }
   // ---- updates: the newest release of the public downloads repository (tag v1.2.3 or pi-v1.2.3) ----
   async checkUpdate() {
-    const res = await this.fetch(`https://api.github.com/repos/${this.repo()}/releases/latest`, { headers: { 'User-Agent': 'bk-video-player-pi', Accept: 'application/vnd.github+json' } });
+    const res = await this.fetch(`https://api.github.com/repos/${this.repo()}/releases/latest`, { headers: { 'User-Agent': 'bk-pi-player', Accept: 'application/vnd.github+json' } });
     if (!res.ok) throw new Error(res.status === 404 ? 'No Pi releases have been published yet' : `GitHub answered ${res.status}`);
     const j = await res.json();
     const latest = String(j.tag_name || '').replace(/^(pi-)?v/i, '');
-    const asset = (j.assets || []).find(a => /^bk-video-player-pi-.*\.tar\.gz$/.test(a.name));
+    const asset = (j.assets || []).find(a => /^(bk-pi-player|bk-video-player-pi)-.*\.tar\.gz$/.test(a.name));      // (the old file name: a release made before the rename)
     const sums = (j.assets || []).find(a => /^SHA256SUMS$/i.test(a.name));
     this.update = { checked: Date.now(), latest, available: !!asset && newer(latest, this.version), notes: String(j.body || '').slice(0, 2000), asset, sums };
     return this.update;
@@ -267,11 +267,11 @@ class System {
     const u = this.update;
     if (!u.available) return { ok: true, msg: `Version ${this.version} is the newest` };
     if (!u.sums) throw new Error('The release has no SHA256SUMS file — not installed');
-    const sums = await (await this.fetch(u.sums.browser_download_url, { headers: { 'User-Agent': 'bk-video-player-pi' } })).text();
+    const sums = await (await this.fetch(u.sums.browser_download_url, { headers: { 'User-Agent': 'bk-pi-player' } })).text();
     const line = sums.split(/\r?\n/).find(l => l.trim().split(/\s+/).pop() === u.asset.name);
     const want = line && line.trim().split(/\s+/)[0].toLowerCase();
     if (!want) throw new Error('The release does not list a checksum for the download — not installed');
-    const res = await this.fetch(u.asset.browser_download_url, { headers: { 'User-Agent': 'bk-video-player-pi' } });
+    const res = await this.fetch(u.asset.browser_download_url, { headers: { 'User-Agent': 'bk-pi-player' } });
     if (!res.ok) throw new Error(`Download failed (${res.status})`);
     const buf = Buffer.from(await res.arrayBuffer());
     if (crypto.createHash('sha256').update(buf).digest('hex') !== want) throw new Error('The download was damaged (checksum mismatch) — not installed');

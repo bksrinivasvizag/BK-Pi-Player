@@ -6,6 +6,7 @@ const path = require('path');
 const media = require('./media');
 const { coll, folderName, isInside, parseYouTube, ytWatch, liveLinkOf, channelLabel } = require('./util');
 const Profiles = require('./profiles');
+const SETORDER = require('./settings-order');
 
 // Settings › What this Pi does: what the profile switches off is refused here (the pages also hide it)
 const VIDEO_ONLY = ['play', 'pause', 'seek', 'speed', 'option', 'useQueue', 'queue', 'add', 'addFolder', 'youtube', 'remove', 'move', 'clear', 'setStart', 'queueExport',
@@ -350,6 +351,10 @@ function makeHandlers(ctx) {
       V.emit('change');
       return { ok: true, name: playerName(), msg: V.lastToast };
     },
+    // Settings (the page): the order of its sections, dragged by the user — kept on the Pi, the same on every device and on the
+    // audio player's page too (server/settings-order.js)
+    settingsOrder: () => SETORDER.get(cfg),
+    settingsOrderSet: ({ order }) => SETORDER.set(cfg, order),
     clock: () => SYS.clock(),
     timeSync: async () => { fresh(); const r = await SYS.syncTime(); if (r.ok) { V.toast(r.msg); tv.clockChanged(); } return r; },
     timeSet: async ({ now }) => { fresh(); const r = await SYS.setTime(now); if (r.ok) { V.toast(r.msg); tv.clockChanged(); V.emit('change'); } return r; },
@@ -368,6 +373,7 @@ function makeHandlers(ctx) {
       return { ok: true, msg: 'Updating from the NAS in the background — the TV keeps showing' };
     },
     tvSlideDelete: async ({ name }) => { fresh(); const r = await tv.removeSlide(name); if (r.ok) V.toast(r.msg); return r; },
+    tvSlideHide: async ({ name, hidden }) => { fresh(); const r = await tv.setSlideHidden(name, hidden !== false); if (r.ok) V.toast(r.msg); return r; },
     tvMusicDelete: async ({ name }) => { fresh(); const r = await tv.removeMusic(name); if (r.ok) V.toast(r.msg); return r; },
     // the TV Scheduler: the TV's own plans by time (shared with the audio page — tv.js keeps them)
     tvSchedules: () => tv.schedList(),

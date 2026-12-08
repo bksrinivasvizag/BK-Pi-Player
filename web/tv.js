@@ -2,7 +2,7 @@
    plus the fifth choice: Play from the queue (the video player). */
 'use strict';
 // ---- Settings › TV screen: a picture by the date on the Pi's HDMI port ----
-let TV = null, tvSeen = '', tvUpDate = '', tvTextDraft = null, tvPickOpen = false, tvKeepOwn = false;
+let TV = null, tvSeen = '', tvUpDate = '', tvTextDraft = null, tvKeepOwn = false;
 let tvSecsOwn = false, tvVidDaySel = 0, tvUpKind = '', tvYtDraft = null, tvSlideOwn = false;
 const KEEP_PRESETS = [0, 7, 30, 90, 365];
 const START_PRESETS = [30, 60, 120, 300];
@@ -46,10 +46,11 @@ function renderTv() {
   const t = TV; if (!t) return;
   // typing in a box while the TV changes: the box keeps the typing place
   const a0 = document.activeElement;
-  const typing = a0 && ['tvStartText', 'tvYtLink', 'tvStartSecsOwn', 'tvKeepDays', 'tvSlideSecsOwn'].includes(a0.id) ? { id: a0.id, value: a0.value, s: a0.selectionStart, e: a0.selectionEnd } : null;
+  const typing = a0 && ['tvStartText', 'tvYtLink', 'tvStartSecsOwn', 'tvKeepDays', 'tvKeepDaysV', 'tvSlideSecsOwn'].includes(a0.id) ? { id: a0.id, value: a0.value, s: a0.selectionStart, e: a0.selectionEnd } : null;
   if (!$('#settingsModal').hidden) {
     drawTvStart(t, $('#tvStartBox'));                               // Settings › Start screen
     tvStartSection(t.enabled);
+    drawTvSlideSettings(t);                                         // Settings › Screen (HDMI), Slideshow playback, Background music
   }
   if (modeScreen()) drawTv(t, $('#modeBox'), ROUTE);              // the mode's own screen (Pictures, Videos, YouTube link, Slideshow)
   // the Video player's screen has the same Screen panel (the screen settings are no longer in Settings)
@@ -60,6 +61,9 @@ function renderTv() {
   if (a) { a.value = typing.value; a.focus(); try { a.setSelectionRange(typing.s, typing.e); } catch {} }
 }
 function drawTv(t, box, view = 'common') {
+  if (view === 'slideshow') return drawSlideshow(t, box);          // its own screen: the TV panel and the Pictures panel
+  if (view === 'pictures' || view === 'videos') return drawMedia(t, box, view);   // the same two panels, with a strip of days
+  box.closest('.mode-card')?.classList.remove('ss-card');
   const n = t.now || {}, files = t.files || [], videos = t.videos || [];
   // enabled: the switch at the top; the tabs choose what the TV shows (one is always chosen)
   const common = view === 'common', queueMode = false;
@@ -92,31 +96,20 @@ function drawTv(t, box, view = 'common') {
   const slides = t.slides || [];
   const what = { start: `Start screen${n.left ? ` (${n.left} s more)` : ''}`, today: `Today’s ${kind}`,
     default: vids && n.video ? `The default video${n.held ? ' (until midnight)' : n.note ? ` — ${n.note}` : ''}` : n.held ? 'The default screen (until midnight)' : n.note ? `The default screen — ${n.note}` : 'The default screen',
-    image: `A chosen ${kind} (until midnight)`, blank: 'Black screen (until midnight)',
+    image: sl ? 'A chosen slideshow picture (until midnight)' : `A chosen ${kind} (until midnight)`, blank: 'Black screen (until midnight)',
     youtube: n.opening ? 'Opening the YouTube link…' : 'The YouTube link', slides: 'The slideshow',
     none: `The default screen, without a default picture${n.note ? ` — ${n.note}` : ''}` }[n.what] || '';
   const slideOf = (name) => slides.find(f => f.name === name);
-  const nowThumb = n.slideshow && n.first ? tvSlideThumb(n.first, (slideOf(n.first) || {}).mtime, 'big') : n.youtube ? tvYtThumb(n.link, 'big') : n.video && n.name ? tvVidThumb(n.name, (vidOf(n.name) || {}).mtime, 'big') : (n.shown || n.error) && n.name && fileOf(n.name) ? tvThumb(n.name, fileOf(n.name).mtime, 'big') : tvThumb('', 0, 'big');
+  const nowThumb = n.slideshow && n.first ? tvSlideThumb(n.first, (slideOf(n.first) || {}).mtime, 'big') : n.slide && n.name ? tvSlideThumb(n.name, (slideOf(n.name) || {}).mtime, 'big') : n.youtube ? tvYtThumb(n.link, 'big') : n.video && n.name ? tvVidThumb(n.name, (vidOf(n.name) || {}).mtime, 'big') : (n.shown || n.error) && n.name && fileOf(n.name) ? tvThumb(n.name, fileOf(n.name).mtime, 'big') : tvThumb('', 0, 'big');
   const holdKind = !t.hold ? 'auto' : t.hold.what === 'image' || t.hold.what === 'video' ? 'custom' : t.hold.what;
   const seg = (vids ? [['auto', 'Video of the day'], ['default', 'Default video'], ['blank', 'Black screen'], ['custom', 'Custom video…']]
     : yt ? [['auto', 'The YouTube link'], ['default', 'Default picture'], ['blank', 'Black screen']]
-    : sl ? [['auto', 'Slideshow'], ['default', 'Default picture'], ['blank', 'Black screen'], ['next', 'Next picture ›']]
+    : sl ? [['auto', 'Slideshow'], ['default', 'Default picture'], ['next', 'Next picture ›']]       // (no black screen in the slideshow)
     : [['auto', 'Picture of the day'], ['default', 'Default picture'], ['blank', 'Black screen'], ['custom', 'Custom picture…']])
     .map(([k, l]) => `<button data-tvshow="${k}"${holdKind === k ? ' class="on"' : ''}>${esc(l)}</button>`).join('');
   // the sound (videos, YouTube): mute at hand; muted by itself while the player uses the same sound card
   const soundLine = vids || yt || sl || queueMode ? `<div class="set-row inline tv-sound-now"><button id="tvMute" class="${t.mute ? 'on' : ''}" title="${t.mute ? 'Muted — click for sound' : 'Click to mute the TV’s sound'}">${t.mute ? '🔇 Muted' : '🔊 Sound on'}</button>
         <span class="sub">${t.sound === 'off' ? 'No sound (Sound card: no sound)' : n.autoMuted ? `<span class="tv-auto">${esc(n.soundNote || 'Muted while the music plays on the same sound card')}</span>` : n.soundNote ? esc(n.soundNote) : t.mute ? '' : `Volume ${t.volume}%`}</span></div>` : '';
-  const pick = !tvPickOpen || yt || sl ? '' : vids ? `
-    <div class="tv-pick">
-      <div class="sub">Click a video to play it on the TV (in a loop) until midnight — or add one from this computer.</div>
-      <div class="tv-days tv-pick-grid">${videos.map((f, i) => `<button class="tv-day${t.hold && t.hold.what === 'video' && t.hold.name === f.name ? ' today' : ''}" data-tvvid="${i}" title="Play “${esc(f.name)}” until midnight">${tvVidThumb(f.name, f.mtime)}<span class="tv-dn">${esc(f.name)}</span></button>`).join('') || '<div class="sub">No videos on the Pi yet.</div>'}</div>
-      <div class="set-row inline"><button id="tvAddCustomV" class="primary">Add a video from this computer…</button><button id="tvPickClose">Close</button></div>
-    </div>` : `
-    <div class="tv-pick">
-      <div class="sub">Click a picture to show it on the TV until midnight — or add one from this computer.</div>
-      <div class="tv-days tv-pick-grid">${files.map((f, i) => `<button class="tv-day${t.hold && t.hold.what === 'image' && t.hold.name === f.name ? ' today' : ''}" data-tvimg="${i}" title="Show “${esc(f.name)}” until midnight">${tvThumb(f.name, f.mtime)}<span class="tv-dn">${esc(f.name)}</span></button>`).join('') || '<div class="sub">No pictures on the Pi yet.</div>'}</div>
-      <div class="set-row inline"><button id="tvAddCustom" class="primary">Add a picture from this computer…</button><button id="tvPickClose">Close</button></div>
-    </div>`;
   const nowBlock = `
     <div class="tv-now">
       ${nowThumb}
@@ -124,15 +117,14 @@ function drawTv(t, box, view = 'common') {
         <div class="sub">Now on the TV</div>
         <div><b>${esc(what)}</b></div>
         ${n.name ? `<div class="sub">${esc(n.name)}${n.video ? ' · plays in a loop' : ''}</div>` : ''}
-        ${n.error ? `<div class="tv-err">${esc(n.error)}</div>` : ''}
+        ${n.error ? `<div class="tv-err tv-problem"><b>The TV player has a problem.</b> ${esc(n.error)} <span class="sub">It tries again by itself.</span></div>` : ''}
         ${ST.clockWait && !yt && !sl ? `<div class="set-row inline"><button id="tvClockSet" class="primary" title="No internet: set the Pi’s clock to the time of this computer / phone (${esc(devTime())})">Set the Pi’s clock to this device’s time</button></div>` : ''}
         <div class="seg yt-seg tv-seg">${seg}</div>
         ${n.slideshow && n.music ? `<div class="sub">♪ ${esc(n.music)}${t.slideLoop ? ' · again and again' : ''}</div>` : ''}
         <div class="sub">A choice here lasts until midnight; then ${yt ? 'the YouTube link plays' : sl ? 'the slideshow plays' : `the ${kind} of the day ${vids ? 'plays' : 'shows'}`} again.</div>
         ${soundLine}
       </div>
-    </div>
-    ${pick}`;
+    </div>`;
   const notHere = `<div class="tv-now"><div class="t"><div><b>The TV is not in ${esc(modeName)} mode right now</b></div><div class="sub">${t.enabled ? 'You can still prepare everything here.' : 'The TV screen is off.'}</div><div class="set-row inline"><button class="primary" data-tvmode="${view}">Switch the TV to ${esc(modeName)}</button></div></div></div>`;
 
   // ---- the screen (both kinds)
@@ -146,10 +138,6 @@ function drawTv(t, box, view = 'common') {
       .map(([r, l, tip]) => `<button data-tvrot="${r}" title="${esc(tip)}"${+t.rotate === r ? ' class="on"' : ''}>${esc(l)}</button>`).join('')}</span></div>
     ${vertical ? `<div class="set-note">“Top on the right / left” is where the top of the picture shows on the screen. Turn the TV on its side, then choose the one where the picture stands upright. Videos and pictures made upright (1080 × 1920) fill a vertical TV.</div>` : ''}`;
 
-  // ---- the pictures
-  const keepOwn = tvKeepOwn || !KEEP_PRESETS.includes(+t.keepDays);     // a number of days of one's own
-  const keepRow = `<div class="set-row tv-keep">Remove ${vids ? 'videos for one date' : 'pictures'} of past days <select id="tvKeep">${opt([[0, 'Never — keep them all'], [7, 'After 7 days'], [30, 'After 30 days'], [90, 'After 90 days'], [365, 'After a year'], ['custom', 'After … days (choose)']], keepOwn ? 'custom' : t.keepDays)}</select>
-      ${keepOwn ? `<span class="tv-keep-own">after <input type="number" id="tvKeepDays" min="1" max="3650" step="1" value="${+t.keepDays || 60}"> days <button id="tvKeepSave"${tvKeepOwn && !KEEP_PRESETS.includes(+t.keepDays) ? '' : ' class="primary"'}>Save</button></span>` : ''}</div>`;
   // ---- the sound of videos and YouTube: the card, mute, the volume
   let soundBlock = '';
   if (common) {
@@ -166,36 +154,6 @@ function drawTv(t, box, view = 'common') {
   }
   let lib = '';
   if (common) {
-  } else if (sl) {
-    // ---- the slideshow: its own folder of pictures, the time each, the order, its background music
-    const secsOwn = tvSlideOwn || !SLIDE_PRESETS.includes(+t.slideSecs);
-    const secsLabel = (s) => (s < 60 ? `${s} second${s === 1 ? '' : 's'}` : s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s / 60} minute${s > 60 ? 's' : ''}`);
-    const rows = slides.map((f, i) => `<div class="row tv-row">${tvSlideThumb(f.name, f.mtime)}<div class="t"><div>${esc(f.name)}</div><div class="sub">${i + 1} of ${slides.length} · ${fmtBytes(f.size)}</div></div>
-        <button data-tvat="slide:${i}" title="Show this picture on the TV at a set time (TV Scheduler)">${icon('clock')} Show at a time…</button><button data-tvslidedel="${i}" class="danger" title="Delete this picture from the slideshow">Delete</button></div>`).join('');
-    const musics = t.musicFiles || [];
-    const mrows = musics.map((f, i) => `<div class="row tv-row${f.name === t.slideMusic ? ' on' : ''}"><span class="tv-thumb tv-music">♪</span><div class="t"><div>${esc(f.name)}</div><div class="sub">${f.name === t.slideMusic ? '<span class="se-where pi">chosen</span> ' : ''}${fmtBytes(f.size)}</div></div>
-        ${f.name === t.slideMusic ? '' : `<button data-tvmusicuse="${i}" title="The background music of the slideshow">Use</button>`}<button data-tvmusicdel="${i}" class="danger" title="Delete this music file from the Pi">Delete</button></div>`).join('');
-    lib = `
-    <div class="bk-part"><b>Slideshow</b> — the pictures in their own folder (${esc(t.slideFolder || '')}), one after another, again and again. The Pi starts straight into the slideshow every time it is switched on (no start screen).</div>
-    <div class="set-row inline tv-add">
-      <button id="tvAddSlides" class="primary" title="Choose pictures on this computer — several at once">Add pictures…</button>
-      <span class="sub">${slides.length ? `${slides.length} picture${slides.length === 1 ? '' : 's'}, in the order of their names (1, 2, … 10)` : 'No pictures yet'}</span>
-    </div>
-    ${tvNasBox('slides', t)}
-    <div class="set-row tv-keep">Change the picture every <select id="tvSlideSecs">${opt([...SLIDE_PRESETS.map(s => [s, secsLabel(s)]), ['custom', 'Seconds of my own…']], secsOwn ? 'custom' : t.slideSecs)}</select>
-      ${secsOwn ? `<span class="tv-keep-own"><input type="number" id="tvSlideSecsOwn" min="1" max="3600" step="1" value="${+t.slideSecs || 10}"> seconds <button id="tvSlideSecsSave"${tvSlideOwn && !SLIDE_PRESETS.includes(+t.slideSecs) ? '' : ' class="primary"'}>Save</button></span>` : ''}</div>
-    <div class="set-row">Order <span class="seg yt-seg tv-orient">${[['name', 'By name'], ['shuffle', 'Shuffle']].map(([k, l]) => `<button data-tvslideorder="${k}"${(t.slideOrder || 'name') === k ? ' class="on"' : ''}>${l}</button>`).join('')}</span></div>
-    <div class="set-note">The pictures change without a black gap. JPG, PNG, WebP, BMP or GIF; a picture with the same name replaces the old one. Upright pictures fill a vertical TV (Screen › Vertical below).</div>
-    <details class="bk-list tv-list"${slides.length ? ' open' : ' hidden'}><summary>The slideshow’s pictures (${slides.length})</summary>${rows}</details>
-    <div class="bk-part"><b>Background music</b> — plays while the slideshow is on the TV (${esc(t.musicFolder || '')})</div>
-    <label class="set-row">Music <select id="tvSlideMusic">${opt([['', musics.length ? 'None — no music' : 'None — add a music file'], ...musics.map(f => [f.name, f.name])], t.slideMusic || '')}</select></label>
-    <div class="set-row inline tv-add">
-      <button id="tvAddMusic" title="An MP3 (or M4A, OGG, FLAC, WAV) from this computer">Add music…</button>
-      <label class="check"><input type="checkbox" id="tvSlideLoop"${t.slideLoop !== false ? ' checked' : ''}> Loop the music without a break</label>
-    </div>
-    ${t.musicErr ? `<div class="tv-err">${esc(t.musicErr)}</div>` : ''}
-    <div class="set-note">With <b>Loop</b>, the music starts again at once when it ends — the end joins the start without a pause (an MP3 made from a looping track loops seamlessly). Without it, the music plays once. Sound card, volume and mute: under <b>Sound</b> below.</div>
-    <details class="bk-list tv-list"${musics.length ? '' : ' hidden'}><summary>Music files (${musics.length})</summary>${mrows}</details>`;
   } else if (yt) {
     // ---- the YouTube link: a video (in a loop), a live stream, a playlist
     const links = (t.ytLinks || []).map((l, i) => `<div class="row tv-row${l.link === t.ytLink ? ' on' : ''}">${tvYtThumb(l.link)}<div class="t"><div>${esc(l.title || (/playlist/.test(l.link) ? 'YouTube playlist' : 'YouTube video'))}</div><div class="sub">${l.link === t.ytLink ? '<span class="se-where pi">on the TV</span> ' : ''}${esc(l.link.replace(/^https:\/\/(www\.)?/, ''))}</div></div>
@@ -212,69 +170,6 @@ function drawTv(t, box, view = 'common') {
     <label class="set-row">Quality <select id="tvYtQuality">${opt([[1080, 'Up to 1080p (Full HD)'], [720, 'Up to 720p — for a slower internet'], [480, 'Up to 480p — for a slow internet']], t.ytQuality)}</select></label>
     <div class="set-note">Links like <b>youtube.com/watch?v=…</b>, youtu.be/…, a live stream, a playlist (youtube.com/playlist?list=…), or a channel’s live page (<b>youtube.com/@channel/live</b> — whatever it streams live). Needs the internet; the Pi gets the video with the same free tool as YouTube songs. If the internet goes away or a live stream ends, the TV shows the default screen and tries again by itself.</div>
     <details class="bk-list tv-list"${links ? ' open' : ' hidden'}><summary>Links played on the TV (${(t.ytLinks || []).length})</summary>${links}</details>`;
-  } else if (!vids) {
-    const days = t.days.map((d, i) => {
-      const f = d.name ? fileOf(d.name) : null;
-      return `<button class="tv-day${i === 0 ? ' today' : ''}" data-tvday="${d.date}" title="${esc(f ? `${tvDay(d.date, true)}: ${d.name} — click to change it` : `${tvDay(d.date, true)}: no picture yet (${def ? 'the default picture shows' : 'black screen'}) — click to add one`)}">
-        <span class="tv-dl">${i === 0 ? 'Today' : esc(tvDay(d.date))}</span>
-        ${f ? tvThumb(f.name, f.mtime) : def ? tvThumb(def.name, def.mtime, 'dim') : tvThumb('')}
-        <span class="tv-dn">${f ? esc(f.name) : def ? 'default picture' : 'black'}</span></button>`;
-    }).join('');
-    const rows = files.map((f, i) => {
-      const k = f.isDefault ? '<span class="se-where pi">default picture</span>'
-        : f.date ? (f.date === t.today ? '<span class="se-where pi">today</span> ' : f.date < t.today ? '<span class="se-where yt">past day</span> ' : '') + esc(tvDay(f.date, true))
-        : '<span class="se-where wait">custom picture</span> shown when chosen (Custom picture…)';
-      return `<div class="row tv-row">${tvThumb(f.name, f.mtime)}<div class="t"><div>${esc(f.name)}</div><div class="sub">${k} · ${fmtBytes(f.size)}</div></div>
-        <button data-tvimg="${i}" title="Show this picture on the TV until midnight">Show</button><button data-tvat="img:${i}" title="Show this picture on the TV at a set time (TV Scheduler)">${icon('clock')} Show at a time…</button>${f.isDefault ? '' : `<button data-tvdef="${i}" title="Show this picture on days without their own picture">Default</button>`}<button data-tvdel="${i}" class="danger" title="Delete this picture from the Pi">Delete</button></div>`;
-    }).join('');
-    lib = `
-    <div class="bk-part"><b>Pictures</b> — kept on the Pi’s SD card (${esc(t.folder)})</div>
-    <div class="set-row inline tv-add">
-      <input type="date" id="tvDate" class="bk-time" value="${esc(tvUpDate && /^\d{4}-/.test(tvUpDate) ? tvUpDate : t.today)}">
-      <button id="tvAddDay" class="primary" title="Choose a picture on this computer for the date on the left">Add a picture for this day…</button>
-      <button id="tvAddDef" title="The picture for days without their own picture">Set the default picture…</button>
-      <button id="tvAddMany" title="Pictures already named after their date, e.g. 27-11-2026.jpg — several at once">Add pictures named by date…</button>
-    </div>
-    <div class="set-note">Names like <b>27-11-2026.jpg</b>, 27-11-26.jpg or 2026-11-27.jpg (JPG, PNG, WebP, BMP or GIF). A new picture for a day replaces that day’s picture. The default picture is <b>image.jpg</b> (or the one you choose).</div>
-    ${tvNasBox('pictures', t)}
-    <div class="sub tv-h">The next two weeks — click a day to add or change its picture</div>
-    <div class="tv-days">${days}</div>
-    <div class="set-row tv-def">Default picture: ${def ? `<b>${esc(def.name)}</b>` : '<span class="sub">none yet — days without their own picture show a black screen</span>'}</div>
-    <details class="bk-list tv-list"${files.length ? '' : ' hidden'}><summary>All pictures on the Pi (${t.count})</summary>${rows}</details>
-    ${keepRow}`;
-  } else {
-    // ---- the videos: day 1 … 31 of every month
-    const todayDay = +String(t.today || '').slice(8, 10);
-    const vdays = (t.videoDays || []).map((d) => {
-      const f = d.name ? vidOf(d.name) : null;
-      return `<button class="tv-day${d.day === todayDay ? ' today' : ''}" data-tvvday="${d.day}" title="${esc(f ? `Day ${d.day} of every month: ${d.name} — click to change it` : `Day ${d.day}: no video yet (${dvid ? 'the default video plays' : 'nothing plays'}) — click to add one`)}">
-        <span class="tv-dl">${d.day === todayDay ? 'Today · ' : ''}Day ${d.day}</span>
-        ${f ? tvVidThumb(f.name, f.mtime) : dvid ? tvVidThumb(dvid.name, dvid.mtime, 'dim') : tvThumb('')}
-        <span class="tv-dn">${f ? esc(f.name) : dvid ? 'default video' : '—'}</span></button>`;
-    }).join('');
-    const vrows = videos.map((f, i) => {
-      const k = f.isDefault ? '<span class="se-where pi">default video</span>'
-        : f.date ? (f.date === t.today ? '<span class="se-where pi">today</span> ' : f.date < t.today ? '<span class="se-where yt">past day</span> ' : '') + `${esc(tvDay(f.date, true))} only`
-        : f.day ? `${f.day === todayDay ? '<span class="se-where pi">today</span> ' : ''}day ${f.day} of every month`
-        : '<span class="se-where wait">custom video</span> played when chosen (Custom video…)';
-      return `<div class="row tv-row">${tvVidThumb(f.name, f.mtime)}<div class="t"><div>${esc(f.name)}</div><div class="sub">${k} · ${fmtBytes(f.size)}</div></div>
-        <button data-tvvid="${i}" title="Play this video on the TV until midnight">Play</button><button data-tvat="vid:${i}" title="Show this video on the TV at a set time (TV Scheduler)">${icon('clock')} Show at a time…</button>${f.isDefault ? '' : `<button data-tvvdef="${i}" title="Play this video on days without their own video">Default</button>`}<button data-tvvdel="${i}" class="danger" title="Delete this video from the Pi">Delete</button></div>`;
-    }).join('');
-    lib = `
-    <div class="bk-part"><b>Videos</b> — kept on the Pi’s SD card (${esc(t.videoFolder || '')}), each played in a loop without a break</div>
-    <div class="set-row inline tv-add">
-      <select id="tvVidDay" class="bk-time">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}"${i + 1 === (tvVidDaySel || todayDay) ? ' selected' : ''}>Day ${i + 1}</option>`).join('')}</select>
-      <button id="tvAddVidDay" class="primary" title="Choose a video on this computer for this day of every month">Add the video for this day…</button>
-      <button id="tvAddVidDef" title="The video for days without their own video">Set the default video…</button>
-      <button id="tvAddVidMany" title="Videos already named after their day, e.g. 1.mp4 … 31.mp4 — several at once">Add videos named by day…</button>
-    </div>
-    <div class="set-note">Names like <b>1.mp4 … 31.mp4</b> (that day of every month; also “27 Murli.mp4”). A video named after a full date, like 27-11-2026.mp4, plays on that day only — before the one for the day. Days without a video play the default video (<b>video.mp4</b> or the one you choose). MP4, MOV, MKV or WebM; a new video for a day replaces that day’s video.</div>
-    ${tvNasBox('videos', t)}
-    <div class="sub tv-h">Day 1 to 31 of every month — click a day to add or change its video${t.videoToday ? ` · today: <b>${esc(t.videoToday)}</b>` : ''}</div>
-    <div class="tv-days tv-vdays">${vdays}</div>
-    <div class="set-row tv-def">Default video: ${dvid ? `<b>${esc(dvid.name)}</b>` : '<span class="sub">none yet — days without their own video show the default screen</span>'}</div>
-    <details class="bk-list tv-list"${videos.length ? '' : ' hidden'}><summary>All videos on the Pi (${t.videoCount || 0})</summary>${vrows}</details>
-    ${keepRow}`;
   }
   // the YouTube link first (it is short); the pictures / videos after the settings
   // (the start screen has its own section: Settings › Start screen)
@@ -283,6 +178,219 @@ function drawTv(t, box, view = 'common') {
     return;
   }
   box.innerHTML = tvScreenPanel(t) + (typeof tsCard === 'function' ? tsCard(view) : '') + (here ? nowBlock : notHere) + lib;
+}
+// ================= the Slideshow's own screen: the TV panel and the Pictures panel (as on the BK Pi Slideshow page) =================
+// Everything that is a setting is in Settings: Screen (HDMI), Slideshow playback and Background music (drawTvSlideSettings).
+const tvOpt = (list, v) => list.map(([k, l]) => `<option value="${esc(k)}"${String(k) === String(v) ? ' selected' : ''}>${esc(l)}</option>`).join('');
+// the TV's sound at hand: mute, and the volume (or why it is muted)
+const ssSoundLine = (t, n) => `<div class="ss-line"><button type="button" id="tvMute" class="chip${t.mute ? ' on' : ''}" title="${t.mute ? 'Muted — click for sound' : 'Click to mute the TV’s sound'}">${t.mute ? '🔇 Muted' : '🔊 Sound on'}</button>
+      <span class="sub">${t.sound === 'off' ? 'No sound (Sound card: no sound)' : n.autoMuted ? `<span class="tv-auto">${esc(n.soundNote || 'Muted while the music plays on the same sound card')}</span>` : n.soundNote ? esc(n.soundNote) : t.mute ? '' : `Volume ${t.volume}%`}</span></div>`;
+const ssImg = (name, mtime) => `<img src="/api/tvimg?k=${encodeURIComponent(KEY)}&name=${encodeURIComponent(name)}&slide=1&v=${Math.round(mtime || 0)}" alt="" loading="lazy">`;
+function drawSlideshow(t, box) {
+  const n = t.now || {}, slides = t.slides || [];
+  const here = t.enabled && t.mode === 'slideshow';
+  const hiddenN = slides.filter(f => f.hidden).length;
+  const vertical = +t.rotate === 90 || +t.rotate === 270;
+  box.classList.remove('portrait', 'fill', 'stretch');
+  box.closest('.mode-card')?.classList.add('ss-card');
+  const slideAt = (name) => slides.find(f => f.name === name);
+  const shown = n.slideshow ? n.first : n.slide ? n.name : '';
+  const hu = n.held ? ` (until ${n.holdUntil || 'midnight'})` : '';
+  const title = { slides: n.paused ? 'The slideshow — paused' : 'The slideshow', image: n.sched ? 'The scheduled picture' : `A chosen slideshow picture${hu}`,
+    blank: `Black screen${hu}`, default: n.held ? `The default screen${hu}` : n.note ? `The default screen — ${n.note}` : 'The default screen',
+    none: `The default screen${n.note ? ` — ${n.note}` : ''}`, start: `Start screen${n.left ? ` (${n.left} s more)` : ''}` }[n.what] || '';
+  const live = here && n.slideshow && n.shown;
+  const chips = [['auto', 'Slideshow', n.what === 'slides'], ['prev', '‹ Previous'], ['pause', n.paused ? 'Play' : 'Pause'], ['next', 'Next ›']]
+    .map(([k, l, on]) => `<button type="button" class="chip${on ? ' on' : ''}" data-tvshow="${k}"${k !== 'auto' && !live ? ' disabled' : ''}>${esc(l)}</button>`).join('');
+  const soundLine = ssSoundLine(t, n);
+  const problems = (n.error ? `<div class="tv-err tv-problem"><b>The TV player has a problem.</b> ${esc(n.error)} <span class="sub">It tries again by itself.</span></div>` : '')
+    + (t.musicErr ? `<div class="tv-err tv-problem"><b>The slideshow music has a problem.</b> ${esc(t.musicErr)}</div>` : '');
+  const sched = typeof tsCard === 'function' ? tsCard('slideshow') : '';
+  const tvBody = here ? `
+      <div class="ss-frame${vertical ? ' vertical' : ''}" style="--sizing:${t.fit === 'fill' ? 'cover' : t.fit === 'stretch' ? 'fill' : 'contain'}">${shown ? ssImg(shown, (slideAt(shown) || {}).mtime) : `<span>${esc(n.note || 'Waiting for playback')}</span>`}</div>
+      <div class="sub ss-label">Now on the TV</div>
+      <div class="ss-title">${esc(title)}</div>
+      ${n.name ? `<div class="sub">${esc(n.name)}</div>` : ''}
+      ${problems}
+      <div class="ss-chips">${chips}</div>
+      ${soundLine}
+      ${n.slideshow && n.music ? `<div class="sub ss-line">♪ ${esc(n.music)}${t.slideLoop ? ' · again and again' : ''}</div>` : ''}
+      ${sched}
+      <p class="ss-hint">A choice here lasts until ${esc(n.choiceUntil || 'midnight')}, then the slideshow plays again.</p>`
+    : `<div class="ss-title">The TV is not in Slideshow mode right now</div>
+      <div class="sub">${t.enabled ? 'You can still prepare everything here.' : 'The TV screen is off.'}</div>
+      <div class="ss-line"><button type="button" class="primary" data-tvmode="slideshow">Switch the TV to Slideshow</button></div>${sched}`;
+  const rows = slides.map((f, i) => `<div class="ss-row${f.hidden ? ' is-hidden' : ''}"><span class="ss-thumb">${ssImg(f.name, f.mtime)}</span>
+      <div class="t"><div class="name">${esc(f.name)}</div><div class="sub">${f.hidden ? '<span class="se-where wait">hidden</span> ' : ''}${i + 1} of ${slides.length}${f.scheduled ? ` · ${f.scheduled} TV Scheduler time${f.scheduled === 1 ? '' : 's'}` : ''}</div></div>
+      <div class="ss-btns">
+        <button type="button" data-tvslidenow="${i}" title="Show this picture on the TV until midnight${f.hidden ? ' (it stays hidden from the slideshow)' : ''}">Show<span class="more"> now</span></button>
+        <button type="button" data-tvat="slide:${i}" title="Show this picture on the TV at a set time (TV Scheduler)">Schedule</button>
+        <button type="button" data-tvslidehide="${i}" title="${f.hidden ? 'Put this picture back in the slideshow' : 'Leave this picture out of the slideshow — it stays in the list, and can still be shown'}">${f.hidden ? 'Unhide' : 'Hide'}</button>
+        <button type="button" data-tvslidedel="${i}" class="danger" title="${f.scheduled ? 'It has a TV Scheduler time — delete that time first' : 'Delete this picture from the slideshow'}">Delete</button></div></div>`).join('');
+  const hasNas = !!(t.nasPull || {}).slides;
+  box.innerHTML = `<div class="ss-layout">
+    <section class="ss-panel ss-tv" aria-label="Now on the TV"><div class="ss-hdr"><span>TV screen</span></div><div class="ss-body">${tvBody}</div></section>
+    <section class="ss-panel" aria-label="Pictures"><div class="ss-hdr"><span>Pictures (${slides.length})</span><span class="grow"></span>
+      ${hasNas ? '<button type="button" class="text-btn" id="tvSsNas" data-kind="slides" title="Copy what is new in the NAS folder now (the folder is chosen below)">Update from NAS…</button>' : ''}
+      <button type="button" class="text-btn" id="tvAddSlides" title="Choose pictures on this computer — several at once">+ Add pictures</button></div>
+      ${hasNas ? `<details class="ss-nas"${ssNasOpen ? ' open' : ''}><summary>${icon('folderOpen')}<b>From the NAS</b>${tvNasShort((t.nasPull || {}).slides)}<i class="chev" aria-hidden="true">${svg('chev')}</i></summary>${tvNasBox('slides', t, true)}</details>` : ''}
+      <div class="ss-list">${rows || '<div class="ss-empty">No pictures yet. Add pictures to start playback.</div>'}</div>
+      <div class="ss-note"><div class="sub">${slides.length - hiddenN} in the slideshow${hiddenN ? ` · ${hiddenN} hidden` : ''} · ${t.slideOrder === 'shuffle' ? 'shuffled' : 'in the order of their names (1, 2, … 10)'}</div>
+        <div class="sub">JPG, PNG, WebP, BMP or GIF. A picture with the same name replaces its previous copy. Sized for the TV (1920 × 1080) they upload and change faster.</div>
+        <div class="sub"><b>Show now</b> puts one picture on the TV until midnight · <b>Hide</b> leaves one out of the slideshow without deleting it · a picture with a TV Scheduler time cannot be deleted until that time is deleted. The time each picture shows, the order and the music are in <b>Settings</b>.</div></div>
+    </section></div>`;
+}
+// ================= Pictures and Videos (loop): the same two panels as the Slideshow — the TV panel, and the list with a strip of days =================
+// What is a setting (the default, a picture for a date, removing old ones, the file names) is in Settings › Pictures / Videos (loop) (mediaSettingsHtml).
+const mediaImg = (f, vid) => `<img src="/api/tvimg?k=${encodeURIComponent(KEY)}&name=${encodeURIComponent(f.name)}&${vid ? 'video=1' : 'prev=1'}&v=${Math.round(f.mtime || 0)}" alt="" loading="lazy">`;
+function drawMedia(t, box, view) {
+  const vids = view === 'videos', word = vids ? 'video' : 'picture', modeName = vids ? 'Videos (loop)' : 'Pictures';
+  const n = t.now || {}, items = (vids ? t.videos : t.files) || [];
+  const here = t.enabled && t.mode === view;
+  const vertical = +t.rotate === 90 || +t.rotate === 270;
+  box.classList.remove('portrait', 'fill', 'stretch');
+  box.closest('.mode-card')?.classList.add('ss-card');
+  const itemOf = (name) => items.find(f => f.name === name);
+  const def = itemOf(vids ? t.defaultVideoFile : t.defaultFile);
+  const todayDay = +String(t.today || '').slice(8, 10);
+  const shown = vids ? (n.video && n.name ? n.name : '') : ((n.shown || n.error) && n.name ? n.name : '');
+  const hu = n.held ? ` (until ${n.holdUntil || 'midnight'})` : '';
+  const title = { start: `Start screen${n.left ? ` (${n.left} s more)` : ''}`, today: `Today’s ${word}`,
+    default: vids && n.video ? `The default video${n.held ? hu : n.note ? ` — ${n.note}` : ''}` : n.held ? `The default screen${hu}` : n.note ? `The default screen — ${n.note}` : 'The default screen',
+    image: n.sched ? `The scheduled ${word}` : `A chosen ${word}${hu}`, blank: `Black screen${hu}`,
+    none: `The default screen${n.note ? ` — ${n.note}` : ''}` }[n.what] || '';
+  const holdKind = !t.hold ? 'auto' : t.hold.what === 'image' || t.hold.what === 'video' ? 'custom' : t.hold.what;
+  const chips = (vids ? [['auto', 'Video of the day'], ['default', 'Default video'], ['blank', 'Black screen']] : [['auto', 'Picture of the day'], ['default', 'Default picture'], ['blank', 'Black screen']])
+    .map(([k, l]) => `<button type="button" class="chip${holdKind === k ? ' on' : ''}" data-tvshow="${k}">${esc(l)}</button>`).join('')
+    + `<button type="button" class="chip${holdKind === 'custom' ? ' on' : ''}" id="${vids ? 'tvAddCustomV' : 'tvAddCustom'}" title="Choose a ${word} on this computer — it shows on the TV until midnight">Other ${word}…</button>`;
+  const problems = n.error ? `<div class="tv-err tv-problem"><b>The TV player has a problem.</b> ${esc(n.error)} <span class="sub">It tries again by itself.</span></div>` : '';
+  const clock = ST.clockWait ? `<div class="ss-line"><button type="button" id="tvClockSet" class="primary" title="No internet: set the Pi’s clock to the time of this computer / phone (${esc(devTime())})">Set the Pi’s clock to this device’s time</button></div>` : '';
+  const sched = typeof tsCard === 'function' ? tsCard(view) : '';
+  const tvBody = here ? `
+      <div class="ss-frame${vertical ? ' vertical' : ''}" style="--sizing:${t.fit === 'fill' ? 'cover' : t.fit === 'stretch' ? 'fill' : 'contain'}">${shown && itemOf(shown) ? mediaImg(itemOf(shown), vids) : `<span>${esc(n.note || 'Waiting for playback')}</span>`}</div>
+      <div class="sub ss-label">Now on the TV</div>
+      <div class="ss-title">${esc(title)}</div>
+      ${n.name ? `<div class="sub">${esc(n.name)}${n.video ? ' · plays in a loop' : ''}</div>` : ''}
+      ${problems}${clock}
+      <div class="ss-chips">${chips}</div>
+      ${vids ? ssSoundLine(t, n) : ''}
+      ${sched}
+      <p class="ss-hint">A choice here lasts until ${esc(n.choiceUntil || 'midnight')}, then the ${word} of the day ${vids ? 'plays' : 'shows'} again.</p>`
+    : `<div class="ss-title">The TV is not in ${esc(modeName)} mode right now</div>
+      <div class="sub">${t.enabled ? 'You can still prepare everything here.' : 'The TV screen is off.'}</div>
+      <div class="ss-line"><button type="button" class="primary" data-tvmode="${view}">Switch the TV to ${esc(modeName)}</button></div>${clock}${sched}`;
+  // the strip: the next two weeks (a picture for each date) / day 1 to 31 of every month (a video for each day) — a click adds or changes that day's
+  const strip = vids ? (t.videoDays || []).map((d) => {
+    const f = d.name ? itemOf(d.name) : null;
+    return `<button type="button" class="tv-day${d.day === todayDay ? ' today' : ''}" data-tvvday="${d.day}" title="${esc(f ? `Day ${d.day} of every month: ${d.name} — click to change it` : `Day ${d.day}: no video yet (${def ? 'the default video plays' : 'nothing plays'}) — click to add one`)}">
+        <span class="tv-dl">${d.day === todayDay ? 'Today · ' : ''}Day ${d.day}</span>
+        ${f ? tvVidThumb(f.name, f.mtime) : def ? tvVidThumb(def.name, def.mtime, 'dim') : tvThumb('')}
+        <span class="tv-dn">${f ? esc(f.name) : def ? 'default video' : '—'}</span></button>`;
+  }).join('') : (t.days || []).map((d, i) => {
+    const f = d.name ? itemOf(d.name) : null;
+    return `<button type="button" class="tv-day${i === 0 ? ' today' : ''}" data-tvday="${d.date}" title="${esc(f ? `${tvDay(d.date, true)}: ${d.name} — click to change it` : `${tvDay(d.date, true)}: no picture yet (${def ? 'the default picture shows' : 'black screen'}) — click to add one`)}">
+        <span class="tv-dl">${i === 0 ? 'Today' : esc(tvDay(d.date))}</span>
+        ${f ? tvThumb(f.name, f.mtime) : def ? tvThumb(def.name, def.mtime, 'dim') : tvThumb('')}
+        <span class="tv-dn">${f ? esc(f.name) : def ? 'default picture' : 'black'}</span></button>`;
+  }).join('');
+  const show = vids ? 'tvvid' : 'tvimg', mkDef = vids ? 'tvvdef' : 'tvdef', del = vids ? 'tvvdel' : 'tvdel';
+  const rows = items.map((f, i) => {
+    const k = f.isDefault ? `<span class="se-where pi">default ${word}</span>`
+      : f.date ? (f.date === t.today ? '<span class="se-where pi">today</span> ' : f.date < t.today ? '<span class="se-where yt">past day</span> ' : '') + esc(tvDay(f.date, true)) + (vids ? ' only' : '')
+      : f.day ? `${f.day === todayDay ? '<span class="se-where pi">today</span> ' : ''}day ${f.day} of every month`
+      : `<span class="se-where wait">custom ${word}</span>`;
+    return `<div class="ss-row"><span class="ss-thumb">${mediaImg(f, vids)}</span>
+      <div class="t"><div class="name">${esc(f.name)}</div><div class="sub">${k} · ${fmtBytes(f.size)}</div></div>
+      <div class="ss-btns">
+        <button type="button" data-${show}="${i}" title="${vids ? 'Play this video on the TV (in a loop) until midnight' : 'Show this picture on the TV until midnight'}">Show<span class="more"> now</span></button>
+        <button type="button" data-tvat="${vids ? 'vid' : 'img'}:${i}" title="Show this ${word} on the TV at a set time (TV Scheduler)">Schedule</button>
+        ${f.isDefault ? '' : `<button type="button" data-${mkDef}="${i}" title="Use this ${word} on days without their own ${word}">Default</button>`}
+        <button type="button" data-${del}="${i}" class="danger" title="Delete this ${word} from the Pi">Delete</button></div></div>`;
+  }).join('');
+  const nasKind = vids ? 'videos' : 'pictures', hasNas = !!(t.nasPull || {})[nasKind];
+  box.innerHTML = `<div class="ss-layout">
+    <section class="ss-panel ss-tv" aria-label="Now on the TV"><div class="ss-hdr"><span>TV screen</span></div><div class="ss-body">${tvBody}</div></section>
+    <section class="ss-panel" aria-label="${vids ? 'Videos' : 'Pictures'}"><div class="ss-hdr"><span>${vids ? 'Videos' : 'Pictures'} (${items.length})</span><span class="grow"></span>
+      ${hasNas ? `<button type="button" class="text-btn" id="tvSsNas" data-kind="${nasKind}" title="Copy what is new in the NAS folder now (the folder is chosen below)">Update from NAS…</button>` : ''}
+      <button type="button" class="text-btn" id="${vids ? 'tvAddVidMany' : 'tvAddMany'}" title="${vids ? 'Videos already named after their day, e.g. 1.mp4 … 31.mp4 — several at once' : 'Pictures already named after their date, e.g. 27-11-2026.jpg — several at once'}">+ Add ${word}s</button></div>
+      ${hasNas ? `<details class="ss-nas"${ssNasOpen ? ' open' : ''}><summary>${icon('folderOpen')}<b>From the NAS</b>${tvNasShort(t.nasPull[nasKind])}<i class="chev" aria-hidden="true">${svg('chev')}</i></summary>${tvNasBox(nasKind, t, true)}</details>` : ''}
+      <div class="ss-days-hd sub">${vids ? `Day 1 to 31 of every month — click a day to add or change its video${t.videoToday ? ` · today: <b>${esc(t.videoToday)}</b>` : ''}` : 'The next two weeks — click a day to add or change its picture'}</div>
+      <div class="ss-days${vids ? ' vdays' : ''}">${strip}</div>
+      <div class="ss-list">${rows || `<div class="ss-empty">No ${word}s yet. Add ${word}s named by ${vids ? 'day (1.mp4 … 31.mp4) or date' : 'date (27-11-2026.jpg)'}, or choose a default ${word} in Settings.</div>`}</div>
+      <div class="ss-note"><div class="sub">${items.length} ${word}${items.length === 1 ? '' : 's'} on the Pi · ${def ? `default ${word}: ${esc(def.name)}` : `no default ${word} yet`}</div>
+        <div class="sub"><b>Show now</b> puts one on the TV until midnight · <b>Default</b> is shown on days without their own ${word}. The default, a ${word} for another date, removing old ones and the file names are in <b>Settings › ${vids ? 'Videos (loop)' : 'Pictures'}</b>.</div></div>
+    </section></div>`;
+}
+// ---- Settings › Pictures and › Videos (loop): the default, a file for one date / day, removing old ones, the file names
+function tvKeepRowHtml(t, vids) {
+  const sfx = vids ? 'V' : '', keepOwn = tvKeepOwn || !KEEP_PRESETS.includes(+t.keepDays);     // a number of days of one's own
+  return `<div class="set-row tv-keep">Remove ${vids ? 'videos made for one date' : 'pictures'} of past days <select id="tvKeep${sfx}">${tvOpt([[0, 'Never — keep them all'], [7, 'After 7 days'], [30, 'After 30 days'], [90, 'After 90 days'], [365, 'After a year'], ['custom', 'After … days (choose)']], keepOwn ? 'custom' : t.keepDays)}</select>
+      ${keepOwn ? `<span class="tv-keep-own">after <input type="number" id="tvKeepDays${sfx}" min="1" max="3650" step="1" value="${+t.keepDays || 60}"> days <button type="button" id="tvKeepSave${sfx}"${tvKeepOwn && !KEEP_PRESETS.includes(+t.keepDays) ? '' : ' class="primary"'}>Save</button></span>` : ''}</div>`;
+}
+function mediaSettingsHtml(t, vids) {
+  const items = (vids ? t.videos : t.files) || [];
+  const def = items.find(f => f.name === (vids ? t.defaultVideoFile : t.defaultFile));
+  const todayDay = +String(t.today || '').slice(8, 10);
+  if (vids) return `
+    <div class="sub">Kept on the Pi’s SD card (${esc(t.videoFolder || '')}), each played in a loop without a break</div>
+    <div class="set-row tv-def">Default video: ${def ? `<b>${esc(def.name)}</b>` : '<span class="sub">none yet — days without their own video show the default screen</span>'}</div>
+    <div class="set-row inline tv-add"><button type="button" id="tvAddVidDef" title="The video for days without their own video">Set the default video…</button></div>
+    <div class="set-row inline tv-add">
+      <select id="tvVidDay" class="bk-time">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}"${i + 1 === (tvVidDaySel || todayDay) ? ' selected' : ''}>Day ${i + 1}</option>`).join('')}</select>
+      <button type="button" id="tvAddVidDay" title="Choose a video on this computer for this day of every month">Add the video for this day…</button></div>
+    ${tvKeepRowHtml(t, true)}
+    <div class="set-note">Names like <b>1.mp4 … 31.mp4</b> (that day of every month; also “27 Murli.mp4”). A video named after a full date, like 27-11-2026.mp4, plays on that day only — before the one for the day. Days without a video play the default video (<b>video.mp4</b> or the one you choose). MP4, MOV, MKV or WebM; a new video for a day replaces that day’s video. <b>+ Add videos</b> on the page takes several at once, already named by day.</div>`;
+  return `
+    <div class="sub">Kept on the Pi’s SD card (${esc(t.folder || '')})</div>
+    <div class="set-row tv-def">Default picture: ${def ? `<b>${esc(def.name)}</b>` : '<span class="sub">none yet — days without their own picture show a black screen</span>'}</div>
+    <div class="set-row inline tv-add"><button type="button" id="tvAddDef" title="The picture for days without their own picture">Set the default picture…</button></div>
+    <div class="set-row inline tv-add">
+      <input type="date" id="tvDate" class="bk-time" value="${esc(tvUpDate && /^\d{4}-/.test(tvUpDate) ? tvUpDate : t.today)}">
+      <button type="button" id="tvAddDay" title="Choose a picture on this computer for the date on the left">Add a picture for this date…</button></div>
+    ${tvKeepRowHtml(t, false)}
+    <div class="set-note">Names like <b>27-11-2026.jpg</b>, 27-11-26.jpg or 2026-11-27.jpg (JPG, PNG, WebP, BMP or GIF). A new picture for a day replaces that day’s picture. The default picture is <b>image.jpg</b> (or the one you choose). <b>+ Add pictures</b> on the page takes several at once, already named by date.</div>`;
+}
+// ---- Settings › Screen (HDMI), Slideshow playback, Background music ----
+function slidePlayHtml(t) {
+  const secsOwn = tvSlideOwn || !SLIDE_PRESETS.includes(+t.slideSecs);
+  const secsLabel = (s) => (s < 60 ? `${s} second${s === 1 ? '' : 's'}` : s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s / 60} minute${s > 60 ? 's' : ''}`);
+  return `
+    <div class="set-row tv-keep">Change the picture every <select id="tvSlideSecs">${tvOpt([...SLIDE_PRESETS.map(s => [s, secsLabel(s)]), ['custom', 'Seconds of my own…']], secsOwn ? 'custom' : t.slideSecs)}</select>
+      ${secsOwn ? `<span class="tv-keep-own"><input type="number" id="tvSlideSecsOwn" min="1" max="3600" step="1" value="${+t.slideSecs || 10}"> seconds <button type="button" id="tvSlideSecsSave"${tvSlideOwn && !SLIDE_PRESETS.includes(+t.slideSecs) ? '' : ' class="primary"'}>Save</button></span>` : ''}</div>
+    <div class="set-row">Order <span class="seg yt-seg tv-orient">${[['name', 'By name'], ['shuffle', 'Shuffle']].map(([k, l]) => `<button type="button" data-tvslideorder="${k}"${(t.slideOrder || 'name') === k ? ' class="on"' : ''}>${l}</button>`).join('')}</span></div>
+    <div class="set-note">The pictures change without a black gap. Their folder: ${esc(t.slideFolder || '')}. The Pi starts straight into the slideshow every time it is switched on (no start screen). Upright pictures fill a vertical TV (Screen (HDMI) › Vertical).</div>`;
+}
+function slideMusicHtml(t) {
+  const musics = t.musicFiles || [];
+  const mrows = musics.map((f, i) => `<div class="row tv-row${f.name === t.slideMusic ? ' on' : ''}"><span class="tv-thumb tv-music">♪</span><div class="t"><div>${esc(f.name)}</div><div class="sub">${f.name === t.slideMusic ? '<span class="se-where pi">chosen</span> ' : ''}${fmtBytes(f.size)}</div></div>
+      ${f.name === t.slideMusic ? '' : `<button type="button" data-tvmusicuse="${i}" title="The background music of the slideshow">Use</button>`}<button type="button" data-tvmusicdel="${i}" class="danger" title="Delete this music file from the Pi">Delete</button></div>`).join('');
+  return `
+    <div class="sub">Plays while the slideshow is on the TV (${esc(t.musicFolder || '')})</div>
+    <label class="set-row">Music <select id="tvSlideMusic">${tvOpt([['', musics.length ? 'None — no music' : 'None — add a music file'], ...musics.map(f => [f.name, f.name])], t.slideMusic || '')}</select></label>
+    <div class="set-row inline tv-add">
+      <button type="button" id="tvAddMusic" title="An MP3 (or M4A, OGG, FLAC, WAV) from this computer">Add music…</button>
+      <label class="check"><input type="checkbox" id="tvSlideLoop"${t.slideLoop !== false ? ' checked' : ''}> Loop the music without a break</label>
+    </div>
+    ${t.musicErr ? `<div class="tv-err tv-problem"><b>The slideshow music has a problem.</b> ${esc(t.musicErr)}</div>` : ''}
+    <div class="set-note">With <b>Loop</b>, the music starts again at once when it ends — the end joins the start without a pause (an MP3 made from a looping track loops seamlessly). Without it, the music plays once. Sound card, volume and mute: under <b>Screen (HDMI)</b>.</div>
+    <details class="bk-list tv-list"${musics.length ? '' : ' hidden'}><summary>Music files (${musics.length})</summary>${mrows}</details>`;
+}
+function drawTvSlideSettings(t) {
+  const screen = $('#tvScreenSetBox'); if (screen) drawTv(t, screen, 'common');
+  const head = document.querySelector('#settingsModal .set-sec[data-sec="Screen (HDMI)"] .set-sec-head span');
+  if (head) { let s = head.querySelector('small'); if (!s) { s = document.createElement('small'); head.appendChild(s); } s.textContent = tvScreenSummary(t); }
+  const play = $('#tvSlidePlayBox'); if (play) play.innerHTML = slidePlayHtml(t);
+  const mus = $('#tvSlideMusicBox'); if (mus) mus.innerHTML = slideMusicHtml(t);
+  const pic = $('#tvPicSetBox'); if (pic) pic.innerHTML = mediaSettingsHtml(t, false);
+  const vid = $('#tvVidSetBox'); if (vid) vid.innerHTML = mediaSettingsHtml(t, true);
+  // (a profile without a mode has no section for it)
+  const modes = t.modes || (typeof ST !== 'undefined' && ST.tvModes) || ['slideshow', 'pictures', 'videos'];
+  for (const [name, mode] of [['Slideshow playback', 'slideshow'], ['Background music', 'slideshow'], ['Pictures', 'pictures'], ['Videos (loop)', 'videos']]) {
+    const sec = document.querySelector(`#settingsModal .set-sec[data-sec="${name}"]`);
+    if (!sec) continue;
+    sec.hidden = !modes.includes(mode);
+    if (sec.hidden && sec.classList.contains('open')) openSetSec(null);
+  }
 }
 // ---- the Screen panel at the top of every TV mode's screen (and the Video player's): switch the TV screen on / off, the HDMI
 // port, the picture size, horizontal / vertical, the sound card, volume and mute — folded, with the current choice in one line
@@ -402,7 +510,6 @@ async function tvUpload(files, date, kind = '') {
   if (added === 1 && last) toast(last.msg);
   else if (added > 1) toast(`Added ${added} of ${files.length} ${word}s`);
   if (forTs && last && typeof tsItem !== 'undefined' && tsItem) tsItem.file = last.name;
-  else if (date === 'custom' && added) tvPickOpen = false;
   loadTv();
 }
 function tvPick(date, many, kind = '') {
@@ -416,7 +523,7 @@ function tvPick(date, many, kind = '') {
 $('#tvFiles').addEventListener('change', (e) => { const files = [...(e.target.files || [])]; if (files.length) tvUpload(files, tvUpDate, tvUpKind); });
 async function tvSet(x) { await q('tvSet', x); loadTv(); }
 // the same controls in Settings › TV screen and Settings › Start screen
-const tvListen = (ev, fn) => ['#tvStartBox', '#modeBox', '#playerScreenBox'].forEach((s) => { const el = $(s); if (el) el.addEventListener(ev, fn); });
+const tvListen = (ev, fn) => ['#tvStartBox', '#modeBox', '#playerScreenBox', '#tvScreenSetBox', '#tvSlidePlayBox', '#tvSlideMusicBox', '#tvPicSetBox', '#tvVidSetBox'].forEach((s) => { const el = $(s); if (el) el.addEventListener(ev, fn); });
 tvListen('change', (e) => {
   const id = e.target.id;
   if (id === 'tvOn') tvSet({ enabled: e.target.checked });
@@ -432,8 +539,8 @@ tvListen('change', (e) => {
   else if (id === 'tvSlideMusic') tvSet({ slideMusic: e.target.value });
   else if (id === 'tvSlideLoop') tvSet({ slideLoop: e.target.checked });
   else if (id === 'tvFit') tvSet({ fit: e.target.value });
-  else if (id === 'tvKeep') {
-    if (e.target.value === 'custom') { tvKeepOwn = true; renderTv(); setTimeout(() => $('#tvKeepDays')?.select(), 30); }
+  else if (id === 'tvKeep' || id === 'tvKeepV') {
+    if (e.target.value === 'custom') { tvKeepOwn = true; renderTv(); setTimeout(() => $(`#${id === 'tvKeepV' ? 'tvKeepDaysV' : 'tvKeepDays'}`)?.select(), 30); }
     else { tvKeepOwn = false; tvSet({ keepDays: +e.target.value }); }
   }
   else if (id === 'tvStartOn') tvSet({ startOn: e.target.checked });
@@ -446,12 +553,12 @@ tvListen('change', (e) => {
   else if (id === 'tvStartPath') tvSet({ startPath: e.target.checked });
 });
 tvListen('keydown', (e) => {
-  const enter = { tvKeepDays: '#tvKeepSave', tvStartSecsOwn: '#tvStartSecsSave', tvYtLink: '#tvYtPlay', tvSlideSecsOwn: '#tvSlideSecsSave' }[e.target.id];
+  const enter = { tvKeepDays: '#tvKeepSave', tvKeepDaysV: '#tvKeepSaveV', tvStartSecsOwn: '#tvStartSecsSave', tvYtLink: '#tvYtPlay', tvSlideSecsOwn: '#tvSlideSecsSave' }[e.target.id];
   if (e.key === 'Enter' && enter) { e.preventDefault(); $(enter)?.click(); }
 });
 // the start screen text / the YouTube link: kept while it is typed (the box is drawn again when the TV changes)
 tvListen('input', (e) => {
-  if (e.target.id === 'tvVol') { const s = $('#tvVolN'); if (s) s.textContent = `${e.target.value}%`; return; }
+  if (e.target.id === 'tvVol') { document.querySelectorAll('#tvVolN').forEach((s) => { s.textContent = `${e.target.value}%`; }); return; }
   if (e.target.id === 'tvYtLink') { tvYtDraft = e.target.value; return; }
   if (e.target.id !== 'tvStartText') return;
   tvTextDraft = e.target.value;
@@ -465,7 +572,7 @@ tvListen('click', async (e) => {
   // whatever would put this mode (or the start screen) on the TV asks first when something else is on it (modes.js: ensureMode)
   if (b.closest('#modeBox') && modeScreen()) {
     const d = b.dataset;
-    const puts = !!d.tvmode || (d.tvshow && d.tvshow !== 'custom') || d.tvimg !== undefined || d.tvvid !== undefined || d.tvytplay !== undefined || d.tvlive !== undefined
+    const puts = !!d.tvmode || (d.tvshow && d.tvshow !== 'custom') || d.tvimg !== undefined || d.tvvid !== undefined || d.tvytplay !== undefined || d.tvlive !== undefined || d.tvslidenow !== undefined
       || ['tvYtPlay', 'tvYtRetry', 'tvAddCustom', 'tvAddCustomV'].includes(b.id);
     if (puts && !(await ensureMode(modeByRoute(ROUTE).id))) return;
   }
@@ -478,7 +585,6 @@ tvListen('click', async (e) => {
   const l = (k) => (TV.ytLinks || [])[+b.dataset[k]];
   // the tabs: what the TV shows (the switch above turns the TV screen on / off)
   if (b.dataset.tvmode) {
-    tvPickOpen = false;
     if (b.dataset.tvmode !== (TV.mode || 'pictures')) tvSet({ mode: b.dataset.tvmode });
     return;
   }
@@ -494,6 +600,16 @@ tvListen('click', async (e) => {
   // the slideshow
   const sf = (k) => (TV.slides || [])[+b.dataset[k]], mf = (k) => (TV.musicFiles || [])[+b.dataset[k]];
   if (b.id === 'tvAddSlides') { tvPick('', true, 'slide'); return; }
+  // the Pictures panel's "Update from NAS…": the NAS folder is updated now; with no folder yet, the folder is chosen
+  if (b.id === 'tvSsNas') {
+    const kind = b.dataset.kind || 'slides';
+    if ((((TV || {}).nasPull || {})[kind] || {}).path) { await q('tvNasUpdate', { kind }); loadTv(); }
+    else {
+      const d = document.querySelector('#modeBox details.ss-nas'); if (d) { d.open = true; ssNasOpen = true; }   // (the drop-down opens with the chooser)
+      document.querySelector(`#modeBox [data-tvnas="${kind}"] [data-tvnasact="pick"]`)?.click();
+    }
+    return;
+  }
   if (b.id === 'tvAddMusic') { tvPick('', false, 'music'); return; }
   if (b.id === 'tvSlideSecsSave') {
     const n = Number($('#tvSlideSecsOwn').value);
@@ -503,9 +619,12 @@ tvListen('click', async (e) => {
     loadTv(); return;
   }
   if (b.dataset.tvslideorder) { if (b.dataset.tvslideorder !== (TV.slideOrder || 'name')) tvSet({ slideOrder: b.dataset.tvslideorder }); return; }
+  if (b.dataset.tvslidenow !== undefined && sf('tvslidenow')) { await q('tvShow', { what: 'slide', name: sf('tvslidenow').name }); loadTv(); return; }
+  if (b.dataset.tvslidehide !== undefined && sf('tvslidehide')) { const x = sf('tvslidehide'); await q('tvSlideHide', { name: x.name, hidden: !x.hidden }); loadTv(); return; }
   if (b.dataset.tvslidedel !== undefined && sf('tvslidedel')) {
     const x = sf('tvslidedel');
-    if (!(await confirmBox({ message: `Delete “${x.name}” from the slideshow?`, ok: 'Delete', danger: true }))) return;
+    // a picture with a TV Scheduler time: the Pi says which time, and nothing is deleted
+    if (!x.scheduled && !(await confirmBox({ message: `Delete “${x.name}” from the slideshow?`, ok: 'Delete', danger: true }))) return;
     await q('tvSlideDelete', { name: x.name }); loadTv(); return;
   }
   if (b.dataset.tvmusicuse !== undefined && mf('tvmusicuse')) { tvSet({ slideMusic: mf('tvmusicuse').name }); return; }
@@ -538,19 +657,17 @@ tvListen('click', async (e) => {
   if (b.id === 'tvAddVidMany') { tvPick('', true, 'video'); return; }
   if (b.id === 'tvAddCustomV') { tvPick('custom', false, 'video'); return; }
   if (b.dataset.tvvday) { tvVidDaySel = +b.dataset.tvvday; tvPick(`day:${b.dataset.tvvday}`, false, 'video'); return; }
-  if (b.dataset.tvvid !== undefined && v('tvvid')) { tvPickOpen = false; await q('tvShow', { what: 'video', name: v('tvvid').name }); loadTv(); return; }
+  if (b.dataset.tvvid !== undefined && v('tvvid')) { await q('tvShow', { what: 'video', name: v('tvvid').name }); loadTv(); return; }
   if (b.dataset.tvvdef !== undefined && v('tvvdef')) { await q('tvVideoDefault', { name: v('tvvdef').name }); loadTv(); return; }
   if (b.dataset.tvvdel !== undefined && v('tvvdel')) {
     const x = v('tvvdel');
     if (!(await confirmBox({ message: `Delete “${x.name}” from the Pi?`, ok: 'Delete', danger: true, detail: x.day ? `It is the video for day ${x.day} of every month.` : x.date ? `It is the video for ${tvDay(x.date, true)}.` : '' }))) return;
     await q('tvVideoDelete', { name: x.name }); loadTv(); return;
   }
-  if (b.dataset.tvshow === 'custom') { tvPickOpen = !tvPickOpen; renderTv(); }
-  else if (b.dataset.tvshow) { tvPickOpen = false; await q('tvShow', { what: b.dataset.tvshow }); loadTv(); }
-  else if (b.id === 'tvPickClose') { tvPickOpen = false; renderTv(); }
+  if (b.dataset.tvshow) { await q('tvShow', { what: b.dataset.tvshow }); loadTv(); }
   else if (b.id === 'tvClockSet') { await setPiTime(b); loadTv(); }
-  else if (b.id === 'tvKeepSave') {
-    const n = Number($('#tvKeepDays').value);
+  else if (b.id === 'tvKeepSave' || b.id === 'tvKeepSaveV') {
+    const n = Number($(b.id === 'tvKeepSaveV' ? '#tvKeepDaysV' : '#tvKeepDays').value);
     if (!Number.isInteger(n) || n < 1 || n > 3650) { toast('Type a number of days from 1 to 3650', true); return; }
     const r = await q('tvSet', { keepDays: n });
     if (r.ok) tvKeepOwn = !KEEP_PRESETS.includes(n);
@@ -568,7 +685,7 @@ tvListen('click', async (e) => {
   else if (b.id === 'tvAddDay') { const d = $('#tvDate').value; if (!d) { toast('Choose the date first', true); return; } tvPick(d, false); }
   else if (b.id === 'tvAddDef') tvPick('default', false);
   else if (b.id === 'tvAddMany') tvPick('', true);
-  else if (b.dataset.tvimg !== undefined && f('tvimg')) { tvPickOpen = false; await q('tvShow', { what: 'image', name: f('tvimg').name }); loadTv(); }
+  else if (b.dataset.tvimg !== undefined && f('tvimg')) { await q('tvShow', { what: 'image', name: f('tvimg').name }); loadTv(); }
   else if (b.dataset.tvdef !== undefined && f('tvdef')) { await q('tvDefault', { name: f('tvdef').name }); loadTv(); }
   else if (b.dataset.tvdel !== undefined && f('tvdel')) {
     const x = f('tvdel');
@@ -592,7 +709,25 @@ function tvNasWhen(ms) {
   const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   return d.toDateString() === t.toDateString() ? `today ${hm}` : `${pad(d.getDate())}-${pad(d.getMonth() + 1)} ${hm}`;
 }
-function tvNasBox(kind, t) {
+// the Slideshow screen's "From the NAS" drop-down: open or closed is kept while the page is drawn again
+let ssNasOpen = false;
+document.getElementById('modeBox').addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('details.ss-nas')) ssNasOpen = e.target.open; }, true);
+// the drop-down's one line, as it is when closed: where it stands (the folder and the buttons are inside)
+function tvNasShort(o) {
+  o = o || {};
+  const L = o.last;
+  let text, bad = false;
+  if (!o.path) text = 'No NAS folder yet';
+  else if (o.running) text = 'Updating…';
+  else if (L && L.error) { text = 'Last update failed'; bad = true; }
+  else if (L) {
+    const parts = [L.added && `${L.added} new`, L.changed && `${L.changed} changed`, L.removed && `${L.removed} deleted`, L.failed && `${L.failed} could not be copied`].filter(Boolean);
+    text = `Updated ${tvNasWhen(L.at)} · ${parts.length ? parts.join(', ') : 'nothing new'}`;
+    bad = !!L.failed;
+  } else text = 'Not updated yet';
+  return `<span class="sub ss-nas-sum${bad ? ' tv-err' : ''}">${text}</span>`;
+}
+function tvNasBox(kind, t, flat) {
   const o = (t.nasPull || {})[kind];
   if (!o) return '';
   const w = TV_NAS_WORD[kind], L = o.last;
@@ -603,8 +738,8 @@ function tvNasBox(kind, t) {
     const parts = [L.added && `${L.added} new`, L.changed && `${L.changed} changed`, L.removed && `${L.removed} deleted`, L.failed && `<span class="tv-err">${L.failed} could not be copied</span>`].filter(Boolean);
     last = `Last update: ${tvNasWhen(L.at)}, ${esc(L.how)} · ${parts.length ? parts.join(', ') : 'nothing new'}`;
   }
-  return `<div class="tv-nas" data-tvnas="${kind}">
-    <div class="tv-nas-hd">${icon('folderOpen')}<b>From the NAS</b><span class="sub">new ${w[1]}</span></div>
+  return `<div class="tv-nas${flat ? ' flat' : ''}" data-tvnas="${kind}">
+    ${flat ? '' : `<div class="tv-nas-hd">${icon('folderOpen')}<b>From the NAS</b><span class="sub">new ${w[1]}</span></div>`}
     <div class="set-row inline tv-add">${o.path ? `<span class="tv-nas-path" title="${esc(o.path)}">${esc(o.path)}</span>` : '<span class="sub tv-nas-path">No NAS folder yet — choose one to fill this tab from the NAS</span>'}
       <button type="button" data-tvnasact="pick">${o.path ? 'Change folder…' : 'Choose NAS folder…'}</button>
       ${o.path ? `<button type="button" class="text-btn" data-tvnasact="clear" title="Stop taking files from this NAS folder (nothing is deleted)">Remove</button>

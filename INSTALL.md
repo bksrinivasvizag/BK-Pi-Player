@@ -18,11 +18,11 @@ Once a release is published on the downloads page:
 curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
-Without internet access to GitHub, copy the two release files (`install.sh` and `bk-video-player-pi-<version>.tar.gz`) to
+Without internet access to GitHub, copy the two release files (`install.sh` and `bk-pi-player-<version>.tar.gz`) to
 the Pi (`scp`) and run:
 
 ```bash
-sudo bash install.sh --from ./bk-video-player-pi-1.0.0.tar.gz
+sudo bash install.sh --from ./bk-pi-player-1.1.2.tar.gz
 ```
 
 Options: `--port 8081` (any free port except Bitfocus Companion's 8000), `--uninstall` (your videos, pictures, NAS files and
