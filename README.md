@@ -1,6 +1,6 @@
 # BK (Pi) Player
 
-## Download BK (Pi) Player 1.1.3
+## Download BK (Pi) Player 1.1.4
 
 On the Raspberry Pi, run this one command (it downloads and installs the newest version):
 
@@ -12,9 +12,9 @@ Or download the files yourself and copy them to the Pi:
 
 | File | What it is |
 |---|---|
-| [bk-video-player-pi-1.1.3.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.1.3/bk-video-player-pi-1.1.3.tar.gz) | the player (the file name keeps the old product name, so Pis that are already installed can update from it) |
-| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.1.3/install.sh) | the installer: `sudo bash install.sh --from ./bk-video-player-pi-1.1.3.tar.gz` |
-| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.1.3/SHA256SUMS) | checksums to check the download |
+| [bk-pi-player-1.1.4.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.1.4/bk-pi-player-1.1.4.tar.gz) | the player |
+| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.1.4/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.1.4.tar.gz` |
+| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.1.4/SHA256SUMS) | checksums to check the download |
 
 Step by step: [INSTALL.md](INSTALL.md). The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest).
 
