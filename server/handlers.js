@@ -402,6 +402,12 @@ function makeHandlers(ctx) {
       return r;
     },
     wifiRadio: async ({ on, country }) => { fresh(); const r = await SYS.wifiRadio({ on: !!on, country }); if (r.ok) V.toast(r.msg); return r; },
+    // Settings › Network › Phone hotspot: the Pi's own Wi-Fi network (the password goes to the helper on stdin only)
+    hotspot: () => SYS.hotspotInfo(),
+    hotspotSet: async (x) => { fresh(); const r = await SYS.hotspotSet(x || {}); if (r.ok) V.toast(r.msg); return r; },
+    hotspotStart: async ({ start }) => { fresh(); const r = await SYS.hotspotStart({ start }); if (r.ok) V.toast(r.msg); return r; },
+    hotspotOn: async () => { fresh(); const r = await SYS.hotspotOn(); if (r.ok) { V.toast(r.msg); V.emit('change'); } return r; },
+    hotspotOff: async () => { fresh(); const r = await SYS.hotspotOff(); if (r.ok) { V.toast(r.msg); V.emit('change'); } return r; },
     region: async () => ({ ...(await SYS.region()), zones: await SYS.zones() }),
     regionSet: async ({ timezone, country }) => {
       fresh();
@@ -425,6 +431,7 @@ function makeHandlers(ctx) {
       catch (e) { return { ok: false, error: e.message }; }
     },
     updateInstall: async () => { try { return await SYS.installUpdate(); } catch (e) { return { ok: false, error: e.message }; } },
+    updateAuto: ({ on } = {}) => { SYS.autoSet(!!on); return { ok: true, auto: SYS.autoOn(), msg: on ? 'The Pi updates itself: after it starts, then every day' : 'Automatic updates are off' }; },
     remoteKey: ({ key, newKey }) => {
       let k;
       if (newKey) k = randomKey();

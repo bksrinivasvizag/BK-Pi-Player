@@ -36,6 +36,13 @@ player inside this app (it ran on a Pi as the separate BK Audio Player, but the 
 - [ ] A pendrive plugged in shows up in the library; a NAS share (SMB) is added and its videos play over the network.
 - [ ] Upload a 1 GB video from a PC browser.
 - [ ] Wi-Fi and fixed-address settings, the clock from a phone with no internet.
+- [ ] Phone hotspot (Settings › Network, on the video page and on the audio page — the same card; do it over the **cable**, the hotspot
+      takes the Pi's Wi-Fi): save a name and password → Turn on → a phone joins (join QR code, or by name) and opens
+      `http://10.42.0.1:<port>/phone/?k=…` (the second QR); the card counts the phone; the hotspot is not in "Saved Wi-Fi networks" and
+      has no fixed-address panel; Turn off → the Pi is back on its saved Wi-Fi network. "Starts": *at every start* — reboot, it is on;
+      *when no saved Wi-Fi network is in reach* — with the router off, reboot, it is on; with the router on, it is not. After
+      "Turn off" by hand it stays off until turned on again. Change the name / password while on: it starts again with the new ones.
+      A password with a space or a backslash joins too. Over Wi-Fi only (no cable): turning it on asks first and warns.
 - [ ] Power cut during playback: after the power-on the queue is still there (it does **not** start playing by itself).
 
 ## Audio player and profiles (merged app)
@@ -57,6 +64,9 @@ player inside this app (it ran on a Pi as the separate BK Audio Player, but the 
 - [ ] Backup to a NAS (settings, the Scheduled songs, the TV folders from `/srv/pi-video/TV`) and a restore: the audio settings come back and
       the video player's queue and library settings stay.
 - [ ] The installer run twice, and over an older BK Video Player (PI) install: settings and the remote key are kept (a fresh install's key is `bkpi`).
+- [ ] Update automatically (Settings › This Pi, on): publish a newer release, then restart the player — within ~3 minutes the Pi installs it by itself
+      and restarts once (the note under the switch says "it updated itself to …"). With the switch off nothing is installed. With a song playing,
+      a later daily look waits ("… is ready — it installs by itself when nothing is playing") and installs when it stops. No internet: the note says so.
 - [ ] The TV's YouTube link and the audio player's YouTube music at once: the YouTube tool (yt-dlp) is downloaded once, into
       `/var/lib/bk-video-player/tools`, and both work.
 

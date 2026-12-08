@@ -196,7 +196,7 @@ function wifiSys({ radio = 'enabled', scan = '', helperCode = 0 } = {}) {
     if (a === 'radio wifi') return radio + '\n';
     if (a === '-t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no') return ' :Neighbour\\:5G:40:WPA2\n*:HH Office:72:WPA2\n';
     if (a === '-t -f UUID,TYPE,NAME,ACTIVE con show') return `${ETH}:802-3-ethernet:netplan-eth0:yes\n${WIFI}:802-11-wireless:netplan-wlan0-HH Office:yes\n`;
-    if (a === `-g 802-11-wireless.ssid,802-11-wireless.hidden con show ${WIFI}`) return 'HH Office\nno\n';
+    if (a === `-g 802-11-wireless.ssid,802-11-wireless.hidden,802-11-wireless.mode con show ${WIFI}`) return 'HH Office\nno\ninfrastructure\n';
     return '';
   };
   const sys = new System({ cfg: { get: () => undefined }, dataDir: dir, version: '1', port: 8080, linux: true, nmcli: nm,

@@ -4,7 +4,7 @@
 # One command on the Pi (once the release is published):
 #   curl -fsSL https://github.com/<downloads-repo>/releases/latest/download/install.sh | sudo bash
 # Or from a release file copied to the Pi:
-#   sudo bash install.sh --from ./bk-pi-player-1.1.2.tar.gz
+#   sudo bash install.sh --from ./bk-pi-player-1.1.3.tar.gz
 # Options:  --port 8081   --from FILE   --repo OWNER/NAME   --uninstall
 # Running it again updates the player and keeps the settings, queue, playlists and library.
 set -euo pipefail
@@ -68,9 +68,11 @@ apt-get install -y -q --no-install-recommends mpv ffmpeg alsa-utils ca-certifica
   avahi-daemon avahi-utils cifs-utils nfs-common smbclient exfatprogs ntfs-3g qrencode \
   rsync fdisk dosfstools e2fsprogs util-linux \
   fonts-dejavu-core fonts-lohit-deva fonts-lohit-telu \
-  bluez bluez-alsa-utils libasound2-plugin-bluez bluez-tools
+  bluez bluez-alsa-utils libasound2-plugin-bluez bluez-tools \
+  dnsmasq-base
 # (fonts: the TV start screen's text in English, Hindi, Telugu; bluez*: Bluetooth speakers, and phones playing
-#  through the Pi — Settings › Bluetooth, audio player)
+#  through the Pi — Settings › Bluetooth, audio player; dnsmasq-base: NetworkManager gives the phones that join the
+#  Pi's own Wi-Fi network their addresses with it — Settings › Network › Phone hotspot)
 
 # ---------------- Node.js (its own copy: Companion's Node is never touched) ----------------
 NODE_DIR="$APP/node"

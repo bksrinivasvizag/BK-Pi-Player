@@ -22,7 +22,7 @@ Without internet access to GitHub, copy the two release files (`install.sh` and 
 the Pi (`scp`) and run:
 
 ```bash
-sudo bash install.sh --from ./bk-pi-player-1.1.2.tar.gz
+sudo bash install.sh --from ./bk-pi-player-1.1.3.tar.gz
 ```
 
 Options: `--port 8081` (any free port except Bitfocus Companion's 8000), `--uninstall` (your videos, pictures, NAS files and
@@ -56,9 +56,13 @@ Running the installer again updates the player and keeps everything (settings, q
 Give the Pi a fixed address in your router ("DHCP reservation"), or use Settings › Network, so the links and QR codes
 never change.
 
+No router (a hall, a trip)? Settings › Network › **Phone hotspot** makes the Pi's own Wi-Fi network: save a name and a password,
+turn it on, and a phone joins it (scan the join QR code) and opens the player at `http://10.42.0.1:<port>/phone/?k=<key>`. The Pi's
+normal Wi-Fi is off while it is on (one radio) — with no cable, YouTube, updates and a NAS on Wi-Fi wait until it is turned off.
+
 ## Updating, moving, problems
 
-- **Update:** Settings › This Pi › Check for updates, or run the install command again.
+- **Update:** the Pi updates itself — a few minutes after it starts, then every day, it looks for a newer release and installs it (the player restarts for a moment). Switch it off with Settings › This Pi › Update automatically; then use Check for updates, or run the install command again.
 - **Moving to a new Pi:** install, then copy `/var/lib/bk-video-player` and `/srv/pi-video` from the old one.
 - **On the Pi:** `bk-player status`, `bk-player logs` (what the player is doing), `bk-player link`, `bk-player restart`.
 - **The TV stays black:** `bk-player logs` shows mpv's words. Typical: no TV connected or switched off (the player looks

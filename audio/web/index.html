@@ -13,6 +13,7 @@
 <link rel="apple-touch-icon" href="/icon.png">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/storage-tabs.css">
+<link rel="stylesheet" href="/hotspot.css">
 </head>
 <body>
 <!-- BK Audio Player on a Raspberry Pi: the same window as the desktop app. The sound plays on the Pi;
@@ -435,6 +436,7 @@
         <div class="set-note"><b>Fixed address</b>: the Pi keeps the same address, so links, phones and Companion buttons keep working. <b>Automatic</b>: the router gives it, and it can change.</div>
         <div id="netBox" class="net-box"><div class="sub">Reading the network…</div></div>
         <div id="wifiBox" class="wifi-box"><div class="sub">Reading Wi-Fi…</div></div>
+        <div id="hotspotBox" class="hotspot-box"><div class="sub">Reading the hotspot…</div></div>
 
         <h4>Backup (to the NAS)</h4>
         <div class="set-note">Everything is kept on the Pi's SD card, and SD cards can fail. Keep copies on the NAS: the player's settings and schedules every day, and the whole SD card now and then.</div>
@@ -453,6 +455,8 @@
           <button id="piCheckBtn">Check for updates</button>
           <button id="piInstallBtn" class="primary" hidden>Install update</button>
         </div>
+        <label class="set-row yt-auto"><input type="checkbox" id="piAutoChk" checked><span class="yt-sw" aria-hidden="true"></span> Update automatically <span class="sub">— after the Pi starts, then every day</span></label>
+        <div class="set-note flush yt-checked" id="piAutoNote"></div>
         <div class="set-row inline">
           <button id="piRestartBtn" title="Start the player program again (the Pi keeps running)">Restart player</button>
           <button id="piRebootBtn">Reboot</button>
@@ -758,6 +762,7 @@
   <div class="toast" id="toast"></div>
 </div>
 <script src="/app.js"></script>
+<script src="/hotspot.js"></script>
 <script src="/storage-tabs.js"></script>
 <script src="/local-paths.js"></script>
 </body>

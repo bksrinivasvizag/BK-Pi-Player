@@ -121,6 +121,8 @@ async function createApp(opts = {}) {
   let videoOn = false;
   const startVideo = () => { if (!videoOn) { videoOn = true; player.start(); if (opts.schedulerRun !== false) scheduler.start(); pendrive.look(); } };
   const stopVideo = async () => { if (videoOn) { videoOn = false; scheduler.stop(); await player.stop().catch(() => {}); player.close(); } };
+  // an update restarts the player: the automatic one waits while a video or a song is playing (not while paused or dark)
+  system.busy = () => !!((videoOn && player.playing && !player.paused && !player.black) || audio.isPlaying());
   // switch the parts to the profile, live (idempotent): the audio player, the video player's queue, the TV's state and mode
   let applying = Promise.resolve();
   function applyProfile() {
@@ -209,13 +211,14 @@ async function createApp(opts = {}) {
       youtube.scheduleMoves(20000);
       this.ytTimer = setInterval(() => youtube.autoUpdate(), 6 * 3600000);
       this.ytTimer.unref?.();
+      if (opts.autoUpdate !== false) system.autoStart(opts.autoUpdateOpts);      // Settings › This Pi › Update automatically (the Pi only)
       const p = await server.listen(port, opts.host || '0.0.0.0');
       this.port = p;
       log(`BK (Pi) Player ${VERSION} for Raspberry Pi — profile: ${profile} — screen engine: ${engineKind} — ${system.urls(ctx.getKey())[0] || `port ${p} (no network address yet)`}`);
       return p;
     },
     async stop() {
-      clearInterval(nasRescan); clearInterval(this.ytTimer); clearTimeout(youtube.moveTimer); tvNas.stop();
+      clearInterval(nasRescan); clearInterval(this.ytTimer); clearTimeout(youtube.moveTimer); tvNas.stop(); system.autoStop();
       scheduler.stop(); player.save(); cfg.saveNow(); player.close(); sound.stop(); await applying.catch(() => {}); await audio.stop().catch(() => {});
       storage.stop(); library.close();
       await tv.stop();

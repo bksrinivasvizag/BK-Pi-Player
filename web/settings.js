@@ -417,7 +417,28 @@ function renderSystem() {
   pill.hidden = !u.available;
   pill.textContent = u.latest ? `Update to ${u.latest}` : 'Update available';
   pill.title = `BK (Pi) Player ${u.latest || ''} is out for the Pi. Click to install it (the player restarts).`;
+  $('#piAutoChk').checked = u.auto !== false;
+  $('#piAutoNote').textContent = autoUpdateText(u);
 }
+// the line under "Update automatically": the last look, what it did, or what went wrong
+function autoUpdateText(u) {
+  const when = (t) => {
+    const d = new Date(t), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+    const day = d.toDateString() === now.toDateString() ? 'today' : d.toDateString() === y.toDateString() ? 'yesterday' : d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+    return `${day} at ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  };
+  if (u.auto === false) return 'Updates only when you press “Check for updates”';
+  if (u.autoError) return `The last automatic update didn’t work: ${u.autoError}`;
+  if (u.available) return `${u.latest} is ready — it installs by itself when nothing is playing`;
+  const l = u.autoLast, bits = [u.checked ? `Last checked ${when(u.checked)} — the newest version` : 'Not checked yet — it checks a few minutes after the Pi starts, then every day'];
+  if (l && l.ok) bits.push(`it updated itself to ${l.to} ${when(l.at)}`);
+  return bits.join(' · ');
+}
+$('#piAutoChk').addEventListener('change', async (e) => {
+  const r = await q('updateAuto', { on: e.target.checked }, true);
+  if (!r.ok) { e.target.checked = !e.target.checked; toast(r.error || 'Couldn’t save', true); return; }
+  toast(r.msg); loadSystem();
+});
 // ---- the Pi's date and time: shown live (the Pi's clock and time zone, not this computer's) ----
 let piClockOff = 0, piClockTz = '', piClockTimer = null;
 function clockFacts(c) {
@@ -673,7 +694,7 @@ function netKeepCheck() {
 
 // ---- Settings › Network › Wi-Fi: on / off (with the country), search, join (also a hidden network), forget ----
 let WIFI = null, WSCAN = null, wifiJoin = null, wifiBusy = '', wifiUpping = '', wifiSavedOpen = true;
-const loadWifi = loader(async () => { const r = await q('wifi', {}, true); if (r.ok) { WIFI = r; renderWifi(); } });
+const loadWifi = loader(async () => { const r = await q('wifi', {}, true); if (r.ok) { WIFI = r; renderWifi(); } window.loadHotspot?.(); });   // (the Phone hotspot card, web/hotspot.js, follows the Wi-Fi card)
 // Wi-Fi changes by itself for a while (just turned on: it joins a saved network): read it again a few times
 function wifiFollow() { for (const ms of [4000, 10000, 20000]) setTimeout(() => { if (!$('#settingsModal').hidden && !wifiBusy) loadWifi(); }, ms); }
 const wifiSec = (s) => (!s ? 'open' : /WPA3|SAE/.test(s) && !/WPA2|WPA1|WPA /.test(s + ' ') ? 'sae' : 'wpa');

@@ -57,8 +57,13 @@ function checkNet(x = {}) {
 // nmcli -t lines: fields split at ':' (a ':' inside a value is written '\:')
 const nmFields = (line) => line.split(/(?<!\\):/).map(s => s.replace(/\\(.)/g, '$1'));
 const NET_UNDO_MS = 180000;
+// Settings › Network › Phone hotspot: the profile's name (bk-helper) and the address NetworkManager gives the Pi on it
+const HOTSPOT_NAME = 'BK Player hotspot', HOTSPOT_ADDR = '10.42.0.1', HOTSPOT_START = ['off', 'on', 'fallback'];
 // a clock chip's time before 2025 was never set, or it lost its coin cell (a DS3231 starts again at 2000)
 const RTC_SANE = Date.UTC(2025, 0, 1) / 1000;
+// Settings › This Pi › Update automatically: the first look comes a few minutes after the player starts (the Pi has just booted: the
+// network and the clock need a moment), then every day. A look that fails is tried again after 5, 15 and 60 minutes, then the next day.
+const AUTO = { firstMs: 3 * 60000, dayMs: 24 * 3600000, busyMs: 30 * 60000, bootMs: 20 * 60000, nowMs: 5000, retryMs: [5 * 60000, 15 * 60000, 60 * 60000] };
 
 const newer = (a, b) => {   // is version a newer than b ("1.2.10" > "1.2.9")
   const pa = String(a).replace(/^\D+/, '').split('.').map(Number), pb = String(b).replace(/^\D+/, '').split('.').map(Number);
@@ -77,12 +82,16 @@ class System {
     if (opts.run) this.runHelper = opts.run;
     this.nmcli = opts.nmcli || ((args) => runOut('nmcli', args, 6000));
     this.timedatectl = opts.timedatectl || ((args) => runOut('timedatectl', args, 5000));
+    this.iw = opts.iw || ((args) => runOut('iw', args, 4000));            // (the phones on the hotspot)
     this.clockFiles = { synced: '/var/lib/systemd/timesync/clock', battery: '/sys/class/rtc/rtc0/battery_voltage', rtc: '/sys/class/rtc/rtc0', bootId: '/proc/sys/kernel/random/boot_id',
       rtcName: '/sys/class/rtc/rtc0/name', rtcTime: '/sys/class/rtc/rtc0/since_epoch', ...(opts.clockFiles || {}) };
     // the Wi-Fi country (raspi-config keeps it in the kernel command line) and the list of countries
     this.regionFiles = { cmdline: '/boot/firmware/cmdline.txt', iso3166: '/usr/share/zoneinfo/iso3166.tab', zonetab: '/usr/share/zoneinfo/zone.tab', ...(opts.regionFiles || {}) };
     this.ping = opts.ping || ((ip) => runOut('ping', ['-c', '2', '-W', '1', ip], 5000));
     this.update = { checked: 0, latest: '', available: false, notes: '', asset: null, sums: null };
+    this.helperGiven = !!opts.run;     // (tests: a stand-in for the helper)
+    this.busy = () => false;           // is something playing now (app.js): an update that restarts the player waits for it
+    this.autoOpts = null; this.autoTimer = null; this.autoAt = 0; this.autoFirst = false; this.autoTries = 0; this.autoRunning = false; this.autoError = ''; this.autoStarted = 0;
     this.mpvVersion = '';
     this.netPending = null;      // { uuid, method, address, at } while a network change can still go back by itself
     this.log = opts.log || (() => {});
@@ -158,6 +167,8 @@ class System {
     for (const line of out.split('\n').filter(Boolean)) {
       const [uuid, type, device, name] = nmFields(line);
       if (type !== '802-3-ethernet' && type !== '802-11-wireless') continue;
+      // the Pi's own hotspot has its own address (10.42.0.1): not a network to give a fixed address
+      if (type === '802-11-wireless' && (await this.nmcli(['-g', '802-11-wireless.mode', 'con', 'show', uuid])).trim() === 'ap') continue;
       const [method = '', addresses = '', gateway = '', dns = ''] = (await this.nmcli(['-g', 'ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns', 'con', 'show', uuid])).split('\n');
       const [nowAddr = '', nowGw = '', nowDns = ''] = (await this.nmcli(['-g', 'IP4.ADDRESS,IP4.GATEWAY,IP4.DNS', 'device', 'show', device])).split('\n');
       const first = nowAddr.split('|')[0].trim(), [ip = '', prefix = ''] = first.split('/');
@@ -248,7 +259,8 @@ class System {
     return {
       version: this.version, hostname: os.hostname(), model, ips: lanNets().map(n => n.ip), uptime: Math.round(os.uptime()), temp,
       memory: { total: os.totalmem(), free: os.freemem() }, disk: disk ? { size: disk.blocks * disk.bsize, free: disk.bavail * disk.bsize } : null,
-      mpv: this.mpvVersion, node: process.version.replace(/^v/, ''), clock: await this.clock(), update: { checked: this.update.checked, latest: this.update.latest, available: this.update.available, notes: this.update.notes },
+      mpv: this.mpvVersion, node: process.version.replace(/^v/, ''), clock: await this.clock(), update: { checked: this.update.checked, latest: this.update.latest, available: this.update.available, notes: this.update.notes,
+        auto: this.autoOn(), autoLast: this.cfg.get('updateAutoLast', null) || null, autoError: this.autoError },
     };
   }
   // ---- updates: the newest release of the public downloads repository (tag v1.2.3 or pi-v1.2.3) ----
@@ -281,6 +293,67 @@ class System {
     const r = await this.runHelper(['update', file, u.latest]);
     if (r.code !== 0) throw new Error(String(r.err || '').trim().split('\n').pop() || 'Installing the update failed');
     return { ok: true, msg: `Installing version ${u.latest} — the player restarts in a moment` };
+  }
+
+  // ---- Settings › This Pi › Update automatically (on by default) ----
+  // A few minutes after the player starts (the Pi has just booted) and then every day, the newest release is looked for and,
+  // when it is newer, installed — the same checksum-checked install as the button, the old version stays for going back.
+  // The first look after boot installs at once; later ones wait while something is playing (this.busy) and try again.
+  autoOn() { return this.cfg.get('updateAuto', true) !== false; }
+  // → false where there is nothing to install into (a PC, no helper). o: the times above (tests)
+  autoStart(o = {}) {
+    if (this.autoOpts || !this.linux || !(this.helperGiven || fs.existsSync(this.helper))) return false;
+    this.autoOpts = { ...AUTO, ...o };
+    this.autoStarted = Date.now(); this.autoFirst = true; this.autoTries = 0;
+    if (this.autoOn()) this.autoSchedule(this.autoOpts.firstMs);
+    return true;
+  }
+  autoStop() { clearTimeout(this.autoTimer); this.autoTimer = null; this.autoAt = 0; this.autoOpts = null; }
+  autoSchedule(ms) {
+    clearTimeout(this.autoTimer);
+    this.autoAt = Date.now() + ms;
+    this.autoTimer = setTimeout(() => this.autoTick().catch((e) => this.log(`auto-update: ${e.stack || e}`)), ms);
+    this.autoTimer.unref?.();
+  }
+  // the switch: on → look now (and install when nothing is playing); off → nothing happens by itself any more
+  autoSet(on) {
+    this.cfg.set({ updateAuto: !!on }); this.cfg.saveNow?.();
+    if (!this.autoOpts) return;
+    clearTimeout(this.autoTimer); this.autoTimer = null; this.autoAt = 0; this.autoError = '';
+    if (on) { this.autoFirst = false; this.autoTries = 0; this.autoSchedule(this.autoOpts.nowMs); }
+  }
+  async autoTick() {
+    clearTimeout(this.autoTimer); this.autoTimer = null;
+    const o = this.autoOpts;
+    if (!o || !this.autoOn() || this.autoRunning) return;
+    this.autoRunning = true;
+    let wait = o.dayMs, installing = false;
+    const within = async (p, ms) => { const r = await withTimeout(p, ms, AUTO); if (r === AUTO) throw new Error('timed out'); return r; };
+    try {
+      const u = await within(this.checkUpdate(), 60000);
+      const first = this.autoFirst && Date.now() - this.autoStarted < o.bootMs;
+      this.autoFirst = false; this.autoError = ''; this.autoTries = 0;
+      if (u.available) {
+        const last = this.cfg.get('updateAutoLast', null);
+        if (last && last.ok && last.to === u.latest) {
+          // it was installed by itself before and the player still is not this version: not again by itself (it would restart every few minutes)
+          this.autoError = `Version ${u.latest} was installed, but the player still reports ${this.version}. It is not tried again by itself — use “Install ${u.latest}”.`;
+        } else if (!first && this.busy()) {
+          wait = o.busyMs; this.log(`auto-update: ${u.latest} is ready; something is playing — waiting`);
+        } else {
+          installing = true; this.log(`auto-update: installing ${u.latest}`);
+          await within(this.installUpdate(), 300000);
+          this.cfg.set({ updateAutoLast: { at: Date.now(), ok: true, from: this.version, to: u.latest } }); this.cfg.saveNow?.();      // (the player restarts in 2 seconds)
+        }
+      }
+    } catch (e) {
+      const m = String((e && e.message) || e).replace(/^bk-helper: /, ''), why = `${m} ${(e && e.cause && (e.cause.code || e.cause.message)) || ''}`;
+      this.autoError = /fetch failed|ENOTFOUND|EAI_AGAIN|ECONN|ETIMEDOUT|ENETUNREACH|timed out|aborted/i.test(why) ? 'The Pi could not reach GitHub (is it online?)' : m;
+      if (installing) { this.cfg.set({ updateAutoLast: { at: Date.now(), ok: false, to: this.update.latest, error: this.autoError } }); this.cfg.saveNow?.(); }
+      wait = o.retryMs[this.autoTries] ?? o.dayMs; this.autoTries++;
+      this.log(`auto-update: ${m}`);
+    } finally { this.autoRunning = false; }
+    if (this.autoOpts && this.autoOn()) this.autoSchedule(wait);
   }
   // input: given on stdin (a Wi-Fi password — never on a command line); out: what it printed
   runHelper(args, input) {
@@ -317,7 +390,8 @@ class System {
     for (const l of (await this.nmcli(['-t', '-f', 'UUID,TYPE,NAME,ACTIVE', 'con', 'show'])).split('\n').filter(Boolean)) {
       const [uuid, type, name, active] = nmFields(l);
       if (type !== '802-11-wireless') continue;
-      const [ssid = '', hidden = ''] = (await this.nmcli(['-g', '802-11-wireless.ssid,802-11-wireless.hidden', 'con', 'show', uuid])).split('\n');
+      const [ssid = '', hidden = '', mode = ''] = (await this.nmcli(['-g', '802-11-wireless.ssid,802-11-wireless.hidden,802-11-wireless.mode', 'con', 'show', uuid])).split('\n');
+      if (mode.trim() === 'ap') continue;                    // the Pi's own hotspot: its own card (Phone hotspot), not a network to join
       saved.push({ uuid, name, ssid: ssid.trim() || name, hidden: hidden.trim() === 'yes', active: active === 'yes' });
     }
     const r = await this.region();
@@ -362,6 +436,74 @@ class System {
     if (on && country) { const c = await this.setCountry(country); if (!c.ok) return c; }
     const r = await this.runHelper(['wifi-radio', on ? 'on' : 'off']);
     return r.code === 0 ? { ok: true, msg: on ? 'Wi-Fi on' : 'Wi-Fi off' } : { ok: false, error: this.helperError(r, 'Could not change Wi-Fi') };
+  }
+
+  // ---------- Settings › Network › Phone hotspot ----------
+  // The Pi's own Wi-Fi network (a NetworkManager access point with the address 10.42.0.1): a phone joins it and opens the
+  // player — no router needed. One radio: while it is on, the Pi's normal Wi-Fi is off (a cable keeps working).
+  // The name and the password are kept here (the page shows them, with a join QR code) and in a file only root can read; the
+  // password reaches the helper on stdin only. start: off = only when turned on · on = at every start · fallback = at start
+  // when no saved Wi-Fi network is in reach.
+  hotspotCfg() {
+    const h = this.cfg.get('hotspot') || {};
+    return { ssid: String(h.ssid || ''), pass: String(h.pass || ''), start: HOTSPOT_START.includes(h.start) ? h.start : 'off' };
+  }
+  async hotspotInfo() {
+    if (!this.linux) return { ok: true, available: false, why: 'The hotspot is set on the Raspberry Pi' };
+    const devs = (await this.nmcli(['-t', '-f', 'DEVICE,TYPE,STATE', 'dev'])).split('\n').filter(Boolean).map(nmFields);
+    const dev = devs.find(d => d[1] === 'wifi');
+    if (!dev) return { ok: true, available: false, why: 'This Pi has no Wi-Fi' };
+    const radio = (await this.nmcli(['radio', 'wifi'])).trim() === 'enabled';
+    const cable = devs.some(d => d[1] === 'ethernet' && /^connected/.test(d[2] || ''));
+    const cfg = this.hotspotCfg();
+    let saved = false, on = false;
+    for (const l of (await this.nmcli(['-t', '-f', 'UUID,TYPE,NAME,ACTIVE', 'con', 'show'])).split('\n').filter(Boolean)) {
+      const [, type, name, active] = nmFields(l);
+      if (type === '802-11-wireless' && name === HOTSPOT_NAME) { saved = true; on = active === 'yes'; break; }
+    }
+    let address = HOTSPOT_ADDR, clients = null;
+    if (on) {
+      const now = ((await this.nmcli(['-g', 'IP4.ADDRESS', 'device', 'show', dev[0]])).split('\n')[0] || '').split('|')[0].split('/')[0].trim();
+      if (IP4.test(now)) address = now;
+      const st = String(await this.iw(['dev', dev[0], 'station', 'dump']) || '');
+      if (st) clients = (st.match(/^Station /gm) || []).length;
+    }
+    const r = await this.region();
+    return {
+      ok: true, available: true, device: dev[0], radio, country: r.country, cable,
+      configured: saved && !!cfg.ssid && !!cfg.pass, ssid: cfg.ssid, password: cfg.pass, start: cfg.start,
+      on, address, clients, port: this.port, hostname: os.hostname(),
+    };
+  }
+  // the name and the password, and when it starts by itself; a hotspot that is on starts again with them
+  async hotspotSet(x = {}) {
+    if (!this.linux) return { ok: false, error: 'The hotspot is set on the Raspberry Pi' };
+    const ssid = String(x.ssid || ''), password = String(x.password || ''), start = HOTSPOT_START.includes(x.start) ? x.start : 'off';
+    if (!ssid || Buffer.byteLength(ssid) > 32 || /[\x00-\x1f\x7f]/.test(ssid)) return { ok: false, error: 'Type the hotspot name (32 characters at most)' };
+    if (!/^[\x20-\x7e]{8,63}$/.test(password)) return { ok: false, error: 'A Wi-Fi password has 8 to 63 characters (letters, numbers and signs — no accents)' };
+    const r = await this.runHelper(['hotspot-set', ssid, start], password + '\n');
+    if (r.code !== 0) return { ok: false, error: this.helperError(r, 'Could not save the hotspot') };
+    this.cfg.set({ hotspot: { ssid, pass: password, start } });
+    return { ok: true, msg: `Hotspot “${ssid}” saved` };
+  }
+  async hotspotStart({ start } = {}) {
+    if (!this.linux) return { ok: false, error: 'The hotspot is set on the Raspberry Pi' };
+    if (!HOTSPOT_START.includes(start)) return { ok: false, error: 'Choose when the hotspot starts' };
+    const r = await this.runHelper(['hotspot-auto', start]);
+    if (r.code !== 0) return { ok: false, error: this.helperError(r, 'Could not change when the hotspot starts') };
+    this.cfg.set({ hotspot: { ...this.hotspotCfg(), start } });
+    return { ok: true, msg: start === 'on' ? 'The hotspot starts at every start' : start === 'fallback' ? 'The hotspot starts when no saved Wi-Fi network is in reach' : 'The hotspot starts only when you turn it on' };
+  }
+  async hotspotOn() {
+    if (!this.linux) return { ok: false, error: 'The hotspot is set on the Raspberry Pi' };
+    if (!(await this.region()).country) return { ok: false, error: 'Choose the Wi-Fi country first (Turn Wi-Fi on, above — or Settings › This Pi › Region)' };
+    const r = await this.runHelper(['hotspot-on']);
+    return r.code === 0 ? { ok: true, msg: `The hotspot is on — phones can join it (${HOTSPOT_ADDR})` } : { ok: false, error: this.helperError(r, 'Could not start the hotspot') };
+  }
+  async hotspotOff() {
+    if (!this.linux) return { ok: false, error: 'The hotspot is set on the Raspberry Pi' };
+    const r = await this.runHelper(['hotspot-off']);
+    return r.code === 0 ? { ok: true, msg: 'The hotspot is off — the Pi goes back to its saved Wi-Fi network' } : { ok: false, error: this.helperError(r, 'Could not turn the hotspot off') };
   }
 
   // ---------- Settings › This Pi › Region: the time zone and the country ----------

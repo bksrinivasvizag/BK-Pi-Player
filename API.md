@@ -113,8 +113,22 @@ folder but is left out of the slideshow) · `tvMusicDelete {name}` ·
 `tvStart` · `tvStats`
 
 **This Pi:** `system` · `clock` · `timeSync` · `timeSet {now}` · `wifi` · `wifiScan` · `wifiConnect` · `wifiForget` ·
-`wifiUp` · `wifiRadio` · `region` · `regionSet` · `net` · `netSet` · `netKeep` · `updateCheck` · `updateInstall` ·
+`wifiUp` · `wifiRadio` · `region` · `regionSet` · `net` · `netSet` · `netKeep` · `updateCheck` · `updateInstall` · `updateAuto {on}` ·
 `remoteKey {key | newKey}` · `qr {text}` · `restartPlayer` · `reboot` · `shutdown`
+
+**Automatic updates (Settings › This Pi › Update automatically; on unless switched off; also on the audio player's page):** `updateAuto {on}` → `{ ok, auto, msg }`.
+`system` answers `update: { checked, latest, available, notes, auto, autoLast: { at, ok, from, to, error } | null, autoError }`. A few minutes after the
+player starts and then every day the Pi looks for the newest release and installs a newer one the way `updateInstall` does (checksum
+checked, the old version kept). A look that fails (no internet) is tried again after 5, 15 and 60 minutes, then the next day
+(`autoError`). The first look after a start installs at once; later ones wait while a video or a song is playing and try again every
+30 minutes. A version it installed that is still not the one running is not installed again by itself.
+
+**Phone hotspot (the Pi's own Wi-Fi network, Settings › Network; the audio player's page answers the same as `/audio/api/q/hotspot…`):**
+`hotspot` → `{available, radio, country, cable, configured, ssid, password, start, on, address, clients}` ·
+`hotspotSet {ssid, password, start}` (`start`: `off` — only when turned on · `on` — at every start · `fallback` — at start when no saved
+Wi-Fi network is in reach; the password goes to the helper on stdin, never on a command line) · `hotspotStart {start}` ·
+`hotspotOn` · `hotspotOff`. One Wi-Fi radio: while the hotspot is on, the Pi's normal Wi-Fi is off (a cable keeps working); the Pi is
+`10.42.0.1` on it. The hotspot is not listed with the saved Wi-Fi networks (`wifi`) and has no fixed-address panel (`net`).
 
 **Settings, the order of its sections (dragged by its handles on every screen of the video player's page and on the audio player's page — one list for both, the same on every device):** `settingsOrder` →
 `{order: [section names]}` · `settingsOrderSet {order}` (a list of names, at most 40; `[]` is each page's own order again). Both pages answer them (the audio player's as `/audio/api/q/settingsOrder…`); the list is one shared config key. A page keeps the names it does not have in the list, so the other page's arrangement is not lost.
