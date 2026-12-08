@@ -17,6 +17,14 @@ const MODES = [
 // the audio player is not a TV mode: its tile / tab opens the audio page (/audio/)
 const AUDIO = { id: 'audio', tile: 'audio', label: 'Audio player', short: 'Audio', icon: 'note', blurb: 'Songs, playlists and the schedule' };
 const audioUrl = () => '/audio/' + (KEY ? '?k=' + encodeURIComponent(KEY) : '');
+// the toolbar's phone icon: this screen on the phone remote (/phone/ opens on "?r=pictures", once), in this tab
+const phoneUrl = () => {
+  const q = [];
+  if (KEY) q.push('k=' + encodeURIComponent(KEY));
+  if (ROUTE && ROUTE !== 'home') q.push('r=' + encodeURIComponent(ROUTE));
+  return '/phone/' + (q.length ? '?' + q.join('&') : '');
+};
+$('#phoneBtn').addEventListener('click', () => location.assign(phoneUrl()));
 // what the server says is on (profile): tiles / features / direct — everything on, until the Pi has said
 const tileIds = () => (Array.isArray(ST.tiles) && ST.tiles.length ? ST.tiles.map(t => t.id) : ['audio', 'video', 'pictures', 'videos', 'youtube', 'slideshow']);
 const hasTile = (id) => tileIds().includes(id);

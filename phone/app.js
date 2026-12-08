@@ -54,6 +54,7 @@
     picture: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>',
     yt: '<rect x="2.5" y="5.5" width="19" height="13" rx="4"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor" stroke="none"/>',
     home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-6h4v6"/>',
+    monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     slides: '<rect x="6" y="3.5" width="15" height="11" rx="2"/><path d="M3 8v10a2 2 0 0 0 2 2h12"/><circle cx="11" cy="8" r="1.4" fill="currentColor"/><path d="M21 12l-4-3.5L9 14.5"/>',
     player: '<rect x="2.5" y="4.5" width="19" height="12.5" rx="2.5"/><path d="M10 8.5v4.5l4-2.25z" fill="currentColor"/><path d="M8 20.5h8"/>',
     loopvideo: '<rect x="2.5" y="5" width="12" height="11" rx="2.2"/><path d="M14.5 9.2 20 6.5v8l-5.5-2.7z"/><path d="M5 19.5h9M12 17.5l2 2-2 2" stroke-width="1.8"/>',
@@ -622,6 +623,8 @@
     return m && (!gotState || modeOn(m)) ? h : 'home';
   };
   const noBar = () => gotState && st.direct === 'video';
+  // the full page of the screen that is open here (the top bar's monitor icon and the footer link): "/#pictures"
+  const setFullHref = () => { const h = '/?k=' + KQ + (ROUTE && ROUTE !== 'home' ? '#' + ROUTE : ''); $('#fullIcon').href = h; $('#fullLink').href = h; };
   const go = (route) => { nlog('go(' + route + ')'); if (location.hash === '#' + route) showRoute(); else location.hash = route; };
   let extDismissed = '';
   // Stay put (seen on an iPad: a mode screen opened and was back on Home within a second, with no tap on Home): a jump to
@@ -637,6 +640,7 @@
     }
     if (next !== ROUTE) enteredAt = Date.now();
     ROUTE = next;
+    setFullHref();
     try { sessionStorage.setItem(NAV_KEY, JSON.stringify({ r: ROUTE, at: Date.now() })); } catch {}
     nlog('showRoute → ' + ROUTE);
     const m = modeByRoute(ROUTE);
@@ -952,6 +956,13 @@
     const nav = JSON.parse(sessionStorage.getItem(NAV_KEY) || 'null');
     if (nav && nav.r && nav.r !== 'home' && modeByRoute(nav.r) && Date.now() - nav.at < 8000) { startRoute = nav.r; nlog('page reloaded: back to ' + nav.r); }
   } catch {}
+  // the full page's phone icon opens this remote on the same screen: "?r=pictures" — used once, then taken out of the address
+  // (a plain reload still starts on Home, as before)
+  try {
+    const u = new URL(location.href), r = u.searchParams.get('r');
+    if (r !== null) { u.searchParams.delete('r'); history.replaceState(null, '', u.pathname + u.search); }
+    if (r && modeByRoute(r)) { startRoute = r; nlog('opened on ' + r + ' (from the full page)'); }
+  } catch {}
   history.replaceState(null, '', location.pathname + location.search + '#' + startRoute);
 
   // ---------------- no internet time: set the Pi's clock from this phone ----------------
@@ -980,7 +991,8 @@
   });
 
   // ---------------- footer ----------------
-  $('#fullLink').href = '/?k=' + KQ;
+  $('#fullIcon').innerHTML = ic('monitor');
+  setFullHref();
   $('#piAddr').textContent = location.host;
   async function loadSystem() {
     const r = await q('system', {}, true);

@@ -67,7 +67,7 @@
     tv: '<rect x="2.5" y="6" width="19" height="13" rx="2"/><path d="M8.5 2.5 12 6l3.5-3.5M8 22h8"/>',
     bt: '<path d="M7 7l10 10-5 5V2l5 5L7 17"/>',
   };
-  const FULL_URL = '/?k=' + encodeURIComponent(K);   // the full page (desktop design)
+  const FULL_URL = '/audio/?k=' + encodeURIComponent(K);   // the audio player's full page (desktop design) — the phone icon of its toolbar comes here
   const ic = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n] || ''}</svg>`;
 
   // ---------------- what this remote shows (Customize, saved on this device) ----------------

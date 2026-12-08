@@ -2049,6 +2049,8 @@ function openSettings(section = null) {
   showRemote();
 }
 $('#settingsBtn').onclick = () => { if ($('#settingsModal').hidden) openSettings(); else closeModal($('#settingsModal')); };
+// the toolbar's phone icon: the audio player's phone remote, in this tab (its monitor icon comes back here)
+$('#phoneBtn').addEventListener('click', () => location.assign('/audio/phone/' + (KEY ? '?k=' + encodeURIComponent(KEY) : '')));
 $('#themeSelect').addEventListener('change', (e) => applyTheme(e.target.value));
 $('#themeCards').addEventListener('click', (e) => { const b = e.target.closest('[data-theme]'); if (b) applyTheme(b.dataset.theme); });
 if (isMac) {
