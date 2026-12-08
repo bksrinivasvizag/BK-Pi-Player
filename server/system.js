@@ -59,6 +59,7 @@ const nmFields = (line) => line.split(/(?<!\\):/).map(s => s.replace(/\\(.)/g, '
 const NET_UNDO_MS = 180000;
 // Settings › Network › Phone hotspot: the profile's name (bk-helper) and the address NetworkManager gives the Pi on it
 const HOTSPOT_NAME = 'BK Player hotspot', HOTSPOT_ADDR = '10.42.0.1', HOTSPOT_START = ['off', 'on', 'fallback'];
+const MAC = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;             // a Wi-Fi adapter's hardware address (capitals)
 // a clock chip's time before 2025 was never set, or it lost its coin cell (a DS3231 starts again at 2000)
 const RTC_SANE = Date.UTC(2025, 0, 1) / 1000;
 // Settings › This Pi › Update automatically: the first look comes a few minutes after the player starts (the Pi has just booted: the
@@ -376,12 +377,14 @@ class System {
   async wifiInfo() {
     if (!this.linux) return { ok: true, available: false, why: 'Wi-Fi is set on the Raspberry Pi' };
     const devs = (await this.nmcli(['-t', '-f', 'DEVICE,TYPE,STATE', 'dev'])).split('\n').filter(Boolean).map(nmFields);
-    const dev = devs.find(d => d[1] === 'wifi');
+    const wl = devs.filter(d => d[1] === 'wifi');
+    const dev = await this.normalWifiDev(wl);            // (with a second adapter the hotspot has: the other one)
     if (!dev) return { ok: true, available: false, why: 'This Pi has no Wi-Fi' };
     const radio = (await this.nmcli(['radio', 'wifi'])).trim() === 'enabled';
     let current = null;
     if (radio) {
-      for (const l of (await this.nmcli(['-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', 'dev', 'wifi', 'list', '--rescan', 'no'])).split('\n').filter(Boolean)) {
+      const list = wl.length >= 2 ? ['dev', 'wifi', 'list', 'ifname', dev[0], '--rescan', 'no'] : ['dev', 'wifi', 'list', '--rescan', 'no'];
+      for (const l of (await this.nmcli(['-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', ...list])).split('\n').filter(Boolean)) {
         const [inUse, ssid, signal, security] = nmFields(l);
         if (inUse === '*') { current = { ssid, signal: +signal || 0, security }; break; }
       }
@@ -438,31 +441,73 @@ class System {
     return r.code === 0 ? { ok: true, msg: on ? 'Wi-Fi on' : 'Wi-Fi off' } : { ok: false, error: this.helperError(r, 'Could not change Wi-Fi') };
   }
 
+  // ---------- the Wi-Fi adapters: the Pi's own and USB ones ----------
+  // A hardware address as AA:BB:CC:DD:EE:FF (nmcli may write the colons as \:)
+  async macOf(dev) { return String((await this.nmcli(['-g', 'GENERAL.HWADDR', 'dev', 'show', dev])).split('\n')[0] || '').replace(/\\/g, '').trim().toUpperCase(); }
+  // the adapter of the normal Wi-Fi: the first one — but not the one the hotspot was given (a second adapter), when there is another.
+  // (bk-helper's wifi_dev does the same.) wl: the Wi-Fi rows of `nmcli dev`
+  async normalWifiDev(wl) {
+    const mac = this.hotspotCfg().adapter;
+    if (wl.length < 2 || !mac) return wl[0];
+    for (const d of wl) if ((await this.macOf(d[0])) !== mac) return d;
+    return wl[0];
+  }
+  // the adapter the hotspot is on: the one with the chosen hardware address (missing: it is not plugged in), else the first
+  async hotspotDev(wl) {
+    const mac = this.hotspotCfg().adapter;
+    if (!mac) return { dev: wl[0], missing: false };
+    for (const d of wl) if ((await this.macOf(d[0])) === mac) return { dev: d, missing: false };
+    return { dev: null, missing: true };
+  }
+  // every adapter: { dev, mac, driver, usb, ap (can make a hotspot; true when the Pi does not say), state, ssid (the network it is on) }
+  async wifiAdapters(wl) {
+    const out = [];
+    for (const d of wl) {
+      const [mac = '', driver = '', udi = ''] = String(await this.nmcli(['-g', 'GENERAL.HWADDR,GENERAL.DRIVER,GENERAL.UDI', 'dev', 'show', d[0]])).split('\n');
+      const ap = String(await this.nmcli(['-g', 'WIFI-PROPERTIES.AP', 'dev', 'show', d[0]])).split('\n')[0].trim();
+      let ssid = '';
+      if (/^connected/.test(d[2] || '')) {
+        for (const l of String(await this.nmcli(['-t', '-f', 'IN-USE,SSID', 'dev', 'wifi', 'list', 'ifname', d[0], '--rescan', 'no'])).split('\n').filter(Boolean)) {
+          const [inUse, name] = nmFields(l);
+          if (inUse === '*') { ssid = name; break; }
+        }
+      }
+      out.push({ dev: d[0], mac: mac.replace(/\\/g, '').trim().toUpperCase(), driver: driver.trim(), usb: /\/usb\d/.test(udi), ap: !/^no$/i.test(ap), state: d[2] || '', ssid });
+    }
+    return out;
+  }
+
   // ---------- Settings › Network › Phone hotspot ----------
   // The Pi's own Wi-Fi network (a NetworkManager access point with the address 10.42.0.1): a phone joins it and opens the
-  // player — no router needed. One radio: while it is on, the Pi's normal Wi-Fi is off (a cable keeps working).
+  // player — no router needed. On one radio, while it is on the Pi's normal Wi-Fi is off (a cable keeps working); on a second
+  // (USB) Wi-Fi adapter of its own both are on at once: the adapter is chosen (hotspotSet adapter: its hardware address).
   // The name and the password are kept here (the page shows them, with a join QR code) and in a file only root can read; the
   // password reaches the helper on stdin only. start: off = only when turned on · on = at every start · fallback = at start
   // when no saved Wi-Fi network is in reach.
   hotspotCfg() {
-    const h = this.cfg.get('hotspot') || {};
-    return { ssid: String(h.ssid || ''), pass: String(h.pass || ''), start: HOTSPOT_START.includes(h.start) ? h.start : 'off' };
+    const h = this.cfg.get('hotspot') || {}, mac = String(h.adapter || '').toUpperCase();
+    return { ssid: String(h.ssid || ''), pass: String(h.pass || ''), start: HOTSPOT_START.includes(h.start) ? h.start : 'off', adapter: MAC.test(mac) ? mac : '' };
   }
   async hotspotInfo() {
     if (!this.linux) return { ok: true, available: false, why: 'The hotspot is set on the Raspberry Pi' };
     const devs = (await this.nmcli(['-t', '-f', 'DEVICE,TYPE,STATE', 'dev'])).split('\n').filter(Boolean).map(nmFields);
-    const dev = devs.find(d => d[1] === 'wifi');
-    if (!dev) return { ok: true, available: false, why: 'This Pi has no Wi-Fi' };
+    const wl = devs.filter(d => d[1] === 'wifi');
+    if (!wl.length) return { ok: true, available: false, why: 'This Pi has no Wi-Fi' };
     const radio = (await this.nmcli(['radio', 'wifi'])).trim() === 'enabled';
     const cable = devs.some(d => d[1] === 'ethernet' && /^connected/.test(d[2] || ''));
     const cfg = this.hotspotCfg();
+    const { dev, missing } = await this.hotspotDev(wl);
+    const normal = await this.normalWifiDev(wl);
+    // a second adapter of its own for the hotspot: the normal Wi-Fi stays on (nothing to warn about)
+    const separate = wl.length >= 2 && !!dev && dev[0] !== normal[0];
+    const adapters = wl.length >= 2 || cfg.adapter ? await this.wifiAdapters(wl) : [];       // (the choice is shown with two, or while the chosen one is unplugged)
     let saved = false, on = false;
     for (const l of (await this.nmcli(['-t', '-f', 'UUID,TYPE,NAME,ACTIVE', 'con', 'show'])).split('\n').filter(Boolean)) {
       const [, type, name, active] = nmFields(l);
       if (type === '802-11-wireless' && name === HOTSPOT_NAME) { saved = true; on = active === 'yes'; break; }
     }
     let address = HOTSPOT_ADDR, clients = null;
-    if (on) {
+    if (on && dev) {
       const now = ((await this.nmcli(['-g', 'IP4.ADDRESS', 'device', 'show', dev[0]])).split('\n')[0] || '').split('|')[0].split('/')[0].trim();
       if (IP4.test(now)) address = now;
       const st = String(await this.iw(['dev', dev[0], 'station', 'dump']) || '');
@@ -470,20 +515,32 @@ class System {
     }
     const r = await this.region();
     return {
-      ok: true, available: true, device: dev[0], radio, country: r.country, cable,
+      ok: true, available: true, device: dev ? dev[0] : '', radio, country: r.country, cable,
       configured: saved && !!cfg.ssid && !!cfg.pass, ssid: cfg.ssid, password: cfg.pass, start: cfg.start,
+      adapter: cfg.adapter, adapters, normal: normal[0], separate, adapterMissing: missing,
       on, address, clients, port: this.port, hostname: os.hostname(),
     };
   }
-  // the name and the password, and when it starts by itself; a hotspot that is on starts again with them
+  // the name and the password, and when it starts by itself (and, with a second Wi-Fi adapter, which adapter: its hardware address;
+  // '' = the first); a hotspot that is on starts again with them
   async hotspotSet(x = {}) {
     if (!this.linux) return { ok: false, error: 'The hotspot is set on the Raspberry Pi' };
     const ssid = String(x.ssid || ''), password = String(x.password || ''), start = HOTSPOT_START.includes(x.start) ? x.start : 'off';
     if (!ssid || Buffer.byteLength(ssid) > 32 || /[\x00-\x1f\x7f]/.test(ssid)) return { ok: false, error: 'Type the hotspot name (32 characters at most)' };
     if (!/^[\x20-\x7e]{8,63}$/.test(password)) return { ok: false, error: 'A Wi-Fi password has 8 to 63 characters (letters, numbers and signs — no accents)' };
-    const r = await this.runHelper(['hotspot-set', ssid, start], password + '\n');
+    // not given: the adapter stays as it was
+    const adapter = x.adapter === undefined ? this.hotspotCfg().adapter : String(x.adapter || '').toUpperCase();
+    if (adapter) {
+      if (!MAC.test(adapter)) return { ok: false, error: 'Choose the Wi-Fi adapter from the list' };
+      const wl = (await this.nmcli(['-t', '-f', 'DEVICE,TYPE,STATE', 'dev'])).split('\n').filter(Boolean).map(nmFields).filter(d => d[1] === 'wifi');
+      let at = null;
+      for (const d of wl) if ((await this.macOf(d[0])) === adapter) { at = d; break; }
+      if (!at) return { ok: false, error: 'That Wi-Fi adapter is not plugged in' };
+      if (/^no$/i.test(String(await this.nmcli(['-g', 'WIFI-PROPERTIES.AP', 'dev', 'show', at[0]])).split('\n')[0].trim())) return { ok: false, error: `The adapter ${at[0]} cannot make a hotspot — choose another` };
+    }
+    const r = await this.runHelper(['hotspot-set', ssid, start, ...(adapter ? [adapter] : [])], password + '\n');
     if (r.code !== 0) return { ok: false, error: this.helperError(r, 'Could not save the hotspot') };
-    this.cfg.set({ hotspot: { ssid, pass: password, start } });
+    this.cfg.set({ hotspot: { ssid, pass: password, start, adapter } });
     return { ok: true, msg: `Hotspot “${ssid}” saved` };
   }
   async hotspotStart({ start } = {}) {

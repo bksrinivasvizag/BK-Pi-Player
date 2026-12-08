@@ -32,9 +32,11 @@
 #   wifi-radio on|off                                   Wi-Fi on / off
 #   wifi-country CC                                     the country (region) for Wi-Fi — Raspberry Pi OS keeps
 #       Wi-Fi off until it is set (raspi-config)
-#   hotspot-set SSID off|on|fallback                    save the Pi's own Wi-Fi network (the password on stdin; a NetworkManager access point at
-#       10.42.0.1, WPA2, 2.4 GHz); off = starts only when turned on, on = at every start, fallback = at start when no saved Wi-Fi is in reach
-#   hotspot-on | hotspot-off                            turn it on (the Pi's normal Wi-Fi goes off: one radio) / off (the normal Wi-Fi comes back)
+#   hotspot-set SSID off|on|fallback [MAC]              save the Pi's own Wi-Fi network (the password on stdin; a NetworkManager access point at
+#       10.42.0.1, WPA2, 2.4 GHz); off = starts only when turned on, on = at every start, fallback = at start when no saved Wi-Fi is in reach;
+#       MAC = the hardware address of the Wi-Fi adapter it is made on (a second, USB adapter: the Pi's normal Wi-Fi then stays on its own)
+#   hotspot-on | hotspot-off                            turn it on (on one radio the Pi's normal Wi-Fi goes off; on its own adapter it does not) / off
+#       (the normal Wi-Fi comes back, where it had gone off)
 #   hotspot-auto off|on|fallback                        when it starts by itself (the name and password stay)
 #   set-timezone ZONE                                   the Pi's time zone, e.g. Asia/Kolkata (Settings › This Pi)
 #   bt-unblock [hciN]                                   turn Bluetooth on the first time (Raspberry Pi OS blocks it)
@@ -541,7 +543,22 @@ RE_CC='^[A-Z]{2}$'
 RE_TZ='^[A-Za-z]+(/[A-Za-z0-9_+-]+){0,2}$'
 NMDIR=/etc/NetworkManager/system-connections
 ok_ssid() { [ -n "$1" ] && [ "$(printf '%s' "$1" | wc -c)" -le 32 ] && ! [[ "$1" =~ [[:cntrl:]] ]]; }
-wifi_dev() { nmcli -t -f DEVICE,TYPE dev 2>/dev/null | awk -F: '$2=="wifi"{print $1; exit}'; }
+RE_MAC='^([0-9A-F]{2}:){5}[0-9A-F]{2}$'
+wifi_devs() { nmcli -t -f DEVICE,TYPE dev 2>/dev/null | awk -F: '$2=="wifi"{print $1}'; }
+# a Wi-Fi adapter's hardware address (capitals; nmcli may write the colons as \:) and the adapter that has an address ("" / 1: not plugged in)
+dev_mac() { nmcli -g GENERAL.HWADDR dev show "$1" 2>/dev/null | head -n1 | tr -d '\134' | tr 'a-f' 'A-F'; }
+dev_of_mac() { local d; for d in $(wifi_devs); do [ "$(dev_mac "$d")" = "$1" ] && { printf '%s' "$d"; return 0; }; done; return 1; }
+# the adapter of the Pi's normal Wi-Fi: the first one — but not the one the hotspot was given (a second adapter), when there is another.
+# (With one adapter only, the hotspot and the normal Wi-Fi share it: the hotspot's adapter is the one that is left.)
+wifi_dev() {
+  local hm hd="" d first=""
+  hm=$(hotspot_mac) && hd=$(dev_of_mac "$hm") || hd=""
+  for d in $(wifi_devs); do
+    [ -n "$first" ] || first=$d
+    [ "$d" = "$hd" ] || { printf '%s' "$d"; return 0; }
+  done
+  printf '%s' "$first"
+}
 wifi_on_check() { nmcli radio wifi 2>/dev/null | grep -q enabled || die "Wi-Fi is off — turn it on first"; }
 # a keyfile value: backslashes and spaces written the way NetworkManager reads them back
 # (sed, not ${s//…/…}: bash versions differ in how they read a backslash in that replacement, and a password must come out exactly)
@@ -630,21 +647,35 @@ wifi_country() {
 HOTSPOT_FILE="$NMDIR/bk-hotspot.nmconnection"
 hotspot_uuid() { local u=""; [ -f "$HOTSPOT_FILE" ] && u=$(sed -n 's/^uuid=//p' "$HOTSPOT_FILE" | head -n1); [[ "$u" =~ $RE_UUID ]] && printf '%s' "$u"; }
 hotspot_up_now() { local u; u=$(hotspot_uuid) || return 1; nmcli -t -f UUID con show --active 2>/dev/null | grep -qx "$u"; }
+# the adapter the saved hotspot is pinned to by its hardware address ("" / 1: it is on whichever adapter is first), and the adapter it is on now
+hotspot_mac() { local m=""; [ -f "$HOTSPOT_FILE" ] && m=$(sed -n 's/^mac-address=//p' "$HOTSPOT_FILE" | head -n1 | tr 'a-f' 'A-F'); [[ "$m" =~ $RE_MAC ]] && printf '%s' "$m"; }
+hotspot_dev() { local m; if m=$(hotspot_mac); then dev_of_mac "$m"; else sed -n 's/^interface-name=//p' "$HOTSPOT_FILE" 2>/dev/null | head -n1; fi; }
 hotspot_set() {
-  local ssid="$1" start="$2" pw="" d uuid bytes ac prio was=""
+  local ssid="$1" start="$2" mac="${3:-}" pw="" d uuid bytes ac prio was=""
   ok_ssid "$ssid" || die "Type the network name (32 characters at most)"
   case "$start" in off) ac=false; prio=0 ;; on) ac=true; prio=100 ;; fallback) ac=true; prio=-10 ;; *) die "usage" ;; esac
   IFS= read -r pw || true
   { [ ${#pw} -ge 8 ] && [ ${#pw} -le 63 ] && [[ "$pw" =~ ^[[:print:]]+$ ]]; } || die "A Wi-Fi password has 8 to 63 characters"
-  d=$(wifi_dev); [ -n "$d" ] || die "This Pi has no Wi-Fi"
+  if [ -n "$mac" ]; then
+    # a chosen adapter (a second, USB one): the hotspot is pinned to its hardware address — its name (wlan1, wlx…) can change
+    mac=$(printf '%s' "$mac" | tr 'a-f' 'A-F')
+    [[ "$mac" =~ $RE_MAC ]] || die "usage"
+    d=$(dev_of_mac "$mac") || die "That Wi-Fi adapter is not plugged in"
+  else
+    d=$(wifi_devs | head -n1); [ -n "$d" ] || die "This Pi has no Wi-Fi"
+  fi
   bytes=$(printf '%s' "$ssid" | od -An -tu1 -v | tr -s ' \n' ';' | sed 's/^;//; s/;$//')
   uuid=$(hotspot_uuid) || uuid=$(cat /proc/sys/kernel/random/uuid)
   hotspot_up_now && was=1
   mkdir -p "$NMDIR"
   ( umask 077
     {
-      printf '[connection]\nid=BK Player hotspot\nuuid=%s\ntype=wifi\ninterface-name=%s\nautoconnect=%s\nautoconnect-priority=%s\n\n' "$uuid" "$d" "$ac" "$prio"
-      printf '[wifi]\nmode=ap\nssid=%s;\nband=bg\nhidden=false\n\n' "$bytes"
+      printf '[connection]\nid=BK Player hotspot\nuuid=%s\ntype=wifi\n' "$uuid"
+      [ -n "$mac" ] || printf 'interface-name=%s\n' "$d"
+      printf 'autoconnect=%s\nautoconnect-priority=%s\n\n' "$ac" "$prio"
+      printf '[wifi]\nmode=ap\nssid=%s;\nband=bg\nhidden=false\n' "$bytes"
+      [ -z "$mac" ] || printf 'mac-address=%s\n' "$mac"
+      printf '\n'
       printf '[wifi-security]\nkey-mgmt=wpa-psk\nproto=rsn;\npairwise=ccmp;\ngroup=ccmp;\npsk=%s\n\n' "$(esc_kf "$pw")"
       printf '[ipv4]\nmethod=shared\naddress1=10.42.0.1/24\n\n[ipv6]\nmethod=ignore\n'
     } > "$HOTSPOT_FILE.new" )
@@ -656,16 +687,19 @@ hotspot_set() {
   return 0
 }
 hotspot_on() {
-  local uuid; uuid=$(hotspot_uuid) || die "Set the hotspot's name and password first"
+  local uuid hm; uuid=$(hotspot_uuid) || die "Set the hotspot's name and password first"
+  if hm=$(hotspot_mac); then dev_of_mac "$hm" >/dev/null || die "The hotspot's Wi-Fi adapter is not plugged in"; fi
   wifi_on_check
   nmcli --wait 40 con up uuid "$uuid" >/dev/null 2>&1 || die "Could not start the hotspot — is Wi-Fi on, and is the country set?"
   return 0
 }
 hotspot_off() {
-  local uuid d; uuid=$(hotspot_uuid) || return 0
+  local uuid hd d; uuid=$(hotspot_uuid) || return 0
+  hd=$(hotspot_dev); d=$(wifi_dev)
   nmcli con down uuid "$uuid" >/dev/null 2>&1 || true
-  # back to the saved Wi-Fi network in reach (the hotspot, turned off by hand, does not come back until it is turned on)
-  d=$(wifi_dev); [ -n "$d" ] && nmcli dev connect "$d" >/dev/null 2>&1
+  # back to the saved Wi-Fi network in reach (the hotspot, turned off by hand, does not come back until it is turned on) — only where the
+  # hotspot had the normal Wi-Fi's radio: on an adapter of its own, the normal Wi-Fi never went off
+  if [ -n "$d" ] && { [ -z "$hd" ] || [ "$d" = "$hd" ]; }; then nmcli dev connect "$d" >/dev/null 2>&1; fi
   return 0
 }
 hotspot_auto() {
@@ -706,7 +740,7 @@ case "$cmd" in
   wifi-up)      [ $# -eq 1 ] || die "usage"; wifi_up "$1" ;;
   wifi-radio)   [ $# -eq 1 ] || die "usage"; wifi_radio "$1" ;;
   wifi-country) [ $# -eq 1 ] || die "usage"; wifi_country "$1" ;;
-  hotspot-set)  [ $# -eq 2 ] || die "usage"; hotspot_set "$@" ;;
+  hotspot-set)  { [ $# -ge 2 ] && [ $# -le 3 ]; } || die "usage"; hotspot_set "$@" ;;
   hotspot-on)   [ $# -eq 0 ] || die "usage"; hotspot_on ;;
   hotspot-off)  [ $# -eq 0 ] || die "usage"; hotspot_off ;;
   hotspot-auto) [ $# -eq 1 ] || die "usage"; hotspot_auto "$1" ;;

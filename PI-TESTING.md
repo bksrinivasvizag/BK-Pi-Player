@@ -43,6 +43,16 @@ player inside this app (it ran on a Pi as the separate BK Audio Player, but the 
       *when no saved Wi-Fi network is in reach* — with the router off, reboot, it is on; with the router on, it is not. After
       "Turn off" by hand it stays off until turned on again. Change the name / password while on: it starts again with the new ones.
       A password with a space or a backslash joins too. Over Wi-Fi only (no cable): turning it on asks first and warns.
+- [ ] Phone hotspot on a **second Wi-Fi adapter** (a USB one that can make a hotspot; plug it in, reload Settings › Network): the card shows an
+      "Wi-Fi adapter" choice with both adapters (the USB one marked; one that cannot make a hotspot is greyed out). Choose the USB one, Save,
+      Turn on (no warning): a phone joins and opens the player, **and the Pi's normal Wi-Fi stays connected** (the Wi-Fi card above still shows
+      its network; `ssh` to the Pi over it still works). Does the phone reach the internet through the Pi (NetworkManager's shared mode)? Turn
+      off → the normal Wi-Fi is untouched. Reboot with "at every start": the hotspot is on the USB adapter again, even if it is now wlan0
+      (the adapter is kept by its hardware address). Pull the USB adapter out: the card says it is not plugged in, Turn on is off; the normal
+      Wi-Fi works as before. Choose the Pi's own adapter in the list and Save: it is the one-radio hotspot again (the normal Wi-Fi is off while
+      it is on). Check on the Pi what the adapter says: `nmcli -g WIFI-PROPERTIES.AP dev show wlan1` (yes = it can make a hotspot).
+      The other way round (hotspot on the Pi's own adapter, the USB one for the normal Wi-Fi): the saved network belongs to wlan0, so join
+      it again with the Wi-Fi card (it now works on the USB adapter); on "Turn off" the Pi's own adapter goes back to its saved network.
 - [ ] Power cut during playback: after the power-on the queue is still there (it does **not** start playing by itself).
 
 ## Audio player and profiles (merged app)

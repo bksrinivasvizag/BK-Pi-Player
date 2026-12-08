@@ -22,7 +22,7 @@ Without internet access to GitHub, copy the two release files (`install.sh` and 
 the Pi (`scp`) and run:
 
 ```bash
-sudo bash install.sh --from ./bk-pi-player-1.1.3.tar.gz
+sudo bash install.sh --from ./bk-pi-player-1.1.4.tar.gz
 ```
 
 Options: `--port 8081` (any free port except Bitfocus Companion's 8000), `--uninstall` (your videos, pictures, NAS files and
@@ -59,6 +59,9 @@ never change.
 No router (a hall, a trip)? Settings › Network › **Phone hotspot** makes the Pi's own Wi-Fi network: save a name and a password,
 turn it on, and a phone joins it (scan the join QR code) and opens the player at `http://10.42.0.1:<port>/phone/?k=<key>`. The Pi's
 normal Wi-Fi is off while it is on (one radio) — with no cable, YouTube, updates and a NAS on Wi-Fi wait until it is turned off.
+With a **second Wi-Fi adapter** (a USB one) plugged in, the card lets you choose which adapter makes the hotspot: on its own adapter the Pi's
+normal Wi-Fi stays on while the hotspot runs (the phones that join it reach the player, as before).
+Choose an adapter that can make a hotspot (the list greys out the ones that cannot); the Pi remembers the adapter by its hardware address.
 
 ## Updating, moving, problems
 

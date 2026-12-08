@@ -124,11 +124,20 @@ checked, the old version kept). A look that fails (no internet) is tried again a
 30 minutes. A version it installed that is still not the one running is not installed again by itself.
 
 **Phone hotspot (the Pi's own Wi-Fi network, Settings › Network; the audio player's page answers the same as `/audio/api/q/hotspot…`):**
-`hotspot` → `{available, radio, country, cable, configured, ssid, password, start, on, address, clients}` ·
-`hotspotSet {ssid, password, start}` (`start`: `off` — only when turned on · `on` — at every start · `fallback` — at start when no saved
-Wi-Fi network is in reach; the password goes to the helper on stdin, never on a command line) · `hotspotStart {start}` ·
+`hotspot` → `{available, radio, country, cable, configured, ssid, password, start, on, address, clients, device, adapter, adapters, normal, separate, adapterMissing}` ·
+`hotspotSet {ssid, password, start, adapter?}` (`start`: `off` — only when turned on · `on` — at every start · `fallback` — at start when no saved
+Wi-Fi network is in reach; the password goes to the helper on stdin, never on a command line; `adapter`: see below) · `hotspotStart {start}` ·
 `hotspotOn` · `hotspotOff`. One Wi-Fi radio: while the hotspot is on, the Pi's normal Wi-Fi is off (a cable keeps working); the Pi is
 `10.42.0.1` on it. The hotspot is not listed with the saved Wi-Fi networks (`wifi`) and has no fixed-address panel (`net`).
+
+**A second Wi-Fi adapter (a USB one) for the hotspot:** with two adapters the hotspot can have one of its own and the Pi's normal Wi-Fi stays
+on while it runs. `adapters` (only with two adapters, or while the chosen one is unplugged) = `[{dev, mac, driver, usb, ap, state, ssid}]`
+(`ap`: the adapter can make a hotspot — true when the Pi does not say; `ssid`: the network it is on). `hotspotSet adapter` = the adapter's hardware
+address (`AA:BB:CC:DD:EE:FF`, from `adapters[].mac`) — not its name, which can change; not given: it stays as it was; `""`: no choice, the hotspot
+shares the first adapter as before. A hardware address that is not plugged in, or an adapter that cannot make a hotspot, is refused.
+`hotspot` answers `adapter` (the saved choice or `""`), `device` (the adapter the hotspot is on), `normal` (the adapter of the normal Wi-Fi,
+which `wifi` is about), `separate` (the hotspot has an adapter of its own: the normal Wi-Fi stays on) and `adapterMissing` (the chosen adapter is
+not plugged in: the hotspot cannot start until it is, or another is chosen). A Pi with one adapter answers `adapters: []` and works as before.
 
 **Settings, the order of its sections (dragged by its handles on every screen of the video player's page and on the audio player's page — one list for both, the same on every device):** `settingsOrder` →
 `{order: [section names]}` · `settingsOrderSet {order}` (a list of names, at most 40; `[]` is each page's own order again). Both pages answer them (the audio player's as `/audio/api/q/settingsOrder…`); the list is one shared config key. A page keeps the names it does not have in the list, so the other page's arrangement is not lost.

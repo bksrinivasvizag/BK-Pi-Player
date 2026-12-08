@@ -88,8 +88,9 @@ player's own page** — kept as it was — at **`/audio/`**, its phone remote at
   and the TV screen buttons.
 - **Phone hotspot:** the Pi can make its own Wi-Fi network (Settings › Network › Phone hotspot): a phone joins it
   (scan the join QR code, or pick its name) and opens the player at `http://10.42.0.1:8081/phone/?k=…` — no router needed.
-  It uses the Pi's one Wi-Fi radio, so the Pi's normal Wi-Fi is off while it is on (a cable keeps working). It starts
-  when you turn it on, at every start, or only when no saved Wi-Fi network is in reach.
+  On the Pi's one Wi-Fi radio the Pi's normal Wi-Fi is off while it is on (a cable keeps working); plug in a second (USB) Wi-Fi adapter and
+  choose it for the hotspot, and the normal Wi-Fi stays on at the same time. It starts when you turn it on, at every start, or only when
+  no saved Wi-Fi network is in reach.
 - **This Pi:** Wi-Fi and wired network (automatic or fixed address, with the automatic way back if the new address
   cannot be reached), time zone and country, the clock (set from the phone when there is no internet), updates (every day after the Pi starts it looks for a new release and installs it, unless switched off),
   restart, reboot and shut down.
@@ -134,7 +135,7 @@ See **[INSTALL.md](INSTALL.md)** for the step by step. On the Pi, once a release
 curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
-Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.1.3.tar.gz`.
+Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.1.4.tar.gz`.
 Options: `--port 8081`, `--uninstall`. The audio player is part of the app (no second install, no second port). The
 installer also sets up Bluetooth sound (BlueALSA, a pairing agent) — it stays off until turned on in Settings › Bluetooth.
 

@@ -2,7 +2,8 @@
    One file for both pages (the video player's page and the audio player's page load it: /hotspot.js, with /hotspot.css); it uses what
    both pages have: $, q, esc, toast, confirmBox, copyText, qrSvg, loader, KEY — and, when the page has them, netIc and pageOverWifi.
    The page's Wi-Fi code calls loadHotspot() after it reads Wi-Fi; the markup is <div id="hotspotBox"></div> below the Wi-Fi card.
-   Handlers (server/system.js): hotspot · hotspotSet · hotspotStart · hotspotOn · hotspotOff. The password is kept on the Pi (and shown
+   Handlers (server/system.js): hotspot · hotspotSet {ssid, password, start, adapter} · hotspotStart · hotspotOn · hotspotOff. With a second
+   Wi-Fi adapter the card offers the choice of adapter (the hotspot on its own adapter lets the Pi's normal Wi-Fi stay on). The password is kept on the Pi (and shown
    here, behind "Show", and as a join QR code — it is made to be shared with the phones). */
 (() => {
   'use strict';
@@ -22,6 +23,25 @@
   const overWifi = () => { try { return typeof pageOverWifi === 'function' && pageOverWifi(); } catch { return false; } };
   const START = [['off', 'Only when I turn it on'], ['on', 'At every start of the Pi'], ['fallback', 'At start, when no saved Wi-Fi network is in reach']];
   const startNote = { off: '', on: 'The Pi makes it by itself at every start.', fallback: 'The Pi makes it by itself when no saved Wi-Fi network is in reach.' };
+  // ---- the Wi-Fi adapters: with a second (USB) one the hotspot has an adapter of its own and the Pi's normal Wi-Fi stays on ----
+  const adapters = () => (HS && HS.adapters) || [];
+  const adLabel = (a) => `${a.dev} — ${a.usb ? 'USB adapter' : 'the Pi’s own Wi-Fi'}${a.ap ? '' : ' — cannot make a hotspot'}${a.ssid ? ` — on “${a.ssid}”` : ''}`;
+  // the adapter to show chosen: the saved one; else (first time) a USB adapter that can make a hotspot; else the one the hotspot is on now
+  const chosenAdapter = () => {
+    const list = adapters();
+    if (HS.adapter && list.some(a => a.mac === HS.adapter)) return HS.adapter;
+    if (!HS.configured) { const a = list.find(x => x.usb && x.ap) || list.find(x => x.ap); if (a) return a.mac; }
+    return (list.find(a => a.dev === HS.device) || list[0] || {}).mac || '';
+  };
+  const adapterRow = (dis) => {
+    if (adapters().length < 2 && !HS.adapterMissing) return '';
+    const cur = HS.adapterMissing ? '' : chosenAdapter();       // (its adapter is gone: "Not plugged in" is what the list shows until another is chosen)
+    const opts = adapters().map(a => `<option value="${esc(a.mac)}"${a.mac === cur ? ' selected' : ''}${a.ap ? '' : ' disabled'}>${esc(adLabel(a))}</option>`);
+    if (HS.adapterMissing) opts.unshift(`<option value="${esc(HS.adapter)}" selected disabled>Not plugged in (${esc(HS.adapter)})</option>`);
+    const hint = HS.adapterMissing ? '<div class="set-note"><b>The hotspot’s Wi-Fi adapter is not plugged in.</b> Plug it in, or choose another adapter.</div>'
+      : HS.separate ? '' : '<div class="set-note">A second Wi-Fi adapter is plugged in. Give the hotspot an adapter of its own, and the Pi’s normal Wi-Fi stays on while the hotspot is on.</div>';
+    return `<label class="set-row">Wi-Fi adapter <select id="hsAdapter"${dis}>${opts.join('')}</select></label>${hint}`;
+  };
 
   async function render() {
     const el = box(); if (!el || !HS) return;
@@ -30,7 +50,14 @@
     const head = (on) => `<div class="net-card-h">${ic}<b>Phone hotspot</b><span class="net-badge${on ? ' fixed' : ''}">${on ? 'On' : 'Off'}</span></div>`;
     const card = (inner, on) => `<div class="net-card hs-card">${head(on)}${inner}</div>`;
     if (!HS.available) { el.innerHTML = card(`<div class="net-hint">${esc(HS.why || 'Not available here')}</div>`, false); return; }
-    const intro = `<div class="net-hint">The Pi makes its own Wi-Fi network: a phone joins it and opens the player — no router needed. It uses the Pi’s one Wi-Fi radio, so the Pi’s normal Wi-Fi is off while it is on. ${HS.cable ? 'The cable keeps working.' : '<b>This Pi has no cable</b>: YouTube, updates and a NAS on Wi-Fi wait until the hotspot is off.'}</div>`;
+    const normal = adapters().find(a => a.dev === HS.normal), normalSsid = normal && normal.ssid;
+    // (the name and password form, with two adapters: whichever is chosen, the hotspot gets one and the normal Wi-Fi the other)
+    const choosing = (!HS.configured || edit) && adapters().length >= 2 && !HS.adapterMissing;
+    const radioText = HS.separate
+      ? `It runs on its own Wi-Fi adapter (${esc(HS.device)}), so the Pi’s normal Wi-Fi${normalSsid ? ` (“${esc(normalSsid)}”)` : ''} stays on.`
+      : choosing ? 'It runs on the Wi-Fi adapter chosen below, and the Pi’s normal Wi-Fi uses the other one, so both are on at once.'
+      : `It uses the Pi’s one Wi-Fi radio, so the Pi’s normal Wi-Fi is off while it is on. ${HS.cable ? 'The cable keeps working.' : '<b>This Pi has no cable</b>: YouTube, updates and a NAS on Wi-Fi wait until the hotspot is off.'}`;
+    const intro = `<div class="net-hint">The Pi makes its own Wi-Fi network: a phone joins it and opens the player — no router needed. ${radioText}</div>`;
     if (!HS.radio) { el.innerHTML = card(`${intro}<div class="net-hint"><b>Turn Wi-Fi on first</b> (the Wi-Fi card above) — the hotspot uses it.</div>`, false); return; }
     if (!HS.country) { el.innerHTML = card(`${intro}<div class="net-hint"><b>Choose the Wi-Fi country first</b> (Settings › This Pi › Region) — each country has its own radio rules.</div>`, false); return; }
     const dis = busy ? ' disabled' : '';
@@ -45,6 +72,7 @@
           <label class="set-row">Name <input id="hsSsid" type="text" maxlength="32" spellcheck="false" autocomplete="off" value="${esc(draft.ssid)}"></label>
           <label class="set-row">Password <input id="hsPass" type="${showPass ? 'text' : 'password'}" maxlength="63" spellcheck="false" autocomplete="new-password" value="${esc(draft.password)}"><button type="button" id="hsGen" title="Make a new password">New</button></label>
           <label class="set-row check"><input type="checkbox" id="hsShowForm"${showPass ? ' checked' : ''}> Show the password</label>
+          ${adapterRow(dis)}
           <div class="set-note">8 to 63 letters, numbers or signs. It is kept on the Pi, and shown here (behind “Show”) and as a join QR code, so you can give it to the phones.</div>
           <div class="net-actions left"><button type="button" id="hsSave" class="primary"${dis}>${busy || 'Save'}</button>${HS.configured ? `<button type="button" id="hsCancel"${dis}>Cancel</button>` : ''}</div>
         </div>`, HS.on);
@@ -55,7 +83,8 @@
       el.innerHTML = card(`${intro}
         <div class="net-card-t"><div class="net-addr">${esc(HS.ssid)}</div><div class="net-sub">${esc(startNote[HS.start] || 'Off — turn it on when you need it')}</div></div>
         ${startSel}
-        <div class="net-actions left"><button type="button" id="hsOn" class="primary"${dis}>${busy || 'Turn on'}</button><button type="button" id="hsEdit"${dis}>Name and password…</button></div>`, false);
+        ${adapterRow(dis)}
+        <div class="net-actions left"><button type="button" id="hsOn" class="primary"${dis || (HS.adapterMissing ? ' disabled' : '')}>${busy || 'Turn on'}</button><button type="button" id="hsEdit"${dis}>Name and password…</button></div>`, false);
       return;
     }
     const join = linkOf(HS);
@@ -63,7 +92,7 @@
     if (my !== seq) return;                                  // (a newer picture is on its way)
     const n = HS.clients;
     el.innerHTML = card(`
-      <div class="net-card-t"><div class="net-addr">${esc(HS.ssid)}</div><div class="net-sub">on · ${n === null || n === undefined ? 'phones can join it' : `${n} phone${n === 1 ? '' : 's'} joined`}</div></div>
+      <div class="net-card-t"><div class="net-addr">${esc(HS.ssid)}</div><div class="net-sub">on${HS.separate ? ` · ${esc(HS.device)}` : ''} · ${n === null || n === undefined ? 'phones can join it' : `${n} phone${n === 1 ? '' : 's'} joined`}</div></div>
       <div class="hs-steps">
         <div class="hs-step"><b>1 · Join the Pi’s Wi-Fi</b>
           <div class="hs-qr">${s1 || ''}</div>
@@ -76,8 +105,9 @@
           <button type="button" id="hsCopy">Copy link</button>
         </div>
       </div>
-      <div class="set-note">A phone on this Wi-Fi has no internet. If it asks to stay connected, say yes — the player itself runs on the Pi.</div>
+      <div class="set-note">${HS.separate ? 'The Pi’s normal Wi-Fi is on too, so a phone on this Wi-Fi may be able to use the Pi’s internet connection.' : 'A phone on this Wi-Fi has no internet.'} If it asks to stay connected, say yes — the player itself runs on the Pi.</div>
       ${startSel}
+      ${adapterRow(dis)}
       <div class="net-actions left"><button type="button" id="hsOff" class="danger"${dis}>${busy || 'Turn off'}</button><button type="button" id="hsEdit"${dis}>Name and password…</button></div>`, true);
   }
 
@@ -95,6 +125,15 @@
   el0.addEventListener('change', async (e) => {
     if (e.target.id === 'hsShowForm') { showPass = e.target.checked; const p = document.getElementById('hsPass'); if (p) p.type = showPass ? 'text' : 'password'; }
     if (e.target.id === 'hsStart' && HS) { await q('hotspotStart', { start: e.target.value }); window.loadHotspot(); }
+    // another adapter for a saved hotspot (while the name and password are being edited it is saved with them): it is made again on that adapter
+    if (e.target.id === 'hsAdapter' && HS && HS.configured && !edit) {
+      if (HS.on && !(await confirmBox({ message: 'Move the hotspot to this adapter?', ok: 'Move',
+        detail: 'The phones that joined drop for a moment and join again.' }))) { window.loadHotspot(); return; }
+      busy = 'Saving…'; render();
+      await q('hotspotSet', { ssid: HS.ssid, password: HS.password, start: HS.start || 'off', adapter: e.target.value });
+      busy = '';
+      await window.loadHotspot(); if (HS.on) follow();
+    }
   });
   el0.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b || !HS) return;
@@ -108,15 +147,18 @@
       if (!ssid) { toast('Type the hotspot name', true); return; }
       if (bytes(ssid) > 32) { toast('The hotspot name has 32 characters at most', true); return; }
       if (!/^[\x20-\x7e]{8,63}$/.test(password)) { toast('The password has 8 to 63 letters, numbers or signs (no accents)', true); return; }
+      const pick = document.getElementById('hsAdapter');
+      if (pick && HS.adapterMissing && pick.value === HS.adapter) { toast('Choose a Wi-Fi adapter that is plugged in', true); return; }
       draft = { ssid, password };
       busy = 'Saving…'; render();
-      const r = await q('hotspotSet', { ssid, password, start: HS.start || 'off' });
+      const r = await q('hotspotSet', { ssid, password, start: HS.start || 'off', adapter: pick ? pick.value : '' });
       busy = '';
       if (r.ok) { edit = false; draft = null; showPass = false; }
       await window.loadHotspot(); render();
     } else if (b.id === 'hsOn') {
+      // (on an adapter of its own nothing else goes off: no question)
       const wifiNote = overWifi() ? ' This page reaches the Pi over Wi-Fi: it will lose the Pi. Join the hotspot with a phone, or open the page at the cable address.' : '';
-      if (!(await confirmBox({ message: 'Turn the hotspot on?', ok: 'Turn on', danger: overWifi(),
+      if (!HS.separate && !(await confirmBox({ message: 'Turn the hotspot on?', ok: 'Turn on', danger: overWifi(),
         detail: `The Pi’s normal Wi-Fi goes off while the hotspot is on. ${HS.cable ? 'The cable keeps working.' : 'This Pi has no cable: YouTube, updates and a NAS on Wi-Fi wait until you turn it off (or restart the Pi).'}${wifiNote}` }))) return;
       busy = 'Starting… (up to a minute)'; render();
       await q('hotspotOn', {});
