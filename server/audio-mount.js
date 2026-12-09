@@ -113,16 +113,23 @@ class AudioMount extends EventEmitter {
     storageOver.allowedRoots = (extra = []) => o.storage.allowedRoots.call(storage, o.paths ? [...extra, o.paths.scheduled] : extra);
     if (!(ao.youtube && ao.youtube.mountedCheck)) youtube.mountedCheck = (folder) => storage.mountedFor(folder);
     const hwVolume = ao.hwVolume || (engineKind === 'mpv' ? (id) => alsa.fullVolume(alsa.cardName(id)) : null);
+    // folders in the queue (their songs are picked each turn) and the Play log / Schedule log (text files in the data folder)
+    const { makeFolderQueue } = require('./audio/folder-queue');
+    const { makeLogs } = require('./audio/play-log');
+    const folderQueue = ao.folderQueue || makeFolderQueue({ cfg, durations, ...(ao.folderQueueOpts || {}) });
+    const logs = ao.logs || makeLogs(dataDir, ao.logNow);
     const player = new Player({ cfg, library, durations, youtube, makeEngine, log, version: o.version, hostname: os.hostname(), timers: ao.timers, hwVolume,
-      uptime: ao.uptime, liveRetryDelays: ao.liveRetryDelays, schedFade: ao.schedFade });
+      uptime: ao.uptime, liveRetryDelays: ao.liveRetryDelays, schedFade: ao.schedFade, folderQueue, playLog: logs.play });
     const playlists = new Playlists(dataDir, cfg, (entries) => player.resolveEntries(entries));
     const backup = new Backup({ cfg, paths: o.paths, dataDir, musicDir, tvDir: o.tvDir, storage, system, player, log, now: ao.backupNow, statusFile: ao.imageStatusFile });
     const { PendriveOffer } = require('./pendrive');
     const pendrive = new PendriveOffer({ cfg, library, storage, isMedia: require('./audio/media').isMedia, words: ['song', 'songs'], save: () => player.saveSoon(),
       toast: (m) => player.toast(m), changed: () => player.changed() });
-    const scheduler = new Scheduler({ cfg, player, log, now: ao.schedNow, tickMs: ao.schedTickMs, folder: o.paths?.scheduled || path.join(musicDir, 'Scheduled'), storage, onSaved: () => backup.changed(),
+    const scheduler = new Scheduler({ cfg, player, log, now: ao.schedNow, tickMs: ao.schedTickMs, schedLog: logs.sched, folder: o.paths?.scheduled || path.join(musicDir, 'Scheduled'), storage, onSaved: () => backup.changed(),
       // the TV's clock check (tv.js checkClock: internet time, a clock chip, or set by hand); null = still being checked after power-on
       clockOk: ao.schedClockOk || (() => tv.clockOk === true) });
+    player.schedUpcoming = (within) => scheduler.upcoming(within);       // the Timeline: the schedules in the next hours
+    player.schedReport = (ev) => scheduler.report(ev);                   // the Schedule log: what really played (songs, ends of runs)
     player.on('settings', () => backup.changed());
     const bt = new Bluetooth({ cfg, log, player, hostname: os.hostname(), linux: ao.btLinux !== undefined ? ao.btLinux : engineKind === 'mpv',
       helper: (args) => system.runHelper(args), ...(ao.bt || {}) });
@@ -137,7 +144,7 @@ class AudioMount extends EventEmitter {
 
     const ctx = {
       player, library, playlists, youtube, storage, system, cfg, port: o.port, engine: engineKind, scheduler, backup, tv, bt, pendrive,
-      getKey: o.getKey, setKey: o.setKey,
+      folderQueue, logs, getKey: o.getKey, setKey: o.setKey,
     };
     const { handlers, runCommand } = makeHandlers(ctx);
     const allowed = (p) => typeof p === 'string' && path.isAbsolute(p) && storage.allowedRoots(library.folders.map(f => f.path)).some(r => isInside(p, r));

@@ -141,3 +141,65 @@ not plugged in: the hotspot cannot start until it is, or another is chosen). A P
 
 **Settings, the order of its sections (dragged by its handles on every screen of the video player's page and on the audio player's page — one list for both, the same on every device):** `settingsOrder` →
 `{order: [section names]}` · `settingsOrderSet {order}` (a list of names, at most 40; `[]` is each page's own order again). Both pages answer them (the audio player's as `/audio/api/q/settingsOrder…`); the list is one shared config key. A page keeps the names it does not have in the list, so the other page's arrangement is not lost.
+
+## Audio player: song timing, folders in the queue, the Timeline
+
+The rules are the BK Audio Player's, run in the Pi's server (`server/audio/timing.js`, `timeline.js`), so every page, phone and API client sees the same numbers.
+Requests are `POST /audio/api/q/<name>` with a JSON body, like the rest of the audio player's API; `ids` are the queue entries' `id` (from `queue`).
+Times of day are `HH:MM` (24 hours, two digits each); the pages show them in 12 or 24 hours (`clock12`).
+
+**Song timing (the entries' own settings — the dialogs "Play only part…", "Wait after this song…" and "Play at a set time…"):**
+`timing {ids, cut?, wait?, stop?}` → `{ ok, msg }` — `cut`: seconds the song plays at most (≥ 5; `-1`: always the whole song, also against the
+Long songs rule; `0`: clear); `wait`: seconds of silence after it (1 … 36000; `0`: clear); `stop`: `true` = the music stops after it. What is left out stays as it is.
+A wait and a stop exclude each other (the one given last wins; both in one request: the stop). A song that plays only a part fades out at the end of it — over the fade-out choice (`fadeNow`; at most ¼ of the part, at least 0.5 s) — then the
+next song plays (Loop one: the part plays again). Seeking past the end of the part
+plays the song on, that time. `setAt {ids, time}` → `{ ok, msg }` — the entries play at `time` (`HH:MM`, today or tomorrow; `''` cancels): the song playing fades
+out, they play right after it, and the queue goes on after them (they stand in the queue where they will play, in time order). A time that passes while the
+Pi is off is dropped. `playAt {ids, time}` is the same request (`playAt {id}` still plays that entry now — which cancels its set time).
+`waitNow` → `{ ok }` — "Play now" while the wait after a song runs (the same as Play during it; `{ ok:false }` when nothing waits).
+
+**Folders in the queue:** `queueFolder {path, at?, as: 'folder'|'songs'}` (also as `folderAdd {path, as}`; `folderAdd {path}` alone still adds the folder to the
+library) — `as:'folder'` puts the folder in the queue as ONE entry (`kind:'folder'`, its line is `bkfolder:{"p":path,"o":{…}}`, the same on every player); when
+its turn comes its songs are picked (the Folders in the queue rules: `folderOptions`, `folderInfo`, `folderNewRound`, `folderDefaults`), go in under it
+(`ffg`, `ffEntry` on each of them) and play; afterwards they leave the queue and it goes on (`then` in its options: `next`, `again`, `stop`). `as:'songs'`: all
+the songs of a library folder at once. A folder entry takes `timing` (a wait or a stop after its songs) and `setAt`; it never gets a `cut`.
+`playFor {ids, forSecs?, until?, clear?}` → `{ ok, msg }` — a folder plays for `forSecs` seconds (≥ 5) or until `until` (`HH:MM`; a time more than 12 hours ahead
+counts as passed: its usual songs play), picking more songs while time is left; at the time the song fades out and the queue goes on. `clear:true`: its usual
+songs again. A schedule cutting in does not use up the folder's time. Play (or Next) before a folder starts the folder; a wait or a stop before it makes it the
+current entry, waiting for Play. Previous never lands on a folder entry. Removing the entry while its songs play lets them finish.
+
+**Settings:** `longCut {on, over, play}` → `{ ok, longCut:{on, over, play}, msg }` (Settings › Playback › Long songs: songs longer than `over` minutes — 1 … 600 —
+play only `play` minutes — 1 … 600; the defaults are 10 and 3) · `clock12 {on}` → `{ ok, clock12 }` (the 12 / 24 hour clock of every time on the pages) ·
+`fadeNow {secs}` → `{ ok, fadeNow }` — the top bar's fade-out box: the length of every automatic fade (a part's end, a folder's time, a set time, the sleep timer, a
+schedule cutting in) and of the fade button; one of `fadeLens` `[1, 2, 3, 5, 8, 10, 15, 20, 30]`; it is the fade length of Settings › Playback until changed
+(`fadeLen`) and is kept. `settings` answers `longCut`, `clock12`, `fadeNow` and `fadeLens` (`options` has the same list as `{value, label}` choices). Each of them is also in `status` (below).
+
+**The Timeline:** `timeline {hours?}` (1 … 24, default 6) → `{ ok, now, until, playing, ended, rows, notes, clock12 }`. `playing`: `null`, or
+`{ name, id, paused, live, est, left, endsAt }` (`left` seconds of the part / song, `endsAt` epoch ms, `0` for a live stream). `rows` (by time):
+`{ kind, at, end, len, est, name, sub, id, current, cont, live, late, skipped, part, text, cutAt }` — `at` / `end`: epoch ms; `len`: seconds; `est`: the length is a
+guess (4 minutes for a song whose length is not known yet); `id`: the queue entry the row is for (`0`: none); `cont`: the rest of a song a schedule or a set time cut;
+`part`: it plays only a part; `text` / `cutAt`: "fades out at 14:05 — “Bell” cuts in" and when. `kind`: `song` · `schedSong` (a scheduled song playing now) · `folder` (a folder's
+turn, or "more of its songs" up to its time) · `wait` (silence: the running one, a wait after a song — `id` is that song — or the gap between songs) · `sched` (a schedule at its
+time; `late`: it started later than its time) · `at` (an entry with a set time) · `side` (a schedule on another sound card, alongside the music) · `skip` (a schedule
+skipped in Coming up) · `stop` ("The music stops after … / the sleep timer / Stop after each song / then silence") · `back` ("Back to …", after a schedule) ·
+`end` ("End of the queue"). `notes`: sentences about what the list leaves out (nothing playing, paused, the queue ended, shuffle, Loop one / all, a live stream).
+Nothing playing: the times are as if Play is pressed now (a queue that has played to its end starts again from the top).
+
+**The queue and the state:** each `queue` item (`{ items, now, … }`) also has: `cut` (its own part, when set) · `cutEff` (`{secs, why}` — the part that applies: its own,
+its folder's, or Settings › Long songs — or `null`) · `waitAfter` · `stopAfter` · `at` (`{hm, ms}` its set time, or `null`) · `start` / `end` (epoch ms, when it is planned to
+play; `null` when it is not in the Timeline) · `waitFrom` / `waitTo` (its wait after it) · `cutBy` (`{name, at}` — a schedule that fades it out) · `ffg` (the turn of the
+folder it came from, `0` for a song of its own) · `ffEntry` (that folder's entry id) · for a folder entry: `kind:'folder'`, `folder`, `fo` (its own options or `null`), `foEff` (the
+options that apply), `finfo` (`{played, total, round, long}`, `{error}` or `null`), `pf` (`{for, until, on, left}` or `null`). `status` (and the SSE state) also has `now` (the server's
+epoch ms, for the pages' clocks), `clock12`, `longCut`, `fadeNow`, `fadeLens`, `queueEnded` and `wait` — `null`, or `{ until, secs, from, forId, next, nextId }` while the silence after a
+song (or folder) runs. Changing any of these raises the `qv` / `cv` counters like the other queue and settings changes.
+
+**Saved and in playlists:** the queue's timing is kept across restarts (`queueTiming` in the audio config; an entry's set time too — one that passed while the Pi was off is dropped, with a
+message). A playlist keeps each song's own timing: an `.m3u8` file has a `#BKTIMING:cut=<s>,wait=<s>,stop=0|1,pf=<s>[,pu=HHMM]` line right before the song's path (`pu` has no colon);
+a playlist inside the app (`.json`) has `timing: { "<index>": { cut, wait, stop, pf, pu } }`. A folder is one entry: `#EXTINF:-1,<name>` and its `bkfolder:` line. A set time is not
+kept in a playlist. `playlistAdd {name, paths?, ids?}` — `ids` (queue entries) take their timing along. Moving a file in the library, or saving a YouTube song as a file, keeps its queue
+entry's timing. `queueExport` / `queue.m3u8` and `playlistExport` write the `#BKTIMING:` lines (and the folder entries); a playlist file with other players' `bkfolder:` lines opens as it is.
+
+**The Play log** (one text file a month, `YYYY-MM.txt`, in the Pi's log folder; `playLog {kind: 'play'|'sched'}` returns its last lines): one line per song played, with what it was and why it ended — `♪ “name” · 14:05:12–14:08:40 · played 3:28 of 3:30 — played
+to the end` · `… — ✂ faded out after 1:30 (its own setting | the folder “…” | Settings › Long songs)` · `… — stopped at 1:02` · `⤼ “name” — not played (another song was
+started)` (under 2 s) · `⌛ Wait 0:20 after “name”, then the next` · `⏰ “name” — its set time, 14:30` · `📁 Folder “name” — 4 songs picked (…)` / `… played for 15:00 (its time)` · `■ Stopped after “name” (its setting)` ·
+`■ End of the queue`. Times follow `clock12`.

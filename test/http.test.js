@@ -133,3 +133,12 @@ test('a new remote key stops the old one at once', async () => {
   assert.equal((await q({ ...env, key: 'hall7' }, 'remoteKey', { key: 'a b' })).json.ok, false);
   await env.app.stop();
 });
+
+test('request names may have digits: letters, then letters or digits, up to 30 characters', async () => {
+  const env = await setup();
+  assert.equal((await q(env, 'clock12', {})).status, 200, 'a digit in the name is not a bad request');
+  assert.equal((await q(env, 'abc2', {})).json.error, 'unknown request');
+  for (const bad of ['2abc', 'abc_2', 'a'.repeat(31)]) assert.equal((await q(env, bad, {})).status, 400, bad);
+  assert.equal((await q(env, 'queue', {})).status, 200, 'the existing names still work');
+  await env.app.stop();
+});

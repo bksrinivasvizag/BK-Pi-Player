@@ -17,7 +17,15 @@ function makeHandlers(ctx) {
   const said = (fallback) => { if (!P.lastToast && fallback) P.toast(fallback); return P.said(fallback); };
   // (a live stream from a YouTube live channel: kept as the channel's live page — the broadcast's own link stops
   // working when it ends)
-  const plItems = (list) => list.map(t => (t.yt && t.live && t.ch ? { path: t.ch, name: P.channelName(t.ch) } : t.yt || (t.live && t.ext === 'LIVE') ? { path: t.path, name: t.name } : t.path));
+  // (a song's own timing — play only part, wait after, stop after, a folder's time — goes along: a playlist keeps it)
+  const plItems = (list) => list.map(t => {
+    const base = t.yt && t.live && t.ch ? { path: t.ch, name: P.channelName(t.ch) }
+      : t.yt || (t.live && t.ext === 'LIVE') || t.kind === 'folder' ? { path: t.path, name: t.name } : null;
+    const tm = P.plTiming(t);
+    return tm ? { ...(base || { path: t.path }), ...tm } : base || t.path;
+  });
+  // the queue as a playlist: scheduled songs only visit the queue, and a folder's songs come from the folder entry
+  const plQueue = () => P.S.queue.filter(t => !t.sched && !t.ff);
   const entries = (ids) => (Array.isArray(ids) ? ids : []).map(id => P.S.queue[P.entryIndex(id)]).filter(Boolean);
   // folders a page may look into, save into or upload into
   const allowed = (p) => {
@@ -98,6 +106,7 @@ function makeHandlers(ctx) {
       const S = P.S, key = ctx.getKey();
       return { ok: true, loop: S.loopMode, shuffle: S.shuffle, stopEach: S.stopEach, removePlayed: S.removePlayed, clearEnd: S.clearEnd, speed: S.speed,
         leveling: S.leveling, transition: S.transition, fadeLen: S.fadeLen, timeMode: S.timeMode, resumeLong: S.resumeLong, resumeOnBoot: S.resumeOnBoot,
+        longCut: { ...S.longCut }, clock12: !!S.clock12, fadeNow: P.fadeNow(), fadeLens: P.timingState().fadeLens,
         volume: S.volume, muted: S.muted, cueOn: S.cueOn, cueVolume: S.cueVolume, cueSpeed: S.cueSpeed, ytQuality: S.ytQuality, ytAddLib: S.ytAddLib, ytMode: S.ytMode, ytWhere: S.ytWhere,
         ytFolder: path.resolve(Y.saveFolder()), playlistFolder: cfg.get('playlistFolder') || null, musicFolder: ST.musicDir,
         ytNasMode: ['copy', 'move'].includes(cfg.get('ytNasMode')) ? cfg.get('ytNasMode') : 'off', ytNasFolder: cfg.get('ytNasFolder') || '', ytNasWaiting: Y.nasWaiting(),
@@ -107,7 +116,76 @@ function makeHandlers(ctx) {
 
     // ---------------- queue ----------------
     queue: () => P.queueList(),
-    playAt: ({ id }) => { const i = P.entryIndex(id); if (i < 0) return gone(); P.playIndex(i); return { ok: true }; },
+    // { id }: play that entry now · { ids, time }: it plays at a set time ('HH:MM'; '' cancels) — songs and folders (also as setAt)
+    playAt: (b = {}) => {
+      if (b.ids !== undefined || b.time !== undefined) return H.setAt(b);
+      const i = P.entryIndex(b.id); if (i < 0) return gone(); P.playIndex(i); return { ok: true };
+    },
+    setAt: ({ ids, time } = {}) => {
+      const list = entries(ids);
+      if (!list.length) return gone();
+      fresh();
+      const r = P.setPlayAt(list, time === undefined || time === null ? '' : String(time));
+      if (r.ok) P.toast(r.msg);
+      return r;
+    },
+    // the entries' own timing (the dialogs Play only part… / Wait after this song…): cut (seconds ≥ 5 · -1 the whole song ·
+    // 0 clears), wait (seconds · 0 clears), stop (bool); what is left out stays as it is
+    timing: ({ ids, cut, wait, stop } = {}) => {
+      const list = entries(ids);
+      if (!list.length) return gone();
+      fresh();
+      const r = P.setTiming(list, { cut, wait, stop });
+      if (r.ok) P.toast(r.msg);
+      return r;
+    },
+    // a folder entry plays for a time (forSecs) or until a time of day (until 'HH:MM'); clear: its usual songs again
+    playFor: ({ ids, forSecs, until, clear } = {}) => {
+      const list = entries(ids);
+      if (!list.length) return gone();
+      fresh();
+      const r = P.setPlayFor(list, { forSecs, until, clear: !!clear });
+      if (r.ok) P.toast(r.msg);
+      return r;
+    },
+    // "Play now" in a wait (the same as the Play button during it)
+    waitNow: () => (P.waitNow() ? { ok: true } : { ok: false, error: 'Nothing is waiting' }),
+    // a folder (inside the library or another place the pages may use) as ONE folder entry in the queue (as: 'folder', its songs
+    // are picked each time it plays) or all its songs at once (as: 'songs')
+    queueFolder: async ({ path: p, at, as } = {}) => {
+      if (!allowed(p)) return { ok: false, error: 'Choose a folder on the Pi, a pendrive or a NAS' };
+      let st = null; try { st = await fsp.stat(p); } catch {}
+      if (!st || !st.isDirectory()) return { ok: false, error: 'That folder was not found' };
+      fresh();
+      if (as === 'songs') {
+        const f = L.folders.find(x => x.path === p || isInside(p, x.path));
+        if (!f) return { ok: false, error: 'That folder is not in the library' };
+        const key = path.relative(f.path, p).split(path.sep).join('/');
+        const paths = L.folderSongs(f, key, true).map(t => t.path);
+        if (!paths.length) return { ok: false, error: 'No songs in that folder' };
+        return H.add({ paths, how: 'end', at });
+      }
+      const r = P.addFolderEntry(p, at === undefined || at === null ? undefined : +at);
+      return r.ok ? said(r.msg) : r;
+    },
+    // the Timeline: what plays when, for the next hours (rows: kind song | folder | wait | sched | at | skip | stop | back | end …)
+    timeline: ({ hours } = {}) => require('./timeline').timelineJson(P, P.buildTimeline({ hours: clamp(+hours || 6, 1, 24) })),
+    // Settings › Playback › Long songs: songs longer than over minutes play only play minutes
+    longCut: ({ on, over, play } = {}) => {
+      fresh();
+      const r = P.setLongCut({ on: on === undefined ? undefined : !!on, over, play });
+      const msg = r.on ? `Long songs: songs longer than ${r.over} min play only ${r.play} min` : 'Long songs: every song plays to its end';
+      P.toast(msg);
+      return { ok: true, longCut: r, msg };
+    },
+    // the top bar's 12 / 24 hour clock: every time the pages show
+    clock12: ({ on } = {}) => { fresh(); P.setClock12(!!on); const msg = P.S.clock12 ? 'Times are shown in 12 hours (AM / PM)' : 'Times are shown in 24 hours'; P.toast(msg); return { ok: true, clock12: P.S.clock12, msg }; },
+    // the top bar's fade-out box: the length of every automatic fade (the part's end, a set time, a schedule cutting in…)
+    fadeNow: ({ secs } = {}) => {
+      fresh();
+      if (!P.setFadeNow(secs)) return { ok: false, error: 'unknown fade length' };
+      return { ok: true, fadeNow: P.fadeNow(), msg: P.lastToast };
+    },
     nextAt: ({ id }) => { const i = P.entryIndex(id); if (i < 0) return gone(); fresh(); P.queueNext([P.S.queue[i]]); return said(); },
     removeAt: ({ id }) => { const i = P.entryIndex(id); if (i < 0) return gone(); const n = P.S.queue[i].name || 'YouTube video'; P.removeFromQueue(i); P.toast(`Removed “${n}”`); return { ok: true, msg: `Removed “${n}”` }; },
     moveAt: ({ id, to }) => {
@@ -146,7 +224,7 @@ function makeHandlers(ctx) {
       const f = L.find(root); if (!f) return { ok: false, error: 'Folder not found' };
       return H.add({ paths: L.folderSongs(f, String(key || ''), true).map(t => t.path), how });
     },
-    queueExport: () => ({ ok: true, text: m3uText('Queue', plItems(P.S.queue)) }),
+    queueExport: () => ({ ok: true, text: m3uText('Queue', plItems(plQueue())) }),
 
     // ---------------- library ----------------
     folders: () => ({ ok: true, items: L.list() }),
@@ -157,7 +235,10 @@ function makeHandlers(ctx) {
     collRemove: ({ which, path: p }) => { fresh(); return P.removeFromColl(which, String(p || '')) ? said() : { ok: false, error: 'That song is not in the list' }; },
     fav: async ({ path: p }) => { const [t] = await P.tracksFor([p]); if (!t) return { ok: false, error: 'Song not found' }; fresh(); P.toggleFav(t); return said(); },
     favMany: async ({ paths }) => { const list = await P.tracksFor(paths); if (!list.length) return { ok: false, error: 'Song not found' }; fresh(); P.addFavs(list); return said(); },
-    folderAdd: async ({ path: p }) => {
+    // { path }: a folder into the library · { path, as: 'folder' | 'songs', at? }: a folder into the queue (also as queueFolder)
+    folderAdd: async (b = {}) => {
+      const p = b.path;
+      if (b.as === 'folder' || b.as === 'songs') return H.queueFolder(b);
       if (!allowed(p)) return { ok: false, error: 'Choose a folder on the Pi, a pendrive or a NAS' };
       const r = await L.add(p);
       if (r.already) return { ok: true, msg: `“${folderName(p)}” is already in the library` };
@@ -209,12 +290,15 @@ function makeHandlers(ctx) {
     playlistSave: async ({ name }) => {
       name = String(name || '').trim();
       if (!name) return { ok: false, error: 'Type a name for the playlist' };
-      if (!P.S.queue.length) return { ok: false, error: 'The queue is empty' };
-      await PL.save(name, plItems(P.S.queue)); P.ver.playlists++; P.toast(`Saved playlist “${name}”`); P.changed();
+      if (!plQueue().length) return { ok: false, error: 'The queue is empty' };
+      await PL.save(name, plItems(plQueue())); P.ver.playlists++; P.toast(`Saved playlist “${name}”`); P.changed();
       return said();
     },
-    playlistAdd: async ({ name, paths }) => {
-      const items = Array.isArray(paths) && paths.length ? plItems(await P.tracksFor(paths)) : (P.S.queue[P.S.current] ? plItems([P.S.queue[P.S.current]]) : []);
+    // paths: songs · ids: queue entries (their own timing goes along) · neither: the song playing
+    playlistAdd: async ({ name, paths, ids }) => {
+      const fromQueue = Array.isArray(ids) && ids.length ? entries(ids).filter(t => !t.sched && !t.ff) : [];
+      const items = fromQueue.length ? plItems(fromQueue)
+        : Array.isArray(paths) && paths.length ? plItems(await P.tracksFor(paths)) : (P.S.queue[P.S.current] ? plItems([P.S.queue[P.S.current]]) : []);
       if (!items.length) return { ok: false, error: 'Nothing is playing' };
       const r = await PL.add(String(name), items); P.ver.playlists++; P.changed();
       const msg = r.created ? `Made the playlist “${r.name}” with ${r.added} song${r.added === 1 ? '' : 's'}` :
@@ -569,6 +653,65 @@ function makeHandlers(ctx) {
     restartPlayer: () => SYS.restartPlayer(() => P.close()),
     reboot: () => SYS.power('reboot', () => { P.saveNow(); cfg.saveNow(); }),
     shutdown: () => SYS.power('poweroff', () => { P.rememberPosition(); P.saveNow(); cfg.saveNow(); }),
+
+    // ---- S2: folder / logs / coming up ----
+    // Coming up (next hour): Skip / Undo a scheduled time or one of its songs. key: the item's `key` ('<id> YYYY-MM-DD HH:MM');
+    // skip: true (default) skips, false undoes; day: skip all its times that day; song: the song's path (only that song)
+    soonSkip: ({ key, skip, day, song } = {}) => {
+      const m = /^(\S+) (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/.exec(String(key || ''));
+      if (!m) return { ok: false, error: 'That time was not found' };
+      const SC = ctx.scheduler;
+      if (!SC) return { ok: false, error: 'The scheduler is not available' };
+      const r = song ? SC.skipSong(m[1], m[2], m[3], String(song), skip !== false) : skip === false ? SC.unskip(m[1], m[2], m[3]) : SC.skip(m[1], m[2], m[3], !!day);
+      if (r.ok && r.msg) P.toast(r.msg);
+      return r;
+    },
+    // the Play log / the Schedule log (kind 'play' | 'sched'): the last lines, oldest first
+    playLog: async ({ kind } = {}) => {
+      const log = ctx.logs && (kind === 'sched' ? ctx.logs.sched : ctx.logs.play);
+      if (!log) return { ok: false, error: 'The log is not available' };
+      return { ok: true, kind: kind === 'sched' ? 'sched' : 'play', lines: await log.recent(kind === 'sched' ? 1500 : 3000), file: log.file(), folder: log.dir };
+    },
+    // a folder in the queue: how far its round is; its options; a new round; the defaults (Settings › Folders in the queue)
+    folderInfo: async ({ id } = {}) => {
+      const FQ = ctx.folderQueue, e = P.S.queue[P.entryIndex(id)];
+      if (!FQ) return { ok: false, error: 'Folders in the queue are not available' };
+      if (!e || e.kind !== 'folder') return gone();
+      const r = await FQ.info(e.folder, e.fo);
+      if (P.S.queue.includes(e)) { e.finfo = r.ok ? { played: r.played, total: r.total, round: r.round } : { error: r.error || 'can’t be read now' }; P.ver.queue++; P.changed(); }
+      return r;
+    },
+    folderOptions: ({ id, opts } = {}) => {
+      const FQ = ctx.folderQueue, e = P.S.queue[P.entryIndex(id)];
+      if (!FQ) return { ok: false, error: 'Folders in the queue are not available' };
+      if (!e || e.kind !== 'folder') return gone();
+      const o = opts ? require('./folder-queue').cleanOpts(opts) : null;
+      e.fo = o; e.path = require('./folder-queue').line(e.folder, o); e.finfo = null;
+      P.queueChanged();
+      return { ok: true, fo: o, foEff: FQ.optsFor(o), msg: `“${e.name}”: ${o ? 'its own options' : 'the default options'}` };
+    },
+    folderNewRound: async ({ id } = {}) => {
+      const FQ = ctx.folderQueue, e = P.S.queue[P.entryIndex(id)];
+      if (!FQ) return { ok: false, error: 'Folders in the queue are not available' };
+      if (!e || e.kind !== 'folder') return gone();
+      await FQ.reset(e.folder, e.fo);
+      for (const x of P.S.queue) if (x.kind === 'folder' && x.folder === e.folder) x.finfo = null;
+      P.ver.queue++; P.changed();
+      const msg = `“${e.name}”: a new round — every song can play again`;
+      P.toast(msg);
+      return { ok: true, msg };
+    },
+    // opts: the new defaults (none: just read them) → { ok, defaults }
+    folderDefaults: ({ opts } = {}) => {
+      const FQ = ctx.folderQueue;
+      if (!FQ) return { ok: false, error: 'Folders in the queue are not available' };
+      if (opts && typeof opts === 'object') {
+        FQ.setDefaults(opts);
+        for (const x of P.S.queue) if (x.kind === 'folder' && !x.fo) x.finfo = null;         // (their round is shown under the new rules)
+        P.ver.queue++; P.ver.settings++; P.changed();
+      }
+      return { ok: true, defaults: FQ.defaults() };
+    },
   };
   return { handlers: H, runCommand };
 }

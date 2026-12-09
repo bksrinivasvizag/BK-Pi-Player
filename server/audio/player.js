@@ -7,11 +7,14 @@ const fsp = fs.promises;
 const path = require('path');
 const media = require('./media');
 const { clamp, coll, fmtTime, folderName, relShow, isWin, isInside, YT_WATCH, ytWatch, parseYouTube, YT_LIVE_PAGE, liveLinkOf, channelLabel } = require('./util');
+const timing = require('./timing');       // song timing, folders in the queue, set times (methods of Player, installed at the end)
+const folderLine = require('./folder-queue');
+const { isFolderEntry } = timing;
 
 const LONG_TRACK = 600;                 // seconds — tracks this long remember where you stopped
 const TRANSITIONS = [['none', 'Play straight on'], ['gap2', '2 seconds of silence'], ['gap5', '5 seconds of silence'], ['gap10', '10 seconds of silence'],
   ['gap30', '30 seconds of silence'], ['fade3', 'Smooth fade (3 s)'], ['fade5', 'Smooth fade (5 s)'], ['fade8', 'Smooth fade (8 s)']];
-const FADE_LENS = [2, 3, 5, 8];
+const FADE_LENS = timing.FADE_TIMES;       // [1, 2, 3, 5, 8, 10, 15, 20, 30] seconds
 const SLEEPS = [['0', 'Off'], ['5', '5 min'], ['10', '10 min'], ['15', '15 min'], ['30', '30 min'], ['45', '45 min'], ['60', '1 hour'], ['90', '1½ hours'], ['120', '2 hours'], ['end', 'After this song']];
 const SPEEDS = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 const QUALITIES = ['128', '192', '256', '320', 'original'];
@@ -48,8 +51,14 @@ class Player extends EventEmitter {
     // scheduler (scheduler.js decides when; the player plays): a run on the player's own card, songs alongside on another card
     this.makeEngine = opts.makeEngine;
     this.schedRun = null; this.schedN = 0; this.schedEngine = null; this.schedAlong = null;
+    this.schedReport = null;       // (ev) => …: what really played, for the Schedule log (audio-mount.js: the Scheduler's report)
+    this.schedWhyNext = '';        // why the scheduled song being left is left (Next, an error …), for the Schedule log
     this.schedSoon = [];        // schedules due within the next hour (scheduler.js keeps it up to date)
     this.schedFade = opts.schedFade;                // seconds of fade-out before a scheduled song (default: the fade-out length)
+    this.folders = opts.folderQueue || null;        // folder-queue.js: picks the songs of a folder entry (folders in the queue)
+    this.playLog = opts.playLog || null;            // play-log.js: the Play log (everything played) — write(lines)
+    this.schedItem = opts.schedItem || null;        // (schedule id) → its settings (the Timeline's lengths); app wiring
+    this.schedUpcoming = opts.schedUpcoming || null; // (ms ahead) → the schedules due in that time (the Timeline); app wiring
     this.main = opts.makeEngine('main');
     this.cue = opts.makeEngine('cue');
     this.S = {
@@ -59,7 +68,10 @@ class Player extends EventEmitter {
       outputDeviceId: 'default', outputDeviceName: '', cueDeviceId: 'default', cueDeviceName: '',
       ytInfo: {}, ytAddLib: true, ytMode: 'stream', ytWhere: 'end', ytQuality: '192', clearEnd: false, removePlayed: false,
       resumeOnBoot: false, shuffleHistory: [], sleep: null,
+      longCut: { on: false, over: 10, play: 3 },       // Settings › Long songs: songs longer than `over` min play only `play` min
+      clock12: false, fadeChoice: 0, folderDefaults: null,
     };
+    timing.initState(this);
     this.favSet = new Set();
     this.ids = new WeakMap(); this.idN = 0;
     this.ver = { queue: 0, favs: 0, settings: 0, devices: 0, playlists: 0, sched: 0 };
@@ -108,12 +120,15 @@ class Player extends EventEmitter {
   entryIndex(id) { return this.S.queue.findIndex(t => this.ids.get(t) === +id); }
   isFav(t) { return !!t && this.favSet.has(t.path); }
   dur(t) { if (t.live) return 0; return this.durations.get(t.path) || (t.yt && this.S.ytInfo[t.yt] && this.S.ytInfo[t.yt].d) || 0; }
-  rTrack(t, extra) {
-    return { path: t.path, name: t.name || (t.yt ? 'YouTube video' : folderName(t.path)), sub: plainSub(t), ext: t.ext || '', dur: this.dur(t),
+  // times: queueList's Map(entry → planned start / end) — only the queue's own list has them
+  rTrack(t, extra, times) {
+    const folder = isFolderEntry(t);
+    return { path: t.path, name: t.name || (t.yt ? 'YouTube video' : folderName(t.path)), sub: folder ? 'Folder' : plainSub(t), ext: t.ext || '', dur: folder ? 0 : this.dur(t),
       yt: !!t.yt, video: isVideo(t), fav: this.isFav(t), ...(t.live ? { live: true } : {}),
-      ...(t.sched ? { sched: { name: t.sched.name || '', time: t.sched.time || '' } } : {}), ...(t.yt && this.ytState.get(t.yt) ? { ytState: this.ytState.get(t.yt) } : {}), ...extra };
+      ...(t.sched ? { sched: { name: t.sched.name || '', time: t.sched.time || '' } } : {}), ...(t.yt && this.ytState.get(t.yt) ? { ytState: this.ytState.get(t.yt) } : {}),
+      ...(extra && extra.id !== undefined ? this.timingJson(t, times) : {}), ...extra };
   }
-  queueChanged() { this.ver.queue++; this.durations.want(this.S.queue.map(t => t.path)); this.ytFetchMissing(); this.saveSoon(); this.changed(); }
+  queueChanged() { this.ver.queue++; this.durations.want(this.S.queue.filter(t => !isFolderEntry(t)).map(t => t.path)); this.ytFetchMissing(); this.saveSoon(); this.changed(); }
   get pos() { return this.needsLoad ? this.needsLoad.startAt || 0 : this.main.state.position || 0; }
   get playing() { return this.main.state.loaded && !this.main.state.paused && !this.loading; }
 
@@ -135,6 +150,9 @@ class Player extends EventEmitter {
     S.ytWhere = c.ytWhere === 'next' ? 'next' : 'end';
     S.ytQuality = QUALITIES.includes(String(c.ytQuality)) ? String(c.ytQuality) : '192';
     S.clearEnd = !!c.clearEnd; S.removePlayed = !!c.removePlayed; S.resumeOnBoot = !!c.resumeOnBoot;
+    S.clock12 = !!c.clock12; S.fadeChoice = FADE_LENS.includes(+c.fadeChoice) && +c.fadeChoice !== S.fadeLen ? +c.fadeChoice : 0;
+    { const r = c.longCut && typeof c.longCut === 'object' ? c.longCut : {}; S.longCut = { on: !!r.on, over: Math.min(600, Math.max(1, Math.round(+r.over) || 10)), play: Math.min(600, Math.max(1, Math.round(+r.play) || 3)) }; }
+    S.folderDefaults = c.folderDefaults && typeof c.folderDefaults === 'object' ? folderLine.cleanOpts(c.folderDefaults) : null;
     S.speed = SPEEDS.includes(+c.speed) ? +c.speed : 1;
     S.cueOn = c.cueOn !== false;          // pre-listen turned off: its sound engine doesn't run at all
     S.cueVolume = c.cueVolume ?? 80; S.cueSpeed = SPEEDS.includes(+c.cueSpeed) ? +c.cueSpeed : 1;
@@ -149,6 +167,16 @@ class Player extends EventEmitter {
     this.library.load(c.folders || []);
     if (Array.isArray(c.queue) && c.queue.length) {
       S.queue = c.queue.map(p => this.restoreTrack(p)).filter(Boolean);
+      // each song's own timing (play only part of it, wait after it, a set time), by its place in the saved queue
+      const late = [];
+      for (const x of Array.isArray(c.queueTiming) ? c.queueTiming : []) {
+        const t = S.queue[x.k] && S.queue[x.k].path === x.p ? S.queue[x.k] : S.queue.find(y => y.path === x.p && !y.cut && !y.waitAfter && !y.stopAfter);
+        if (t) this.takeTiming(t, x);
+        // a set time: kept while it is still to come (a time that passed while the player was off is dropped)
+        if (t && +x.at > Date.now() - 60000) t.playAt = +x.at;
+        else if (t && x.at) late.push(`“${t.name}” was set to play at ${this.clockFmt(+x.at)} — that time passed while the player was off`);
+      }
+      if (late.length) setTimeout(() => late.forEach(m => this.toast(m)), 1500).unref?.();
       const cur = c.current >= 0 ? S.queue.findIndex(t => t.path === c.queue[c.current]) : -1;
       if (cur >= 0) {
         S.current = cur;
@@ -163,6 +191,7 @@ class Player extends EventEmitter {
     this.initDone = true;
     if (this.timersOn) {
       this.fadeTick = setInterval(() => this.transitionTick(), 100);
+      this.atTimer = setInterval(() => this.atTick(), 1000);        // entries with a set time (their time, their place in the queue)
       this.devTick = setInterval(() => this.refreshDevices().catch(() => {}), 5000);
       this.liveTick = setInterval(() => this.liveWatch(this.main.state.position), 5000);
     }
@@ -170,6 +199,7 @@ class Player extends EventEmitter {
     this.changed();
   }
   restoreTrack(p) {
+    if (folderLine.isFolderLine(String(p))) return folderLine.folderTrack(String(p));       // a folder in the queue
     const yt = YT_WATCH.exec(String(p));
     if (yt) return this.ytFill(media.ytTrack(yt[1]));
     const lt = this.library.track(p);
@@ -189,15 +219,19 @@ class Player extends EventEmitter {
     const S = this.S;
     // scheduled songs are not saved in the queue (they only play at their time); while they play, the song
     // they interrupted is saved as the current one
-    const keep = S.queue.filter(t => !t.sched), curT = S.queue[S.current];
+    // (a folder's songs are not saved either: the folder entry is; with one of them playing, the folder is the current)
+    const keep = S.queue.filter(t => !t.sched && !t.ff), curT0 = S.queue[S.current];
+    const curT = curT0 && curT0.ff ? curT0.ff.entry : curT0;
     const run = this.schedRun;
     const savedCur = curT && curT.sched ? (run && run.interrupted ? keep.indexOf(run.interrupted) : -1) : keep.indexOf(curT);
-    const savedPos = curT && curT.sched ? (run ? run.position : 0) : this.pos;
+    const savedPos = curT && curT.sched ? (run ? run.position : 0) : curT0 && curT0.ff ? 0 : this.pos;
     const savedPlaying = this.phone ? this.phone.wasPlaying          // (a phone plays through the Pi: what it interrupted)
       : curT && curT.sched ? !!(run && run.wasPlaying) : this.playing || (this.loading && this.wantPlay) || this.reconnecting;
     this.cfg.set({
       folders: this.library.saved(),
-      queue: keep.map(t => t.path), current: savedCur, position: savedPos, wasPlaying: savedPlaying,
+      queue: keep.map(t => t.path), queueTiming: this.timingSave(keep), current: savedCur, position: savedPos, wasPlaying: savedPlaying,
+      longCut: S.longCut, clock12: S.clock12, fadeChoice: S.fadeChoice,
+      ...(this.folders && this.folders.defaults ? {} : { folderDefaults: S.folderDefaults }),     // (with folder-queue.js its defaults are kept by it, in the same place)
       loopMode: S.loopMode, shuffle: S.shuffle, volume: S.volume, muted: S.muted, fadeLen: S.fadeLen,
       outputDeviceId: S.outputDeviceId, outputDeviceName: S.outputDeviceName, cueDeviceId: S.cueDeviceId, cueDeviceName: S.cueDeviceName,
       favs: S.favs, recent: S.recent, counts: S.counts, resume: S.resume, resumeLong: S.resumeLong, speed: S.speed, timeMode: S.timeMode,
@@ -208,7 +242,8 @@ class Player extends EventEmitter {
   }
   async close() {
     this.saveSoon.cancel(); this.rememberPosition(); this.saveNow(); this.cfg.saveNow();
-    for (const t of [this.fadeTick, this.devTick, this.liveTick, this.sleepTimer, this.fadeTimer, this.gapTimer, this.skipTimer]) { clearInterval(t); clearTimeout(t); }
+    if (this.plogCur) this.plogClose('the player was closed');
+    for (const t of [this.fadeTick, this.atTimer, this.devTick, this.liveTick, this.sleepTimer, this.fadeTimer, this.gapTimer, this.skipTimer]) { clearInterval(t); clearTimeout(t); }
     await Promise.all([this.main.quit(), this.cue.quit(), this.schedEngine ? this.schedEngine.quit() : null]);
   }
 
@@ -222,8 +257,8 @@ class Player extends EventEmitter {
       this.errorRun = 0;
       this.changed();
     });
-    m.on('play', () => { this.lastTick = -1; this.changed(); this.saveSoon(); });
-    m.on('pause', () => { this.rememberPosition(); this.saveSoon(); this.changed(); });
+    m.on('play', () => { this.lastTick = -1; this.plogPlaying(); this.schedPlaying(); this.changed(); this.saveSoon(); });
+    m.on('pause', () => { this.onMainPaused(); this.rememberPosition(); this.saveSoon(); this.changed(); });
     m.on('time', (c) => this.onTime(c));
     m.on('ended', () => this.onEnded());
     m.on('error', (msg) => this.onMainError(msg));
@@ -255,20 +290,38 @@ class Player extends EventEmitter {
   // lazy: only get ready (start-up); nothing is opened until Play
   async playIndex(i, { autoplay = true, startAt = 0, auto = false, sched = false } = {}) {
     const S = this.S;
-    if (!Number.isInteger(i) || i < 0 || i >= S.queue.length) return;
+    if (!Number.isInteger(i) || i < 0 || i >= S.queue.length || !S.queue[i]) return;
     // a phone plays through the Pi: playing a song here (or a scheduled one) ends that — the phone is disconnected
     if (this.phone) { const t0 = S.queue[i]; await this.dropPhone('player'); i = S.queue.indexOf(t0); if (i < 0) return; }
     if (this.schedRun || (S.queue[S.current] && S.queue[S.current].sched)) { i = this.schedBeforePlay(i, sched); if (i < 0) return; }
+    // a folder: some of its songs go in under it and play; leaving a folder's songs: they leave the queue
+    if (isFolderEntry(S.queue[i])) {
+      const e = S.queue[i];
+      this.clearGap();
+      if (!autoplay) { S.current = i; this.needsLoad = { startAt: 0 }; this.ver.queue++; this.changed(); return; }      // (chosen: it waits for Play)
+      if (this.plogCur && !(this.plogCur.t.ff && this.plogCur.t.ff.entry === e && auto)) this.plogClose('');
+      this.atStarted(e);
+      if (!auto) { e.pfOn = false; e.pfUsed = 0; }                 // (started by hand: its time starts again)
+      i = this.folderLeave(i); if (i < 0) return;
+      if (S.queue[S.current] && S.queue[S.current].ff && S.queue[S.current].ff.entry === e) { this.stop(); S.current = -1; }
+      return this.playFolderEntry(S.queue.indexOf(e), { autoplay, auto });
+    }
+    const schedIn = !!(sched && S.queue[i] && S.queue[i].sched);   // (a schedule cutting in: the folder's songs stay — it may come back to them)
+    if (!schedIn) { i = this.folderLeave(i); if (i < 0) return; }
+    if (this.plogCur && this.plogCur.t !== S.queue[i]) this.plogClose(sched && S.queue[i].sched ? `scheduled “${S.queue[i].sched.name}” (${S.queue[i].sched.time}) cut in` : '');
     this.cancelPending();
     const attempt = this.attempt;
     this.stopped = false; this.needsLoad = null; this.lastError = null;
-    this.cancelFade(); this.sleepStopping = false; this.clearGap();
+    this.cancelFade(); this.sleepStopping = false; this.clearGap(); this.cutFor = null; this.cutting = null; this.queueEnded = false;
     this.autoStarted = auto; this.tGain = auto && S.transition.startsWith('fade') ? 0.05 : 1; this.applyVolume();
     S.current = i;
+    this.atStarted(S.queue[i]); this.atKeepAhead(); i = S.current;          // (an entry with a set time waits right after this song)
+    if (!schedIn) for (const x of S.queue) if (x.pfOn && S.queue[i] !== x && !(S.queue[i].ff && S.queue[i].ff.entry === x)) { x.pfOn = false; x.pfUsed = 0; }   // (another song: a folder's timed turn is over)
+    this.pfEnding = false;
     const t = S.queue[i];
     this.resetPlayCount();
     this.main.setSpeed(S.speed);
-    this.main.setLoop(S.loopMode === 'one' && (!S.sleep || S.sleep.mode !== 'end') && !t.sched);   // a scheduled song plays once
+    this.main.setLoop(this.wantLoop());                          // (a scheduled song plays once)
     const resumeAt = !startAt && S.resumeLong && !t.sched ? (S.resume[t.path] || 0) : 0;
     this.loading = true; this.wantPlay = autoplay;
     this.ver.queue++; this.changed(); this.saveSoon();
@@ -294,6 +347,8 @@ class Player extends EventEmitter {
   }
   togglePlay() {
     const S = this.S;
+    // the queue has played to its end: Play starts it again from the top
+    if (this.queueEnded && S.queue.length && !this.playing && !this.loading) { this.queueEnded = false; return this.playIndex(0); }
     if (S.current < 0) { if (S.queue.length) this.playIndex(0); return; }
     if (this.reconnecting) { this.pause(); return; }            // Pause while a live stream reconnects: stop trying
     if (this.loading) { this.wantPlay = !this.wantPlay; this.wantPlay ? this.main.play() : this.main.pause(); this.changed(); return; }
@@ -310,9 +365,10 @@ class Player extends EventEmitter {
     if (this.loading) { this.wantPlay = false; this.main.pause(); this.changed(); return; } if (this.playing) { this.main.pause(); this.changed(); } }
   stop() {
     if (this.phone) this.phone.wasPlaying = false;       // (a phone plays through the Pi: the music doesn't come back by itself)
+    if (this.plogCur) this.plogClose(this.plogWhy || `stopped at ${fmtTime(this.pos)}`);
     this.cancelPending();
     this.stopped = true; this.loading = false; this.lastError = null;
-    this.cancelFade(); this.clearGap();
+    this.cancelFade(); this.clearGap(); this.cutting = null; this.pfEnding = false;
     this.rememberPosition();
     this.main.stop();
     this.needsLoad = this.S.current >= 0 ? { startAt: 0 } : null;
@@ -323,41 +379,57 @@ class Player extends EventEmitter {
     if (this.needsLoad) { this.needsLoad.startAt = Math.max(0, +s || 0); this.changed(); return; }
     const d = this.main.state.duration;
     if (!this.main.state.loaded || !d) return;
-    this.main.seek(clamp(+s, 0, d - 0.5)); this.lastTick = -1; this.changed();
+    const to = clamp(+s, 0, d - 0.5);
+    this.cutSeek(to);                                  // (past the end of its part: this time it plays on)
+    this.main.seek(to); this.lastTick = -1; this.changed();
   }
   jump(sec) { if (this.main.state.loaded) this.seek(this.main.state.position + (+sec || 0)); else if (this.needsLoad) this.seek(this.needsLoad.startAt + (+sec || 0)); }
   // Shuffle plays every song once per round; with Loop off the queue ends after the last one, with Loop all
   // a new round starts.
-  nextIndex(auto) {
+  // A folder's songs: the next of them; after the last, what the folder says (again: the folder once more). Entries
+  // waiting for their set time (playAt) and the songs of another folder turn are passed over; shuffle skips them too.
+  nextIndex(auto, peek = false) {
     const S = this.S, n = S.queue.length; if (!n) return -1;
+    const curE = S.queue[S.current];
+    if (curE && curE.ff) {
+      for (let k = S.current + 1; k < n; k++) if (S.queue[k].ff && S.queue[k].ff.g === curE.ff.g) return k;
+      const fe = curE.ff.entry;
+      if (auto && ((this.foOf(fe).then === 'again' && !this.pfTimed(fe)) || this.pfLeft(fe)) && S.queue.includes(fe)) return S.queue.indexOf(fe);   // (again, or more songs while its time is not up)
+    }
     if (S.shuffle && n > 1) {
       const cur = S.queue[S.current];
-      if (cur) this.shuffleDone.add(cur);
+      const done = peek ? new Set(this.shuffleDone) : this.shuffleDone;
+      if (cur) done.add(cur);
       let left = [];
-      for (let i = 0; i < n; i++) if (i !== S.current && !this.shuffleDone.has(S.queue[i])) left.push(i);
+      for (let i = 0; i < n; i++) if (i !== S.current && !done.has(S.queue[i]) && !S.queue[i].ff && !S.queue[i].playAt) left.push(i);
       if (!left.length) {
-        if (S.loopMode !== 'all') return -1;
-        this.shuffleDone = new Set(cur ? [cur] : []);
-        for (let i = 0; i < n; i++) if (i !== S.current) left.push(i);
+        // every song had its turn: Loop all starts a new round; with Loop off the queue ends here, and the next song
+        // started by hand (Play, or Next) begins a new round too — never stuck at "End of queue"
+        if (S.loopMode !== 'all' && auto) { if (!peek) this.shuffleDone = new Set(); return -1; }
+        if (!peek) this.shuffleDone = new Set(cur ? [cur] : []);
+        for (let i = 0; i < n; i++) if (i !== S.current && !S.queue[i].ff && !S.queue[i].playAt) left.push(i);
+        if (!left.length) return -1;
       }
       return left[Math.floor(Math.random() * left.length)];
     }
-    if (S.current + 1 < n) return S.current + 1;
+    let k = S.current + 1;
+    while (k < n && ((S.queue[k].ff && !(curE && curE.ff && curE.ff.g === S.queue[k].ff.g)) || S.queue[k].playAt)) k++;
+    if (k < n) return k;
     if (S.loopMode === 'all' || !auto) return S.loopMode === 'all' ? 0 : -1;
     return -1;
   }
-  hasNext() {   // like nextIndex(true), without changing anything
-    const S = this.S, n = S.queue.length; if (!n) return false;
-    if (S.shuffle && n > 1) {
-      for (let i = 0; i < n; i++) if (i !== S.current && !this.shuffleDone.has(S.queue[i])) return true;
-      return S.loopMode === 'all';
-    }
-    return S.current + 1 < n || S.loopMode === 'all';
-  }
+  hasNext() { return this.nextIndex(true, true) !== -1; }      // like nextIndex(true), without changing anything
+  // Prev in shuffle goes back through the songs played before (kept as the entries: a folder's songs come and go)
+  pushHistory(t) { if (!t) return; const h = this.S.shuffleHistory; h.push(t); if (h.length > 500) h.shift(); }
   next(auto = false) {
     const S = this.S, was = S.current;
-    if (S.queue[was] && S.queue[was].sched && this.schedRun) { this.schedAdvance(); return; }   // Next during a scheduled song
-    if (was >= 0) S.shuffleHistory.push(was);
+    if (S.queue[was] && S.queue[was].sched && this.schedRun) {        // Next during a scheduled song (auto: an error or a live stream's end)
+      this.schedWhyNext = auto ? 'it could not be played' : 'Next';
+      try { this.schedAdvance(); } finally { this.schedWhyNext = ''; }
+      return;
+    }
+    if (auto && this.folderThenStop(was)) return;
+    if (was >= 0) this.pushHistory(S.queue[was]);
     let j = this.nextIndex(auto);
     if (S.removePlayed && !auto && was >= 0) {          // "Remove played": the song skipped with Next leaves the queue too
       this.dropEntry(was);
@@ -370,7 +442,11 @@ class Player extends EventEmitter {
   prev() {
     const S = this.S;
     if (this.main.state.loaded && this.main.state.position > 3 && this.main.state.duration > 0) { this.seek(0); return; }   // (a live stream can't go back)
-    let j = S.shuffle && S.shuffleHistory.length ? S.shuffleHistory.pop() : S.current - 1;
+    let j = -1;
+    if (S.shuffle) while (S.shuffleHistory.length && j < 0) j = S.queue.indexOf(S.shuffleHistory.pop());
+    if (j < 0) j = S.current - 1;
+    const cf = S.queue[S.current];
+    if (cf && cf.ff && j >= 0 && S.queue[j] === cf.ff.entry) j--;      // (not the same folder again)
     if (j < 0) j = S.loopMode === 'all' ? S.queue.length - 1 : 0;
     this.playIndex(j);
   }
@@ -384,8 +460,16 @@ class Player extends EventEmitter {
     if (!this.S.removePlayed || this.S.current < 0) return;
     this.dropEntry(this.S.current); this.needsLoad = null; this.queueChanged();
   }
-  onEnded() {
+  // byCut: the song was faded out at the end of its part (or its folder's time) — it did not end by itself
+  onEnded(byCut = false) {
     const S = this.S, t = S.queue[S.current];
+    // the song ended while a fade was on its way to something (a scheduled song, a set time, a folder's time, the end of
+    // a part): that happens now — only "Fade out and stop" (nothing after it), below, stays stopped
+    if (this.fading && this.fadeThen) {
+      if (this.schedRun && !(t && t.sched) && this.schedRun.after === 'resume') this.schedRun.after = 'next';     // (the interrupted song has finished)
+      const f = this.fadeThen; this.cancelFade(); f(); return;
+    }
+    if (this.plogCur) this.plogClose(byCut ? this.plogCutWhy(t) : 'played to the end');
     // the music ended by itself while it was fading out for scheduled songs: they start now (and afterwards the
     // queue goes on with the next song — the interrupted one has finished)
     if (this.schedRun && !(t && t.sched)) {
@@ -399,11 +483,12 @@ class Player extends EventEmitter {
     if (this.fading) { this.cancelFade(); this.stop(); this.removeFinished(); return; }
     // a scheduled song finished: it leaves the queue; the next scheduled song, or what the schedule says — not a
     // scheduled live stream before its end time: it reconnects (below)
-    if (t && t.sched && this.schedRun && !this.schedLiveOn(t)) { this.schedAdvance(); return; }
+    if (t && t.sched && this.schedRun && !this.schedLiveOn(t)) { t.sched.ended = true; this.schedAdvance(); return; }
     // a live stream never ends by itself: its feed stopped (YouTube's address expired, a network blip) — reconnect
     if (t && t.live) { this.liveReconnect(t, 'the live feed stopped', true); return; }
     const was = S.current;
-    if (was >= 0) S.shuffleHistory.push(was);
+    if (this.folderThenStop(was)) return;
+    if (was >= 0) this.pushHistory(S.queue[was]);
     let j = this.nextIndex(true);
     if (S.removePlayed && was >= 0) {
       this.dropEntry(was);
@@ -412,12 +497,31 @@ class Player extends EventEmitter {
       this.queueChanged();
     }
     if (j === -1) { this.stop(); this.toast('End of queue'); this.queueFinished(); return; }
-    if (S.stopEach) { this.playIndex(j, { autoplay: false }); this.toast('Stopped after the song — press Play for the next one'); return; }
-    const gap = S.transition.startsWith('gap') ? +S.transition.slice(3) : 0;
-    if (gap) { this.playIndex(j, { autoplay: false }); this.startGap(gap); return; }
+    // "wait after this song" (that song only) instead of the usual pause between songs; "stop after it" (that song / folder only)
+    // (the last song of a folder's turn: the folder's own "wait after" / "stop after")
+    const nxt = S.queue[j], leavingE = t && t.ff && !(nxt && ((nxt.ff && nxt.ff.g === t.ff.g) || nxt === t.ff.entry)) ? t.ff.entry : null;
+    const waitBy = t && t.waitAfter > 0 ? t : leavingE && leavingE.waitAfter > 0 ? leavingE : null;
+    const stopBy = t && t.stopAfter ? t : leavingE && leavingE.stopAfter ? leavingE : null;
+    const gapF = waitBy ? waitBy.waitAfter : (S.transition.startsWith('gap') ? +S.transition.slice(3) : 0);
+    if (stopBy) this.plog(`■ Stopped after “${stopBy.name}” (its setting)`);
+    else if (S.stopEach) this.plog('■ Stopped after the song (Stop after each song is on)');
+    const stopWords = stopBy ? `“${stopBy.name}” (its setting)` : 'the song';
+    // a folder next, with "stop" or a wait: its songs are picked when it starts — it waits as the current entry
+    if (isFolderEntry(S.queue[j]) && (S.stopEach || stopBy || gapF)) {
+      const e = S.queue[j];
+      this.folderLeave(j); this.stop(); S.current = S.queue.indexOf(e); this.needsLoad = { startAt: 0 }; this.ver.queue++; this.saveSoon(); this.changed();
+      if (S.stopEach || stopBy) { this.toast(`Stopped after ${stopWords} — press Play for “${e.name}”`); return; }
+      this.startGap(gapF, waitBy, () => { if (S.queue[S.current] === e && this.needsLoad) this.playIndex(S.queue.indexOf(e), { auto: true }); });
+      return;
+    }
+    if (S.stopEach || stopBy) { this.playIndex(j, { autoplay: false }); this.toast(`Stopped after ${stopWords} — press Play for the next one`); return; }
+    if (gapF) { this.playIndex(j, { autoplay: false }); this.startGap(gapF, waitBy); return; }
     this.playIndex(j, { auto: true });
   }
+  // the queue has played to its end: Play starts it again from the top, and the Timeline shows it that way
   queueFinished() {
+    this.queueEnded = true; this.ver.queue++; this.changed();
+    this.plog('■ End of the queue');
     if (!this.S.clearEnd || !this.S.queue.length) return;
     setTimeout(() => {
       if (this.playing || this.loading) return;           // something was started in the meantime
@@ -527,6 +631,7 @@ class Player extends EventEmitter {
   // ---- play counts (10 s or half a short song really listened) and long-track positions ----
   resetPlayCount() { this.counted = false; this.listened = 0; this.lastTick = -1; }
   onTime(c) {
+    this.plogTick(c); this.schedTick(c); this.cutTick(c); this.pfTick(c);        // the Play log, the Schedule log, the end of a part, a folder's time (timing.js)
     if (!this.counted) {
       if (this.playing && this.lastTick >= 0) { const d = c - this.lastTick; if (d > 0 && d < 2) this.listened += d; }
       this.lastTick = c;
@@ -599,24 +704,27 @@ class Player extends EventEmitter {
   changeVolume(d) { this.setVolume(this.S.volume + d); }
   setMuted(on) { this.S.muted = !!on; this.applyVolume(); this.saveSoon(); this.changed(); }
   // ---- fade out and stop (button, sleep timer) ----
-  cancelFade() { if (!this.fadeTimer) return; clearInterval(this.fadeTimer); this.fadeTimer = null; this.fading = false; this.fadeMul = 1; this.applyVolume(); }
+  cancelFade() { this.fadeThen = null; if (!this.fadeTimer) return; clearInterval(this.fadeTimer); this.fadeTimer = null; this.fading = false; this.fadeMul = 1; this.applyVolume(); }
   // then: instead of pausing at the end, call it (a scheduled song follows the fade)
-  fadeOut(seconds = this.S.fadeLen, then = null) {
+  fadeOut(seconds = this.fadeNow(), then = null) {
     if (!this.playing || this.fading) { if (then) { this.cancelFade(); then(); } return; }
-    this.fading = true;
+    this.fading = true; this.fadeThen = then;
     const steps = Math.max(1, Math.round(seconds * 20)); let k = 0;
+    // (its own pauses at the end of a fade are not "the user paused" — see onMainPaused)
+    const ownPause = () => { this.ownPause = true; try { this.main.pause(); } finally { this.ownPause = false; } };
     this.fadeTimer = setInterval(() => {
       k++; this.fadeMul = Math.max(0, 1 - k / steps); this.applyVolume();
       if (k >= steps && then) {
-        clearInterval(this.fadeTimer); this.fadeTimer = null; this.fading = false;
-        this.main.pause(); this.fadeMul = 1;
+        clearInterval(this.fadeTimer); this.fadeTimer = null; this.fading = false; this.fadeThen = null;
+        ownPause(); this.fadeMul = 1;
         then();
         return;
       }
       if (k >= steps) {
         clearInterval(this.fadeTimer); this.fadeTimer = null; this.fading = false;
         const sleeping = this.sleepStopping; this.sleepStopping = false;
-        this.main.pause(); this.fadeMul = 1; this.applyVolume();
+        ownPause(); this.fadeMul = 1; this.applyVolume();
+        if (this.plogCur) this.plogClose('faded out and stopped');
         if (sleeping) this.removeFinished();
         this.changed();
       }
@@ -634,11 +742,23 @@ class Player extends EventEmitter {
     if (this.autoStarted && c >= F) this.autoStarted = false;
     if (Math.abs(g - this.tGain) > 0.01) { this.tGain = g; this.applyVolume(); }
   }
-  clearGap() { clearTimeout(this.gapTimer); this.gapTimer = null; if (this.gapUntil) { this.gapUntil = 0; this.changed(); } }
-  startGap(sec) {
+  clearGap() { clearTimeout(this.gapTimer); this.gapTimer = null; this.gapAfter = null; this.gapThen = null; if (this.gapUntil) { this.gapUntil = 0; this.ver.queue++; this.changed(); } }
+  // silence before the next song: sec seconds. after: the song / folder whose "wait after" it is (the queue strip and the
+  // Play log show it); then: what starts when the time is up (a folder starts by itself), else the waiting song plays
+  startGap(sec, after = null, then = null) {
     this.clearGap();
-    this.gapUntil = Date.now() + sec * 1000;
-    this.gapTimer = setTimeout(() => { this.gapTimer = null; this.gapUntil = 0; this.wantPlay = true; if (this.loading) this.main.play(); else if (this.main.state.loaded) this.main.play(); else this.togglePlay(); this.changed(); }, sec * 1000);
+    this.gapUntil = Date.now() + sec * 1000; this.gapAfter = after; this.gapLen = sec; this.gapThen = then;
+    this.gapTimer = setTimeout(() => this.endGap(), sec * 1000);
+    if (after) this.plog(`⌛ Wait ${fmtTime(sec)} after “${after.name}”, then the next`);
+    this.ver.queue++; this.changed();
+  }
+  // the silence is over (its time is up, or Play now)
+  endGap() {
+    const f = this.gapThen;
+    this.clearGap();
+    if (f) { f(); return; }
+    this.wantPlay = true;
+    if (this.loading) this.main.play(); else if (this.main.state.loaded) this.main.play(); else this.togglePlay();
     this.changed();
   }
   // ---- sleep timer ----
@@ -657,7 +777,7 @@ class Player extends EventEmitter {
     if (!S.sleep || S.sleep.mode !== 'time') return;
     if (S.sleep.until - Date.now() > 0) return;
     this.setSleep('0');
-    if (this.playing) { this.sleepStopping = true; this.fadeOut(Math.max(this.S.fadeLen, 5)); }
+    if (this.playing) { this.sleepStopping = true; this.fadeOut(Math.max(this.fadeNow(), 5)); }
     this.toast('Sleep timer: playback stopped');
   }
   sleepLeft() { const s = this.S.sleep; return !s ? null : s.mode === 'end' ? 'end' : Math.max(0, Math.round((s.until - Date.now()) / 1000)); }
@@ -853,6 +973,7 @@ class Player extends EventEmitter {
     const list = (Array.isArray(paths) ? paths : []).slice(0, 5000).map(String);
     const out = [];
     for (const p of list) {
+      if (folderLine.isFolderLine(p)) { const ft = folderLine.folderTrack(p); if (ft) out.push(ft); continue; }       // a folder in the queue
       const yt = YT_WATCH.exec(p);
       if (yt) { out.push(this.ytTrackOf(yt[1])); continue; }
       if (YT_LIVE_PAGE.test(p)) { const t = await this.channelNow(p); if (t) out.push(t); continue; }
@@ -870,18 +991,21 @@ class Player extends EventEmitter {
     return to && !fs.existsSync(p) ? to : null;
   }
   // playlist entries → tracks (library first; songs of playlists made on a PC are found by folder + file name)
+  // (a song's own timing in the playlist — play only part, wait after, a folder's time — goes on its queue entry)
   async resolveEntries(entries) {
     const out = []; let missing = 0;
+    const add = (t, e) => { out.push(e && e.timing ? this.takeTiming({ ...t }, e.timing) : t); };
     for (const e of entries) {
+      if (folderLine.isFolderLine(e.path)) { const ft = folderLine.folderTrack(e.path, e.title || undefined); if (ft) add(ft, e); else missing++; continue; }
       const yt = YT_WATCH.exec(e.path);
-      if (yt) { const t = this.ytTrackOf(yt[1]); if (!t.name && e.title) t.name = e.title; out.push(t); continue; }
+      if (yt) { const t = this.ytTrackOf(yt[1]); if (!t.name && e.title) t.name = e.title; add(t, e); continue; }
       // a YouTube live channel: what it streams live now (not live now: counted as missing)
-      if (YT_LIVE_PAGE.test(e.path)) { const t = await this.channelNow(e.path); if (t) out.push(t); else missing++; continue; }
+      if (YT_LIVE_PAGE.test(e.path)) { const t = await this.channelNow(e.path); if (t) add(t, e); else missing++; continue; }
       const to = this.movedTo(e.path);
       let t = to ? this.library.track(to) || media.makeTrack(to) : this.library.track(e.path);
       if (!t) { try { if (path.isAbsolute(e.path) && media.isMedia(e.path) && (await fsp.stat(e.path)).isFile()) t = media.makeTrack(e.path); } catch {} }
       if (!t) t = this.library.byTail(e.path);
-      if (t) out.push(t); else missing++;
+      if (t) add(t, e); else missing++;
     }
     await media.markVideos(out);
     return { tracks: out, missing };
@@ -1277,7 +1401,7 @@ class Player extends EventEmitter {
     if (S.resume[old]) { S.resume[track.path] = S.resume[old]; delete S.resume[old]; }
     const d = (S.ytInfo[id] || {}).d;
     if (d) this.durations.set(track.path, d);
-    S.queue.forEach((t, i) => { if (t.yt === id) S.queue[i] = this.keepId(t, { ...track }); });
+    S.queue.forEach((t, i) => { if (t.yt === id) S.queue[i] = this.swapEntry(t, { ...track }); });
     this.queueChanged();
   }
   keepId(oldT, newT) { if (this.ids.has(oldT)) this.ids.set(newT, this.ids.get(oldT)); return newT; }
@@ -1288,7 +1412,7 @@ class Player extends EventEmitter {
     const libOf = () => this.library.folders.find(f => isInside(to, f.path));
     const nt = media.makeTrack(to, (libOf() || {}).path || folder);
     let n = 0;
-    S.queue.forEach((t, i) => { if (t.path === from) { S.queue[i] = this.keepId(t, { ...nt }); n++; } });
+    S.queue.forEach((t, i) => { if (t.path === from) { S.queue[i] = this.swapEntry(t, { ...nt }); n++; } });
     for (const list of [S.favs, S.recent.map(r => r.track), Object.values(S.counts).map(c => c.track)]) for (const t of list) if (t.path === from) Object.assign(t, slim(nt));
     if (S.counts[from]) { S.counts[to] = S.counts[from]; delete S.counts[from]; }
     if (S.resume[from]) { S.resume[to] = S.resume[from]; delete S.resume[from]; }
@@ -1379,10 +1503,12 @@ class Player extends EventEmitter {
     let run = this.schedRun;
     const runId = run ? run.id : ++this.schedN;
     const entries = tracks.map(t => ({ ...t, sched: { run: runId, id: item.id, name: title, time: label } }));
+    const tally = { id: item.id, name: title, time: label, played: 0, notPlayed: 0, from: Date.now() };   // (the Schedule log: one per schedule in the run)
     this.log(`schedule: “${title}” ${label} — ${entries.length} song(s) on the player's card`);
     if (run) {      // another schedule while scheduled songs play: its songs follow them
       const last = Math.max(...S.queue.map((t, k) => (t.sched && t.sched.run === run.id ? k : -1)));
       S.queue.splice(last + 1, 0, ...entries);
+      run.tallies.push(tally);
       this.queueChanged(); this.toast(`Scheduled ${label}: “${title}” plays after the scheduled songs`);
       return { ok: true };
     }
@@ -1390,7 +1516,7 @@ class Player extends EventEmitter {
     run = this.schedRun = {
       id: entries[0].sched.run, after: ['resume', 'next', 'stop'].includes(item.after) ? item.after : 'resume',
       interrupted: cur || null, position: this.pos, wasPlaying: this.playing || (this.loading && this.wantPlay), at: S.current >= 0 ? S.current + 1 : 0,
-      endAt: endAt || 0,
+      endAt: endAt || 0, tallies: [tally],
     };
     S.queue.splice(run.at, 0, ...entries);
     if (S.current >= run.at) S.current += entries.length;
@@ -1399,7 +1525,7 @@ class Player extends EventEmitter {
     // the end time: the scheduled songs stop (a live stream would play on), then what the schedule says
     this.schedEndAt(run, endAt, title);
     const go = () => { const k = S.queue.indexOf(entries[0]); if (k >= 0 && this.schedRun === run) this.playIndex(k, { sched: true }); };
-    if (this.playing) this.fadeOut(Math.max(0.05, this.schedFade !== undefined ? this.schedFade : S.fadeLen), go); else go();
+    if (this.playing) this.fadeOut(Math.max(0.05, this.schedFade !== undefined ? this.schedFade : this.fadeNow()), go); else go();
     return { ok: true };
   }
   schedEndAt(run, endAt, title) {
@@ -1409,7 +1535,7 @@ class Player extends EventEmitter {
       if (this.schedRun !== run) return;
       this.log(`schedule: “${title}” — its end time (${new Date(endAt).toTimeString().slice(0, 5)})`);
       this.toast(`Schedule “${title}” ended at ${new Date(endAt).toTimeString().slice(0, 5)}`);
-      this.schedAdvance({ all: true });
+      this.schedAdvance({ all: true, how: `stopped at its end time ${this.clockFmt(endAt)}`, why: 'its end time came' });
     }, Math.max(0, endAt - Date.now()));
     this.schedEndTimer.unref?.();
   }
@@ -1419,8 +1545,14 @@ class Player extends EventEmitter {
   // part of the scheduled run ends the run (its waiting songs leave the queue too)
   schedBeforePlay(i, fromSched) {
     const S = this.S, run = this.schedRun, target = S.queue[i], prev = S.queue[S.current];
-    if (prev && prev.sched && prev !== target) this.dropEntry(S.queue.indexOf(prev));
-    if (run && !fromSched && !(target && target.sched && target.sched.run === run.id)) {
+    const other = !!(run && !fromSched && !(target && target.sched && target.sched.run === run.id));
+    if (prev && prev.sched && prev !== target) {
+      this.schedSongLeft(prev, other ? 'another song was chosen' : this.schedWhyNext || 'another scheduled song was chosen');
+      this.dropEntry(S.queue.indexOf(prev));
+    }
+    if (other) {
+      for (const x of this.runSongs(run)) this.schedSongLeft(x, 'another song was chosen');
+      this.schedRunEnded(run, 'ended — another song was chosen', `“${target ? target.name : ''}”`);
       S.queue = S.queue.filter(t => !(t.sched && t.sched.run === run.id));
       const c = S.queue[S.current]; this.schedRun = null;
       S.current = c ? S.queue.indexOf(c) : -1;
@@ -1430,10 +1562,23 @@ class Player extends EventEmitter {
     return S.queue.indexOf(target);
   }
   // a scheduled song finished (or Next): the next one, or what the schedule says
-  schedAdvance({ all = false } = {}) {
+  // how / why: for the Schedule log (how the run ended, why its songs were left)
+  schedAdvance({ all = false, how = '', why = '' } = {}) {
     const S = this.S, run = this.schedRun, cur = S.queue[S.current];
     const rest = run ? S.queue.filter(t => t.sched && t.sched.run === run.id && t !== cur) : [];
     if (rest.length && !all) { this.playIndex(S.queue.indexOf(rest[0]), { sched: true }); return; }
+    // (the log: the song playing, the songs that didn't get their turn, and how it ended)
+    if (cur && cur.sched) this.schedSongLeft(cur, why || this.schedWhyNext || 'ended by hand');
+    for (const x of rest) this.schedSongLeft(x, why || 'the schedule was ended');
+    if (run) {
+      // (what follows, as below: worked out on the queue without the scheduled songs)
+      const left = S.queue.filter(t => !(t.sched && t.sched.run === run.id) && t !== cur);
+      const back = run.interrupted && left.includes(run.interrupted) ? run.interrupted : null;
+      const nx = left[Math.min(run.at, left.length - 1)];
+      const still = run.wasPlaying ? '' : ' (not started: the music wasn’t playing)';
+      this.schedRunEnded(run, how || (all ? 'ended by hand' : 'finished'),
+        run.after === 'resume' && back ? `back to “${back.name}”${still}` : run.after === 'next' && nx ? `the next song “${nx.name}”${still}` : back ? `stopped at “${back.name}”` : 'stopped');
+    }
     // the run is over: its songs leave the queue
     S.queue = S.queue.filter(t => !(t.sched && run && t.sched.run === run.id));
     if (cur && cur.sched && S.queue.includes(cur)) S.queue.splice(S.queue.indexOf(cur), 1);
@@ -1463,6 +1608,8 @@ class Player extends EventEmitter {
   cancelRun() {
     const S = this.S, run = this.schedRun;
     if (!run) return;
+    for (const x of this.runSongs(run)) this.schedSongLeft(x, 'Stop');
+    this.schedRunEnded(run, 'stopped (Stop)', 'stopped');
     S.queue = S.queue.filter(t => !(t.sched && t.sched.run === run.id));
     this.schedRun = null;
     const back = run.interrupted ? S.queue.indexOf(run.interrupted) : -1;
@@ -1470,28 +1617,73 @@ class Player extends EventEmitter {
     this.log('schedule: stopped');
     this.queueChanged();
   }
+  // ---- the Schedule log: what really played (the Scheduler writes it; Scheduler › History shows it) ----
+  // A scheduled song counts as played when it played to its end or more than half of it (a live stream: always);
+  // otherwise it was skipped (with why), or not reached (the schedule ended before its turn).
+  runSongs(run) { return run ? this.S.queue.filter(x => x.sched && x.sched.run === run.id) : []; }
+  schedRep(ev) { try { if (this.schedReport) this.schedReport(ev); } catch (e) { this.log(`schedule log: ${e.message}`); } }
+  // the engine started playing a scheduled song: when its time on air began
+  schedPlaying() { const c = this.S.queue[this.S.current]; if (c && c.sched && !c.sched.from) c.sched.from = Date.now(); }
+  schedTick(c) {
+    const t = this.S.queue[this.S.current], m = t && t.sched; if (!m) return;
+    m.pos = c || 0;
+    const d = this.main.state.duration; if (d > 0 && !t.live) m.dur = d;
+  }
+  // how far a song got: { outcome, secs, dur, ended, from, to } (m: its sched / asched marks)
+  schedJudge(t, m, outcome = '') {
+    const now = Date.now(), live = !!t.live;
+    const dur = live ? 0 : m.dur || this.dur(t) || 0;
+    let secs = m.from ? (live ? (now - m.from) / 1000 : m.pos || 0) : 0;
+    if (m.ended && dur) secs = Math.max(secs, dur);            // (it ran to its end: the last position may not have been reported)
+    const ended = !!(dur && secs >= dur - 1.5);
+    if (!outcome) outcome = !m.from ? 'notReached' : live || ended || (dur && secs >= dur / 2) ? 'played' : 'skipped';
+    return { outcome, secs, dur, ended: ended || live, from: m.from || 0, to: m.from ? now : 0 };
+  }
+  schedSongLeft(t, why = '', outcome = '') {
+    const m = t && t.sched; if (!m || m.reported) return;
+    m.reported = true;
+    const j = this.schedJudge(t, m, outcome);
+    const run = this.schedRun && this.schedRun.id === m.run ? this.schedRun : null;
+    const tally = run && (run.tallies || []).find(x => x.id === m.id && x.time === m.time);
+    if (tally) { if (j.outcome === 'played') tally.played++; else tally.notPlayed++; }
+    this.schedRep({ kind: 'song', id: m.id, name: m.name, time: m.time, title: t.name || '', outcome: j.outcome,
+      why: j.outcome === 'played' ? (j.ended ? '' : `more than half played — ${why}`) : why, from: j.from, to: j.to, secs: j.secs, dur: j.dur });
+  }
+  schedRunEnded(run, how, then) {
+    if (!run || run.logged) return;
+    run.logged = true;
+    for (const x of run.tallies || []) this.schedRep({ kind: 'end', id: x.id, name: x.name, time: x.time, how, then, played: x.played, skipped: x.notPlayed, from: x.from, to: Date.now() });
+  }
   // ---- on another sound card: its own engine, alongside the music ----
   async schedAlongside(item, tracks, label, title, endAt = 0) {
     const card = item.card;
     const dev = this.devList.find(d => d.id === card) || this.devList.find(d => cardOfId(d.id) === cardOfId(card));
     if (!dev) { this.toast(`Schedule “${title}”: its sound card is not connected`, true); this.log(`schedule: “${title}” ${label} — card ${card} not connected`); return { ok: false, error: 'Its sound card is not connected' }; }
+    // (the Schedule log: each song knows its schedule, each schedule has its tally)
+    const tally = { id: item.id, name: title, time: label, played: 0, notPlayed: 0, from: Date.now() };
+    tracks = tracks.map(t => ({ ...t, asched: { id: item.id, name: title, time: label, tally } }));
     if (this.schedAlong) {      // already playing there: these follow
-      this.schedAlong.list.push(...tracks); this.changed();
+      this.schedAlong.list.push(...tracks); this.schedAlong.tallies.push(tally); this.changed();
       return { ok: true };
     }
     if (!this.schedEngine) {
       this.schedEngine = this.makeEngine('sched');
       await this.schedEngine.start();
-      this.schedEngine.on('ended', () => this.alongNext());
-      this.schedEngine.on('error', (msg) => { this.log(`schedule: alongside: ${msg}`); this.alongNext(); });
-      this.schedEngine.on('play', () => this.changed()); this.schedEngine.on('pause', () => this.changed());
+      this.schedEngine.on('ended', () => { const a = this.schedAlong, t = a && a.list[a.i]; if (t && t.asched) t.asched.ended = true; this.alongNext(); });
+      this.schedEngine.on('error', (msg) => { this.log(`schedule: alongside: ${msg}`); this.alongNext('it could not be played'); });
+      this.schedEngine.on('play', () => { const a = this.schedAlong, t = a && a.list[a.i]; if (t && t.asched && !t.asched.from) t.asched.from = Date.now(); this.changed(); });
+      this.schedEngine.on('time', (c) => {
+        const a = this.schedAlong, t = a && a.list[a.i], m = t && t.asched; if (!m) return;
+        m.pos = c || 0; const d = this.schedEngine.state.duration; if (d > 0 && !t.live) m.dur = d;
+      });
+      this.schedEngine.on('pause', () => this.changed());
     }
     const eng = this.schedEngine;
     await eng.setDevice(dev.id);
     if (this.hwVolume) { try { await this.hwVolume(dev.id); } catch {} }
     eng.setVolume(Math.pow(clamp(item.volume === undefined ? 80 : +item.volume, 0, 100) / 100, 2));
     eng.setSpeed(1); eng.setLoop(false); eng.setLeveling(this.S.leveling);
-    const a = this.schedAlong = { name: title, time: label, cardLabel: dev.label, list: tracks.slice(), i: -1 };
+    const a = this.schedAlong = { name: title, time: label, cardLabel: dev.label, list: tracks.slice(), i: -1, tallies: [tally] };
     this.log(`schedule: “${title}” ${label} — ${tracks.length} song(s) on ${dev.label}, alongside the music`);
     this.toast(`Scheduled ${label}: “${title}” on ${dev.label}${endAt ? ` until ${new Date(endAt).toTimeString().slice(0, 5)}` : ''}`);
     // the end time: it stops there too
@@ -1499,6 +1691,7 @@ class Player extends EventEmitter {
     if (endAt) {
       this.alongEndTimer = setTimeout(() => {
         if (this.schedAlong !== a) return;
+        this.alongEnded(a, `stopped at its end time ${this.clockFmt(endAt)}`, 'its end time came');
         this.schedAlong = null; this.schedEngine && this.schedEngine.stop();
         this.log(`schedule: “${title}” on ${dev.label} — its end time`); this.changed();
       }, Math.max(0, endAt - Date.now()));
@@ -1507,15 +1700,32 @@ class Player extends EventEmitter {
     this.alongNext();
     return { ok: true };
   }
-  async alongNext() {
+  // why: for the Schedule log — what the song being left says about how it was left
+  async alongNext(why = 'the next song was started') {
     const a = this.schedAlong;
     if (!a) return;
+    if (a.list[a.i]) this.alongSongLeft(a.list[a.i], why);
     a.i++;
     const t = a.list[a.i];
-    if (!t) { this.schedEngine.stop(); this.schedAlong = null; this.log('schedule: alongside done'); this.changed(); return; }
+    if (!t) { this.alongEnded(a, 'finished', ''); this.schedEngine.stop(); this.schedAlong = null; this.log('schedule: alongside done'); this.changed(); return; }
     this.changed();
     try { await this.schedEngine.load(await this.sourceFor(t), { paused: false }); }
-    catch (e) { if (!/replaced|stopped/.test(e.message)) { this.log(`schedule: alongside: ${e.message}`); if (this.schedAlong === a) this.alongNext(); } }
+    catch (e) { if (!/replaced|stopped/.test(e.message)) { this.log(`schedule: alongside: ${e.message}`); if (this.schedAlong === a) this.alongNext('it could not be played'); } }
+  }
+  // (the Schedule log, as for the player's card; the tallies count per schedule)
+  alongSongLeft(t, why = '') {
+    const m = t && t.asched; if (!m || m.reported) return;
+    m.reported = true;
+    const j = this.schedJudge(t, m);
+    if (j.outcome === 'played') m.tally.played++; else m.tally.notPlayed++;
+    this.schedRep({ kind: 'song', id: m.id, name: m.name, time: m.time, title: t.name || '', outcome: j.outcome,
+      why: j.outcome === 'played' ? (j.ended ? '' : `more than half played — ${why}`) : why, from: j.from, to: j.to, secs: j.secs, dur: j.dur });
+  }
+  alongEnded(a, how, why) {
+    if (!a || a.logged) return;
+    a.logged = true;
+    for (const t of a.list) this.alongSongLeft(t, why || 'the schedule ended');
+    for (const x of a.tallies || []) this.schedRep({ kind: 'end', id: x.id, name: x.name, time: x.time, how: `${how} (on ${a.cardLabel})`, then: '', played: x.played, skipped: x.notPlayed, from: x.from, to: Date.now() });
   }
   // "Stop" in the Scheduler window: the scheduled songs stop now (on the player's card: what the schedule says next)
   schedStop() {
@@ -1523,8 +1733,8 @@ class Player extends EventEmitter {
     // (and schedules still waiting for a YouTube live to start)
     for (const k of Object.keys(this.schedWaits || {})) { clearTimeout(this.schedWaits[k]); delete this.schedWaits[k]; did = true; }
     this.schedWaitUntil = {};
-    if (this.schedAlong) { this.schedAlong = null; this.schedEngine && this.schedEngine.stop(); did = true; }
-    if (this.schedRun) { this.schedAdvance({ all: true }); did = true; }
+    if (this.schedAlong) { this.alongEnded(this.schedAlong, 'stopped (Scheduler › Stop)', 'Scheduler › Stop'); this.schedAlong = null; this.schedEngine && this.schedEngine.stop(); did = true; }
+    if (this.schedRun) { this.schedAdvance({ all: true, how: 'stopped (Scheduler › Stop)', why: 'Scheduler › Stop' }); did = true; }
     this.changed();
     return did;
   }
@@ -1637,6 +1847,7 @@ class Player extends EventEmitter {
       canUndo: this.canUndo(),
       qv: this.ver.queue, lv: this.library.version, pv: this.ver.playlists, dv: this.ver.devices, cv: this.ver.settings, fv: this.ver.favs,
       version: this.version, hostname: this.hostname, name: this.playerName(),
+      ...this.timingState(),       // now, clock12, longCut, fadeNow, fadeLens, wait, queueEnded (timing.js)
     };
   }
   // the player's own name (Settings › This Pi): shown on the pages to tell players on one network apart; none chosen:
@@ -1648,7 +1859,11 @@ class Player extends EventEmitter {
     this.ver.settings++; this.changed(); this.emit('settings');
     return { ok: true, name: this.playerName(), msg: n ? `This player is “${n}”` : `This player is called by the Pi’s name again (“${this.hostname}”)` };
   }
-  queueList() { return { ok: true, version: this.ver.queue, current: this.S.current, items: this.S.queue.map(t => this.rTrack(t, { id: this.entryId(t) })) }; }
+  // items carry each entry's timing, and when it is planned to start / end (from the Timeline's calculation)
+  queueList() {
+    const times = this.queueTimes();
+    return { ok: true, version: this.ver.queue, current: this.S.current, now: Date.now(), items: this.S.queue.map(t => this.rTrack(t, { id: this.entryId(t) }, times)) };
+  }
   options() {
     return {
       transitions: TRANSITIONS.map(([value, label]) => ({ value, label })),
@@ -1701,5 +1916,7 @@ function debounceSave(fn, ms) {
   d.cancel = () => { clearTimeout(t); t = null; };
   return d;
 }
+
+timing.install(Player);       // song timing, folders in the queue, set times, the Play log (timing.js)
 
 module.exports = { Player, pickDevices, TRANSITIONS, SPEEDS, QUALITIES, LONG_TRACK, qKey, slim };

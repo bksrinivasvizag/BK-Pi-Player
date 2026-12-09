@@ -408,8 +408,30 @@
     $('#newPlGo').onclick = go;
     $('#newPl').onkeydown = (e) => { if (e.key === 'Enter') go(); };
   }
+  // a folder in the queue (one entry: some of its songs play in turn) and the timing of an entry (set on the full page): shown, not edited here
+  const isFolder = (t) => !!t && t.kind === 'folder';
+  const hm12 = (hm) => { if (!st.clock12 || !/^\d\d:\d\d/.test(hm || '')) return hm || ''; const h = +hm.slice(0, 2); return `${h % 12 || 12}:${hm.slice(3, 5)} ${h < 12 ? 'AM' : 'PM'}`; };
+  function timingExtra(t) {
+    const out = [];
+    if (t.at && t.at.hm) out.push('at ' + hm12(t.at.hm));
+    if (isFolder(t) && t.pf && (t.pf.for || t.pf.until)) out.push(t.pf.until ? 'until ' + hm12(t.pf.until) : 'for ' + fmt(t.pf.for));
+    else if (!isFolder(t) && t.cutEff && t.cutEff.secs) out.push('first ' + fmt(t.cutEff.secs));
+    if (t.waitAfter > 0) out.push('wait ' + fmt(t.waitAfter));
+    if (t.stopAfter) out.push('stops after');
+    return out.join(' · ');
+  }
   function songActions(t, where) {
     const path = t.path;
+    if (isFolder(t)) {       // (nothing to pre-listen, favourite or put in a playlist: the full page has its options)
+      sheet(t.name, [
+        { label: 'Play now', icon: 'play', run: () => q('playAt', { id: t.id }, true) },
+        { label: 'Play next', icon: 'playNext', run: () => q('nextAt', { id: t.id }) },
+        { label: 'Move to the top', icon: 'top', run: () => q('moveAt', { id: t.id, to: 'top' }, true) },
+        { label: 'Move to the bottom', icon: 'bottom', run: () => q('moveAt', { id: t.id, to: 'bottom' }, true) },
+        { label: 'Remove from the queue', icon: 'trash', danger: true, run: () => q('removeAt', { id: t.id }) },
+      ], 'Folder — some of its songs play in turn');
+      return;
+    }
     const base = [
       { label: 'Play now', icon: 'play', run: () => where === 'queue' ? q('playAt', { id: t.id }, true) : q('add', { paths: [path], how: 'play' }) },
       { label: 'Play next', icon: 'playNext', run: () => where === 'queue' ? q('nextAt', { id: t.id }) : q('add', { paths: [path], how: 'next' }) },
@@ -430,10 +452,11 @@
     sheet(t.name, [...base, ...queueOnly, ...tail], t.sub);
   }
   function songRow(t, i, cur) {
-    return `<div class="row${cur ? ' cur' : ''}" data-i="${i}"${t.id ? ` data-id="${t.id}"` : ''}>
-      <span class="num">${cur && st.playing ? ic('vol') : (t.num ?? i + 1)}</span>
-      <div class="t"><div class="name">${esc(t.name)}</div><div class="sub">${esc(t.sub)}${t.extra ? ' · ' + esc(t.extra) : ''}</div></div>
-      ${t.fav ? `<span class="dur" style="color:#ff5c9a">${ic('heartFill')}</span>` : ''}<span class="dur">${t.dur ? fmt(t.dur) : ''}</span>
+    const fold = isFolder(t), tm = timingExtra(t);
+    return `<div class="row${cur ? ' cur' : ''}${t.ffg ? ' kid' : ''}" data-i="${i}"${t.id ? ` data-id="${t.id}"` : ''}>
+      <span class="num">${fold ? ic('folder') : cur && st.playing ? ic('vol') : (t.num ?? i + 1)}</span>
+      <div class="t"><div class="name">${esc(t.name)}</div><div class="sub">${fold ? `Folder${t.finfo && t.finfo.total ? ` · ${t.finfo.played} of ${t.finfo.total} played` : ''}` : esc(t.sub)}${t.extra ? ' · ' + esc(t.extra) : ''}${tm ? ' · ' + esc(tm) : ''}</div></div>
+      ${t.fav && !fold ? `<span class="dur" style="color:#ff5c9a">${ic('heartFill')}</span>` : ''}<span class="dur">${t.dur ? fmt(t.dur) : ''}</span>
       <button class="dots" aria-label="More">${ic('more')}</button></div>`;
   }
 
@@ -447,10 +470,11 @@
   }
   function renderQueue() {
     const items = queue.items || [];
-    $('#qCount').textContent = `${items.length} song${items.length === 1 ? '' : 's'}`;
+    const nf = items.filter(isFolder).length, ns = items.length - nf;
+    $('#qCount').textContent = `${ns} song${ns === 1 ? '' : 's'}${nf ? ` + ${nf} folder${nf === 1 ? '' : 's'}` : ''}`;
     const cur = items.findIndex((t) => t.id === st.currentId);
     const n = Math.min(items.length, Math.max(qShow, cur + 40));
-    $('#qList').innerHTML = items.length ? items.slice(0, n).map((t, i) => songRow(t, i, i === cur)).join('') : '<div class="empty">The queue is empty.<br>Add songs from the Library or YouTube.</div>';
+    $('#qList').innerHTML = items.length ? (() => { let c = 0; return items.slice(0, n).map((t, i) => songRow(t.ffg ? { ...t, num: '' } : { ...t, num: ++c }, i, i === cur)).join(''); })() : '<div class="empty">The queue is empty.<br>Add songs from the Library or YouTube.</div>';
     $('#qMore').hidden = n >= items.length;
     $('#qMore').textContent = `Show more (${items.length - n} left)`;
   }

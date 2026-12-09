@@ -1335,3 +1335,250 @@ details.bk-list[open] > summary::after { content: "Hide \25B4"; background: var(
 /* Undo the last removal from the queue: a small icon beside the YouTube one */
 .undo-btn { color: var(--accent); }
 .undo-btn[hidden] { display: none; }
+
+/* ================= SONG TIMING, FOLDERS IN THE QUEUE, TIMELINE, CLOCK (ported from the Windows BK Audio Player) ================= */
+.toolbar { position: relative; }
+/* the clock in the top bar: the time now, with seconds — in yellow */
+.tb-clock-box { display: inline-flex; align-items: center; gap: 3px; margin-right: 10px; flex: none; }
+.tb-clock { padding: 3px 10px; border-radius: 8px; font: 700 calc(15px * var(--fs)) var(--mono); letter-spacing: .5px; font-variant-numeric: tabular-nums;
+  color: #FFD43B; background: rgba(245, 196, 0, .14); box-shadow: 0 0 0 1px rgba(245, 196, 0, .4); text-shadow: 0 0 8px rgba(255, 212, 59, .35); white-space: nowrap; cursor: default; }
+.theme-serene .tb-clock { color: #8a6500; background: rgba(245, 196, 0, .22); text-shadow: none; }
+.tb-sync { color: #F5C400; width: 26px; height: 26px; }
+.tb-sync:hover { color: #FFD43B; }
+.tb-sync svg { width: 14px; height: 14px; }
+.tb-sync.busy svg { animation: tbspin .8s linear infinite; }
+@keyframes tbspin { to { transform: rotate(360deg); } }
+.theme-serene .tb-sync { color: #A87F00; }
+#app.hide-clock #tbClockBox { display: none !important; }
+@media (max-width: 720px) { .tb-sync { display: none; } .tb-clock { padding: 2px 6px; } }
+/* the fade-out time beside the fade button: the default in yellow */
+.fade-len { min-width: 30px; height: 22px; margin-left: -4px; padding: 0 6px; border-radius: 6px; font: 600 calc(11.5px * var(--fs)) var(--mono);
+  color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); border: 1px solid var(--border); font-variant-numeric: tabular-nums; align-self: center; flex: none; }
+.fade-len:hover { border-color: var(--accent); }
+.fade-len.def { color: #FFD43B; background: rgba(245, 196, 0, .14); border-color: rgba(245, 196, 0, .45); }
+.theme-serene .fade-len.def { color: #8a6500; }
+#app.hide-fade #fadeBtn, #app.hide-fade #fadeLenBtn { display: none !important; }
+.ctrl.fit-s .fade-len, .ctrl.fit-xs .fade-len { height: 20px; min-width: 26px; padding: 0 4px; }
+/* a highlighted menu item (the default, the chosen clock format) */
+.ctx button.hl { color: #FFD43B; font-weight: 700; }
+.theme-serene .ctx button.hl { color: #8a6500; }
+
+/* a folder in the queue: its row, the songs it put in (under it), and its options */
+.row.q.qfolder .t > div:first-child { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.row.q.qfolder .t > div:first-child svg { width: 16px; height: 16px; color: var(--accent); flex: none; }
+.row.q.qfolder { box-shadow: inset 3px 0 0 var(--accent); }
+.row.q.qfolder.fon { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.row.q.qchild { padding-left: 22px; box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+.row.q .sub svg { width: 12px; height: 12px; vertical-align: -2px; }
+/* a folder row's second line carries its timing tags (for / until, wait, stop): it wraps instead of being clipped in a narrow queue */
+.row.q.qfolder .t > .sub { white-space: normal; overflow: visible; text-overflow: clip; }
+.row.q.qhide { display: none; }
+.fo-drop { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 1px 6px 1px 8px; border-radius: 10px; cursor: pointer; flex: none;
+  font: inherit; font-size: calc(11.5px * var(--fs)); font-weight: 500; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+.fo-drop:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.fo-drop i { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .15s; }
+.fo-drop.open i { transform: rotate(-90deg); }
+.fo-drop i svg { width: 12px; height: 12px; }
+.yt-err { color: #f87171; }
+.fo-dialog { width: min(640px, calc(100vw - 24px)); }
+.fo-path { margin-bottom: 6px; word-break: break-all; }
+.fo-form { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 8px; }
+.fo-form.off { opacity: .5; pointer-events: none; }
+.fo-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.fo-row[hidden] { display: none; }
+.fo-lbl { min-width: 170px; color: var(--muted); }
+.fo-ctl { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; min-width: 0; }
+.fo-num[hidden] { display: none; }
+.fo-num { width: 64px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); outline: none; text-align: center; font: inherit; user-select: text; -webkit-user-select: text; }
+.fo-num:focus { border-color: var(--accent); }
+.fo-form .set-note, .fo-intro { margin-left: 0; }
+.fo-sub { margin-top: 2px; }
+.fo-round { align-items: center; }
+.fo-round .sub { flex: 1; }
+
+/* song timing: play only part of a song, wait after it, stop after it */
+.qtag { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 0 6px; border-radius: 8px; color: #2dd4bf; background: rgba(45, 212, 191, .13); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.qtag svg { width: 11px !important; height: 11px !important; }
+.qtag i[data-icon], .qat i[data-icon], .qcut i[data-icon] { width: 11px; height: 11px; }
+.qtag.stop { color: #f87171; background: rgba(248, 113, 113, .13); }
+.qtag[data-tm], .qat[data-tm] { cursor: pointer; }
+.qcut { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 0 6px; border-radius: 8px; color: rgb(239, 159, 39); background: rgba(239, 159, 39, .14); font-weight: 600; white-space: nowrap; }
+.qcut svg { width: 11px !important; height: 11px !important; }
+.qat { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 0 2px 0 6px; border-radius: 8px; color: #FFD43B; background: rgba(245, 196, 0, .15); box-shadow: 0 0 0 1px rgba(245, 196, 0, .4); font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.qat svg { width: 11px !important; height: 11px !important; }
+.qat .qat-x { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; color: inherit; padding: 0; }
+.qat .qat-x:hover { background: rgba(245, 196, 0, .35); }
+.qat .qat-x svg, .qat .qat-x i { width: 10px !important; height: 10px !important; }
+.theme-serene .qat { color: #8a6500; }
+.theme-serene .qwait, .theme-serene .qwait .qw-btn, .theme-serene .qtag { color: #0f766e; }
+.theme-serene .qtag.stop { color: #b91c1c; }
+/* the start time of each row (Timeline B); a set time in yellow */
+.row.q .qtime { flex: none; font: 500 calc(11.5px * var(--fs)) var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-width: 3.1em; }
+.row.q.cur .qtime { color: var(--cur-text); }
+.row.q .qtime.set { color: #FFD43B !important; background: rgba(245, 196, 0, .16); box-shadow: 0 0 0 1px rgba(245, 196, 0, .45); border-radius: 5px; padding: 1px 4px; font-weight: 700; text-align: center; }
+.theme-serene .row.q .qtime.set { color: #8a6500 !important; }
+#app.clock12 .row.q .qtime { min-width: 5.2em; }
+#app.hide-tlQueue .row.q .qtime { display: none; }
+/* the playing row on a Serene theme (a solid row with white text): its time and tags stay readable */
+.theme-serene .row.q.cur .qtag, .theme-serene-dark .row.q.cur .qtag,
+.theme-serene .row.q.cur .qat, .theme-serene-dark .row.q.cur .qat,
+.theme-serene .row.q.cur .qcut, .theme-serene-dark .row.q.cur .qcut { color: #fff; background: rgba(255, 255, 255, .22); box-shadow: 0 0 0 1px rgba(255, 255, 255, .5); }
+.theme-serene .row.q.cur .qtime.set, .theme-serene-dark .row.q.cur .qtime.set { color: #fff !important; background: rgba(255, 255, 255, .22); box-shadow: 0 0 0 1px rgba(255, 255, 255, .6); }
+.theme-serene .row.q.cur .qtime, .theme-serene-dark .row.q.cur .qtime { color: #fff; }
+/* the strip under a song that waits after it */
+.qwait { display: flex; align-items: center; gap: 8px; margin: 3px 10px 5px 46px; padding: 5px 10px; border: 1px dashed rgba(45, 212, 191, .55); border-radius: 8px; color: #2dd4bf; font-size: calc(12px * var(--fs)); min-width: 0; box-sizing: border-box; }
+.qwait b { font-variant-numeric: tabular-nums; }
+.qwait.on { background: rgba(45, 212, 191, .12); border-style: solid; }
+.qwait .qw-ic { flex: none; }
+.qwait .qw-ic svg, .qwait .qw-ic i { width: 14px; height: 14px; display: block; }
+.qwait .qw-t { white-space: normal; min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.qwait .qw-bar { flex: 1 1 30px; min-width: 30px; height: 4px; border-radius: 2px; background: rgba(45, 212, 191, .15); overflow: hidden; }
+.qwait:not(.on) .qw-bar { display: none; }
+.qwait .qw-bar i { display: block; height: 100%; background: #2dd4bf; transition: width .25s linear; }
+.qwait .qw-btn { flex: none; padding: 2px 10px; border-radius: 10px; font-size: calc(11.5px * var(--fs)); color: #2dd4bf; border: 1px solid rgba(45, 212, 191, .5); background: transparent; }
+.qwait .qw-btn:hover { background: rgba(45, 212, 191, .18); }
+.queue-pane .qwait { margin-left: 30px; }
+/* the timing / set-time dialogs */
+.tm-dialog { width: min(560px, 94vw); }
+.tm-h { margin: 12px 0 6px; font-weight: 600; color: var(--text); }
+.tm-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tm-line .fo-num { width: 70px; font-size: calc(15px * var(--fs)); font-weight: 600; }
+.tm-line[hidden], #tmPfKind[hidden], .tm-quick[hidden], .tm-line [hidden] { display: none !important; }
+#tmCutBox[hidden], #tmWaitBox[hidden], #tmWaitH[hidden] { display: none; }
+#tmWaitBox { margin-top: 8px; }
+#tmPfKind { margin-bottom: 8px; }
+.tm-quick { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 2px; }
+.tm-quick button { padding: 3px 10px; border-radius: 12px; font-size: calc(12px * var(--fs)); background: var(--chip); color: var(--text); }
+.tm-dialog .set-note { margin-left: 0; }
+.at-time { font: 600 calc(20px * var(--fs)) var(--font); padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); color-scheme: dark; user-select: text; -webkit-user-select: text; }
+.theme-serene .at-time { color-scheme: light; }
+.long-cut { flex-wrap: wrap; gap: 6px; align-items: center; }
+.long-cut .fo-num { width: 60px; }
+
+/* the Timeline: A (its window), C (the bar under the player), D (the panel beside the queue) */
+#app.hide-tlBtn #tlBtn, #app.hide-tlBar #tlBar { display: none !important; }
+.tl-bar { position: relative; margin: 4px 0 2px; cursor: pointer; flex: none; }
+.tl-bar:empty { display: none; }
+.tl-track { position: relative; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--text) 6%, transparent); overflow: hidden; }
+.tl-track i { position: absolute; top: 0; bottom: 0; border-right: 1px solid var(--panel, #171a23); }
+.tl-track .b-song1 { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.tl-track .b-song2 { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.tl-track .b-cur { background: var(--accent); }
+.tl-track .b-folder { background: color-mix(in srgb, #2dd4bf 55%, transparent); }
+.tl-track .b-sched { background: #F5C400; }
+.tl-track .b-side { top: 5px; background: rgba(245, 196, 0, .45); }
+.tl-track .b-timed { background: #60a5fa; }
+.tl-marks { position: relative; height: 13px; font-size: calc(10px * var(--fs)); color: var(--muted); font-variant-numeric: tabular-nums; }
+.tl-marks span { position: absolute; top: 1px; transform: translateX(-50%); white-space: nowrap; }
+.tl-marks span:first-child { transform: none; }
+.tl-marks span:last-child { transform: translateX(-100%); }
+.tl-bar:hover .tl-track { outline: 1px solid color-mix(in srgb, var(--accent) 50%, transparent); }
+.tl-dialog { width: min(520px, calc(100vw - 16px)); }
+.tl-window { display: flex; flex-direction: column; padding: 12px 14px; gap: 8px; box-sizing: border-box; color: var(--text); min-height: 0; }
+.tl-dialog .tl-window { height: min(72vh, 640px); }
+.tl-head { display: flex; flex-direction: column; gap: 2px; }
+.tl-now b { font-size: calc(26px * var(--fs)); font-variant-numeric: tabular-nums; letter-spacing: .5px; margin-right: 8px; }
+.tl-cur { color: var(--muted); font-size: calc(13px * var(--fs)); }
+.tl-cur b { color: var(--text); }
+.tl-notes { font-size: calc(12px * var(--fs)); color: var(--muted); border-left: 2px solid var(--accent); padding: 2px 8px; }
+.tl-notes[hidden] { display: none; }
+.tl-list { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.tl-row { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: calc(13px * var(--fs)); }
+.tl-row[data-id] { cursor: default; }
+.tl-row[data-id]:hover { background: var(--hover); }
+.tl-time { flex: none; width: 3.2em; font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 600; padding-top: 1px; }
+#app.clock12 .tl-time { width: 5.4em; }
+.tl-ic { flex: none; }
+.tl-ic svg { width: 15px; height: 15px; color: var(--muted); margin-top: 2px; }
+.tl-t { flex: 1; min-width: 0; }
+.tl-t > div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-t .sub { font-size: calc(11.5px * var(--fs)); color: var(--muted); }
+.tl-len { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 1px; }
+.tl-row.cur { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.tl-row.cur .tl-time, .tl-row.cur .tl-ic svg { color: var(--accent); }
+.tl-row.k-sched, .tl-row.k-schedSong { background: rgba(245, 196, 0, .10); box-shadow: inset 3px 0 0 #F5C400; }
+.tl-row.k-sched .tl-time, .tl-row.k-sched .tl-ic svg, .tl-row.k-schedSong .tl-ic svg { color: #F5C400; }
+.tl-row.k-side { box-shadow: inset 3px 0 0 rgba(245, 196, 0, .5); }
+.tl-row.k-folder .tl-ic svg { color: #2dd4bf; }
+.tl-row.k-at { background: rgba(96, 165, 250, .10); box-shadow: inset 3px 0 0 #60a5fa; }
+.tl-row.k-at .tl-time, .tl-row.k-at .tl-ic svg { color: #60a5fa; }
+.tl-row.k-wait { color: var(--muted); font-style: italic; }
+.tl-row.k-wait .tl-ic svg { color: #2dd4bf; }
+.tl-row.k-back, .tl-row.k-stop, .tl-row.k-end, .tl-row.k-skip { color: var(--muted); font-style: italic; }
+.tl-row.skipped .tl-t > div:first-child { text-decoration: line-through; }
+.tl-row.cont .tl-t > div:first-child { color: var(--muted); }
+.tl-cutnote { display: flex; align-items: center; gap: 4px; margin-top: 2px; font-size: calc(11.5px * var(--fs)); color: rgb(239, 159, 39); font-weight: 600; }
+.tl-cutnote svg { width: 12px; height: 12px; }
+.tl-foot { display: flex; align-items: center; gap: 8px; flex: none; }
+.tl-foot .sub { flex: 1; font-size: calc(11.5px * var(--fs)); color: var(--muted); }
+.tl-foot button { display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 6px; background: var(--chip); color: var(--text); }
+.tl-foot button svg, .tl-foot button i { width: 14px; height: 14px; }
+/* D: the panel on the right (a tab on the edge brings it back; the arrow on its divider folds it away) */
+.box.tl-side { flex: 0 0 340px; min-width: 0; display: none; }
+.tl-splitter, .tl-tab { display: none !important; }
+#app.tl-side-on .box.tl-side { display: flex; flex-direction: column; }
+#app.tl-side-on .tl-splitter { display: block !important; }
+#app.tl-side-off .tl-tab { display: flex !important; margin-left: var(--gap); }
+.tl-arrow i { transform: none !important; }                                       /* ▸ : fold it to the right */
+.tl-tab i { transform: rotate(180deg) !important; }                               /* ◂ : bring it back */
+.tl-window.tl-docked { height: auto; flex: 1; min-height: 0; padding: 10px 10px 8px; background: transparent; }
+.tl-docked .tl-now b { font-size: calc(20px * var(--fs)); }
+.split.stacked .tl-side, .split.stacked .tl-splitter, .split.stacked .tl-tab { display: none !important; }
+/* with the Timeline panel open the queue keeps room: the panel (and the library) give way first */
+#app.tl-side-on .box.tl-side { flex-shrink: 1; min-width: 220px; }
+#app.tl-side-on .box.right { min-width: 380px; }
+#app.tl-side-on .box.left { flex-shrink: 1; min-width: 220px; }
+
+/* Coming up › Skip (this time, today) and a skipped time (with Undo); the songs of a time, each with Skip */
+.soon-btn { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; border-radius: 6px; cursor: pointer;
+  font-size: calc(12px * var(--fs)); color: #BA7517; background: transparent; border: 1px solid rgba(239, 159, 39, .55); }
+.soon-btn:hover { background: rgba(239, 159, 39, .18); }
+.soon-btn svg { width: 13px; height: 13px; }
+.soon-btn i[data-icon] { width: 13px; height: 13px; }
+.soon-btn[data-skip] > :last-child { transform: rotate(90deg); }
+.theme-midnight .soon-btn, .theme-serene-dark .soon-btn, .theme-studio .soon-btn { color: #FAC775; }
+.row.soon-row.skipped .t > div:first-child, .row.soon-row.skipped .soon-time b { text-decoration: line-through; color: var(--muted); }
+.soon-what { display: flex; align-items: center; min-width: 0; }
+.soon-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.soon-what .fo-drop { flex: none; }
+.soon-row.all-off .soon-names { color: var(--muted); font-style: italic; }
+.soon-row .fo-drop { color: rgb(239, 159, 39); background: rgba(239, 159, 39, .12); border-color: rgba(239, 159, 39, .45); }
+.soon-row .fo-drop:hover { background: rgba(239, 159, 39, .22); }
+.soon-songs { margin: -2px 8px 6px 74px; padding: 4px 0; border-left: 2px solid color-mix(in srgb, #f59e0b 45%, transparent); max-height: 260px; overflow-y: auto; }
+.soon-song { display: flex; align-items: center; gap: 8px; padding: 3px 8px 3px 10px; font-size: calc(12.5px * var(--fs)); border-radius: 6px; }
+.soon-song:hover { background: color-mix(in srgb, #f59e0b 8%, transparent); }
+.soon-song .sn { width: 20px; text-align: right; color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.soon-song .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.soon-song .len { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.soon-song .tag { color: var(--muted); font-size: calc(11.5px * var(--fs)); flex: none; }
+.soon-song.skipped .nm { text-decoration: line-through; color: var(--muted); }
+.soon-btn.small { padding: 2px 8px; font-size: calc(11.5px * var(--fs)); }
+.soon-btn.small svg, .soon-btn.small i[data-icon] { width: 12px; height: 12px; }
+
+/* Scheduler › History (the Play log and the Schedule log) */
+.sched-log-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+.sched-log-bar #schedLogBack { display: inline-flex; align-items: center; gap: 4px; }
+.sched-log-bar #schedLogBack i { transform: rotate(180deg); }
+.sched-log-bar input { flex: 1 1 140px; min-width: 0; padding: 6px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); font: inherit; outline: none; user-select: text; -webkit-user-select: text; }
+.sched-log-bar input:focus { border-color: var(--accent); }
+.sched-log-note { margin: 0 0 6px; }
+.sched-log { margin: 0; height: min(52vh, 460px); overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--input);
+  font: calc(12px * var(--fs)) / 1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); user-select: text; -webkit-user-select: text; }
+#schedLogInfo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
+
+/* Settings › Help */
+.help-box { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 8px; }
+.help-topic { border: 1px solid var(--border); border-radius: 8px; background: var(--input); }
+.help-topic summary { padding: 7px 10px; cursor: pointer; font-weight: 600; color: var(--text); }
+.help-topic[open] summary { border-bottom: 1px solid var(--border); }
+.help-topic p, .help-topic ul { margin: 6px 10px; line-height: 1.55; color: var(--muted); user-select: text; -webkit-user-select: text; }
+.help-topic ul { padding-left: 18px; }
+.help-topic b { color: var(--text); }
+/* a narrow window (a phone): the clock and the player's name share the top bar */
+@media (max-width: 520px) {
+  .brand { overflow: hidden; }
+  .tb-name { flex: 0 1 auto; min-width: 2.5em; }
+  .tb-clock { font-size: calc(12.5px * var(--fs)); padding: 2px 6px; letter-spacing: 0; }
+  .tb-clock-box { margin-right: 2px; }
+}

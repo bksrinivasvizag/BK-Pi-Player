@@ -8,31 +8,44 @@ const fsp = fs.promises;
 const path = require('path');
 const { fileURLToPath } = require('url');
 const { safeName, YT_WATCH: YT_VIDEO, YT_LIVE_PAGE, isWin } = require('./util');
+const fq = require('./folder-queue');
 // a YouTube video, or a YouTube live channel (its live page: what it streams live when the playlist plays)
 const YT_WATCH = { test: (p) => YT_VIDEO.test(p) || YT_LIVE_PAGE.test(p) };
 
 const isM3U = (f) => /\.m3u8?$/i.test(f);
 const itemPath = (it) => (typeof it === 'string' ? it : it.path);
-const pathKey = (p) => (YT_WATCH.test(p) ? p : isWin ? path.resolve(p).toLowerCase() : path.resolve(p));
+const pathKey = (p) => (YT_WATCH.test(p) || fq.isFolderLine(p) ? p : isWin ? path.resolve(p).toLowerCase() : path.resolve(p));
+
+// a song's own timing kept with it: { cut, wait, stop, pf, pu } (seconds; cut -1 = always the whole song; pf / pu: a folder
+// that plays for a length of time / until 'HH:MM'). In an .m3u8 it is a line before the path:
+// #BKTIMING:cut=..,wait=..,stop=0|1,pf=..[,pu=HHMM] (the same as the BK Audio Player on Windows)
+const hasTiming = (it) => typeof it === 'object' && !!it && !!(it.cut || it.wait || it.stop || it.pf || it.pu);
+const timingObj = (it) => ({ ...(it.cut ? { cut: it.cut } : {}), ...(it.wait ? { wait: it.wait } : {}), ...(it.stop ? { stop: 1 } : {}), ...(it.pf ? { pf: it.pf } : {}), ...(it.pu ? { pu: it.pu } : {}) });
+const timingLine = (it) => (hasTiming(it)
+  ? `#BKTIMING:cut=${Math.round(+it.cut || 0)},wait=${Math.round(+it.wait || 0)},stop=${it.stop ? 1 : 0},pf=${Math.round(+it.pf || 0)}${/^\d\d:\d\d$/.test(it.pu || '') ? `,pu=${it.pu.replace(':', '')}` : ''}\n` : '');
 
 function m3uEntries(items) {
   return items.map(it => {
     const p = itemPath(it);
-    const title = (typeof it === 'object' && it.name) || (YT_WATCH.test(p) ? 'YouTube' : path.basename(p, path.extname(p)));
-    return `#EXTINF:-1,${String(title).replace(/[\r\n]+/g, ' ')}\n${p}`;
+    const title = (typeof it === 'object' && it.name) || (fq.isFolderLine(p) ? path.basename((fq.parse(p) || {}).folder || '') || 'Folder' : YT_WATCH.test(p) ? 'YouTube' : path.basename(p, path.extname(p)));
+    return `#EXTINF:-1,${String(title).replace(/[\r\n]+/g, ' ')}\n${timingLine(it)}${p}`;
   }).join('\n');
 }
 const m3uText = (name, items) => '#EXTM3U\n#PLAYLIST:' + String(name).replace(/[\r\n]+/g, ' ') + '\n' + m3uEntries(items) + '\n';
-// the lines of an .m3u: [{ path, title }] (relative paths resolved against `base`)
+// the lines of an .m3u: [{ path, title, timing? }] (relative paths resolved against `base`)
 function parseM3U(text, base) {
   const out = [];
-  let title = '';
+  let title = '', timing = null;
   for (let l of String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
+    if (l.startsWith('#BKTIMING:')) { timing = {}; for (const [k, v] of l.slice(10).split(',').map(x => x.split('='))) timing[String(k).trim()] = +v; continue; }
     if (l.startsWith('#')) { const m = /^#EXTINF:[^,]*,(.*)$/.exec(l); if (m) title = m[1].trim(); continue; }
-    if (YT_WATCH.test(l)) { out.push({ path: l, title: title === 'YouTube' ? '' : title }); title = ''; continue; }
+    const tm = timing; timing = null;
+    const keep = tm ? { timing: tm } : {};
+    if (fq.isFolderLine(l)) { out.push({ path: l, title, ...keep }); title = ''; continue; }
+    if (YT_WATCH.test(l)) { out.push({ path: l, title: title === 'YouTube' ? '' : title, ...keep }); title = ''; continue; }
     if (l.startsWith('file://')) { try { l = fileURLToPath(l); } catch { title = ''; continue; } }
     const abs = path.isAbsolute(l) || /^[A-Za-z]:[\\/]/.test(l) || l.startsWith('\\\\');
-    out.push({ path: abs || !base ? l : path.resolve(base, l), title });
+    out.push({ path: abs || !base ? l : path.resolve(base, l), title, ...keep });
     title = '';
   }
   return out;
@@ -81,9 +94,10 @@ class Playlists {
     const folder = this.userFolder();
     if (folder) { await fsp.writeFile(path.join(folder, safeName(name) + '.m3u8'), m3uText(name, items), 'utf8'); return; }
     await fsp.mkdir(this.appDir, { recursive: true });
-    const names = {};
+    const names = {}, timing = {};
     for (const it of items) if (typeof it === 'object' && it && YT_WATCH.test(it.path) && it.name) names[it.path] = it.name;
-    await fsp.writeFile(path.join(this.appDir, safeName(name) + '.json'), JSON.stringify({ name, saved: Date.now(), paths: items.map(itemPath), names }, null, 2));
+    items.forEach((it, k) => { if (hasTiming(it)) timing[k] = timingObj(it); });
+    await fsp.writeFile(path.join(this.appDir, safeName(name) + '.json'), JSON.stringify({ name, saved: Date.now(), paths: items.map(itemPath), names, ...(Object.keys(timing).length ? { timing } : {}) }, null, 2));
   }
   // add songs (made if new); songs already in it are left out
   async add(name, items) {
@@ -109,7 +123,11 @@ class Playlists {
       created = raw === null;
       d.paths = d.paths || []; d.names = d.names || {};
       add = newOnes(new Set(d.paths.map(pathKey)));
-      for (const it of add) { const p = itemPath(it); d.paths.push(p); if (typeof it === 'object' && it.name && YT_WATCH.test(p)) d.names[p] = it.name; }
+      for (const it of add) {
+        const p = itemPath(it); d.paths.push(p);
+        if (typeof it === 'object' && it.name && YT_WATCH.test(p)) d.names[p] = it.name;
+        if (hasTiming(it)) { d.timing = d.timing || {}; d.timing[d.paths.length - 1] = timingObj(it); }      // (its own timing goes along)
+      }
       d.saved = Date.now();
       await fsp.mkdir(this.appDir, { recursive: true });
       await fsp.writeFile(file, JSON.stringify(d, null, 2));
@@ -125,7 +143,7 @@ class Playlists {
     }
     let d; try { d = JSON.parse(await fsp.readFile(path.join(this.appDir, safeName(name) + '.json'), 'utf8')); } catch { return null; }
     const names = d.names || {};
-    return (d.paths || []).map(p => ({ path: p, title: names[p] || '' }));
+    return (d.paths || []).map((p, k) => ({ path: p, title: names[p] || '', ...(d.timing && d.timing[k] ? { timing: d.timing[k] } : {}) }));
   }
   async load(name) {
     const e = await this.entries(name);
@@ -140,7 +158,10 @@ class Playlists {
   async exportText(name) {
     const e = await this.entries(name);
     if (!e) return null;
-    return m3uText(name, e.map(x => (x.title && YT_WATCH.test(x.path) ? { path: x.path, name: x.title } : x.path)));
+    return m3uText(name, e.map(x => {
+      const it = x.title && (YT_WATCH.test(x.path) || fq.isFolderLine(x.path)) ? { path: x.path, name: x.title } : x.path;
+      return x.timing ? { ...(typeof it === 'string' ? { path: it } : it), ...x.timing } : it;
+    }));
   }
   // keep playlists as .m3u8 files in this folder from now on (the ones saved inside the app are copied there)
   async useFolder(folder) {
@@ -154,7 +175,8 @@ class Playlists {
         const d = JSON.parse(await fsp.readFile(path.join(this.appDir, f), 'utf8'));
         const n = d.name || f.slice(0, -5);
         const target = path.join(folder, safeName(n) + '.m3u8');
-        if (!fs.existsSync(target)) { await fsp.writeFile(target, m3uText(n, d.paths || []), 'utf8'); copied++; }
+        const items = (d.paths || []).map((p, k) => (d.timing && d.timing[k] ? { path: p, ...(d.names && d.names[p] ? { name: d.names[p] } : {}), ...d.timing[k] } : p));
+        if (!fs.existsSync(target)) { await fsp.writeFile(target, m3uText(n, items), 'utf8'); copied++; }
       } catch {}
     }
     this.cfg.set({ playlistFolder: folder });
@@ -162,4 +184,4 @@ class Playlists {
   }
 }
 
-module.exports = { Playlists, parseM3U, m3uText, m3uEntries };
+module.exports = { Playlists, parseM3U, m3uText, m3uEntries, hasTiming, timingObj };

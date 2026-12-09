@@ -4,7 +4,7 @@
 # One command on the Pi (once the release is published):
 #   curl -fsSL https://github.com/<downloads-repo>/releases/latest/download/install.sh | sudo bash
 # Or from a release file copied to the Pi:
-#   sudo bash install.sh --from ./bk-pi-player-1.1.4.tar.gz
+#   sudo bash install.sh --from ./bk-pi-player-1.2.0.tar.gz
 # Options:  --port 8081   --from FILE   --repo OWNER/NAME   --uninstall
 # Running it again updates the player and keeps the settings, queue, playlists and library.
 set -euo pipefail

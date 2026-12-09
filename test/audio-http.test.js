@@ -143,3 +143,15 @@ test('the player’s own name: the Pi’s name until one is chosen; in the pages
   assert.equal(r.name, os.hostname(), 'empty: the Pi’s name again');
   await env.app.stop();
 });
+test('request names may have digits (clock12, fadeNow): the route takes letters then letters or digits, up to 30', async () => {
+  const env = await setup();
+  const r = await q(env, 'clock12', { on: true });
+  assert.equal(r.status, 200); assert.equal(r.json.ok, true); assert.equal(r.json.clock12, true);
+  assert.equal((await req(env.app.port, 'GET', `/api/status?k=${env.key}`)).json.clock12, true);
+  assert.equal((await q(env, 'clock12', { on: false })).json.clock12, false);
+  assert.equal((await q(env, 'timeline', { hours: 2 })).json.ok, true);
+  assert.equal((await q(env, 'nope2', {})).json.error, 'unknown request', 'a name with a digit that is not a request: unknown, not "bad request"');
+  for (const bad of ['2clock', 'clock_12', 'a'.repeat(31), 'clock%2012']) assert.equal((await q(env, bad, {})).status, 400, bad);
+  assert.equal((await q(env, 'a'.repeat(30), {})).status, 200, '30 characters are fine');
+  await env.app.stop();
+});

@@ -22,6 +22,8 @@
 
   <header class="toolbar">
     <div class="brand idle" id="tbBrand"><i data-icon="note" id="tbIcon"></i><span id="tbNow" class="tb-now">BK Audio Player</span><span id="tbName" class="tb-name" title="This player’s name — change it in Settings › This Pi" hidden></span></div>
+    <!-- the Pi's clock, with seconds (yellow); right-click: 24-hour / 12-hour, check again, hide -->
+    <span class="tb-clock-box" id="tbClockBox"><span id="tbClock" class="tb-clock" title="The Pi’s time now — right-click for 12-hour or 24-hour">00:00:00</span><button id="clockSync" class="icon-btn small tb-sync" title="Check the Pi’s clock with internet time again"><i data-icon="refresh"></i></button></span>
     <button id="updateBtn" class="update-pill" hidden></button>
     <label class="theme-pick" title="Change the look of the player">
       <span>Theme</span>
@@ -100,6 +102,7 @@
             <button id="undoQueueBtn" class="icon-btn undo-btn" type="button" title="Undo — put back what was last removed from the queue (Ctrl+Z)" aria-label="Undo the last removal from the queue" hidden><i data-icon="undo"></i></button>
             <button id="ytBtn" class="icon-btn yt-btn" title="Add from YouTube — stream or download the sound (Ctrl+V or drag a link also opens it)"><i data-icon="yt"></i></button>
             <button id="schedBtn" class="icon-btn sched-btn" title="Scheduler — play songs at set times"><i data-icon="clock"></i></button>
+            <button id="tlBtn" class="icon-btn tl-btn" title="Timeline — what plays when: the song now, the queue after it and the schedules"><i data-icon="timeline"></i></button>
             <span class="q-tools">
               <button id="savePlBtn" class="icon-btn" title="Save queue as playlist"><i data-icon="save"></i></button>
               <button id="loadPlBtn" class="icon-btn" title="Playlists"><i data-icon="list"></i></button>
@@ -139,6 +142,8 @@
           <span id="durTime" class="time time-toggle" title="Click to change how times are shown">0:00</span>
         </div>
 
+        <!-- the next hour: songs, folders and schedules (click: the Timeline window) -->
+        <div class="tl-bar" id="tlBar" title="The next hour — click for the Timeline"></div>
         <div class="gap-note" id="gapNote" hidden></div>
         <div class="btn-row">
           <div class="group mode-g">
@@ -154,6 +159,7 @@
             <button id="stopBtn" class="icon-btn" title="Stop"><i data-icon="stop"></i></button>
             <button id="playBtn" class="play" title="Play / Pause (Space)"><i data-icon="play"></i></button>
             <button id="fadeBtn" class="icon-btn" title="Fade out and stop"><i data-icon="fade"></i></button>
+            <button id="fadeLenBtn" class="fade-len def" title="How long the fade-out takes — click to choose (the default, from Settings, is in yellow)">3s</button>
             <button id="nextBtn" class="icon-btn" title="Next (Ctrl/⌘ + →)"><i data-icon="next"></i></button>
           </div>
           <div class="group vol-g">
@@ -220,6 +226,21 @@
         </div>
       </div>
     </section>
+
+    <!-- the Timeline panel on the right: the small arrow on its divider folds it away / opens it -->
+    <div class="splitter v tl-splitter" id="tlSplitter" title="Drag to resize — double-click: the usual width">
+      <button class="split-arrow tl-arrow" id="tlArrow" title="Hide the Timeline panel"><i data-icon="chev"></i></button>
+    </div>
+    <section class="box tl-side" id="tlSide" aria-label="Timeline">
+      <div class="tl-window tl-docked">
+        <div class="tl-head"><div class="tl-now" id="tlsNow"></div><div class="tl-cur" id="tlsCur"></div></div>
+        <div class="tl-notes" id="tlsNotes" hidden></div>
+        <div class="tl-list" id="tlsList"></div>
+        <div class="tl-foot"><button id="tlsWin" title="Open the Timeline in a window you can move"><i data-icon="reveal"></i><span>Window</span></button><span class="spacer"></span><button id="tlsSched"><i data-icon="clock"></i><span>Scheduler</span></button></div>
+      </div>
+    </section>
+    <!-- shown only while the Timeline panel is folded away -->
+    <button class="lib-tab tl-tab" id="tlTab" title="Show the Timeline panel"><i data-icon="chev"></i><span>Timeline</span></button>
   </main>
 
   <!-- Settings -->
@@ -258,7 +279,13 @@
             <button id="textBigger" class="ts-btn big" title="Bigger text">A+</button>
           </div>
         </div>
-        <div class="set-note flush">The theme, sizes and what is shown are kept in this browser only — every computer, tablet or phone can have its own.</div>
+        <label class="set-row">Times shown as
+          <select id="clock12Sel" title="The clock, the queue, the Timeline, Coming up and the logs">
+            <option value="0">24-hour (14:05)</option>
+            <option value="1">12-hour, AM / PM (2:05 PM)</option>
+          </select>
+        </label>
+        <div class="set-note flush">The theme, sizes and what is shown are kept in this browser only — every computer, tablet or phone can have its own. The 12-hour / 24-hour choice is kept on the Pi (every page shows the same).</div>
 
         <h4>Show / hide</h4>
         <div class="show-checks">
@@ -266,6 +293,7 @@
           <label><input type="checkbox" id="pLeft"> Library panel (left side)</label>
           <label><input type="checkbox" id="pFolders"> Library folders section</label>
           <label><input type="checkbox" id="pResults"> Song list / search results</label>
+          <label title="The Timeline beside the queue: what plays when (a narrow screen has no room for it)"><input type="checkbox" id="pTimeline"> Timeline panel (right side)</label>
         </div>
         <div id="showChecks" class="show-checks"></div>
         <div class="set-row"><button id="showAllBtn" class="link-btn">Show everything</button></div>
@@ -295,10 +323,16 @@
           </select>
         </label>
         <label class="set-row">Fade-out length
-          <select id="fadeLen"><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option><option value="8">8 s</option></select>
+          <select id="fadeLen"><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option><option value="8">8 s</option><option value="10">10 s</option><option value="15">15 s</option><option value="20">20 s</option><option value="30">30 s</option></select>
         </label>
+        <div class="set-row inline long-cut"><label class="check"><input type="checkbox" id="longCutOn"> Long songs: play only the first</label><input type="number" id="longCutPlay" class="fo-num" min="1" max="600" step="1" value="3"><span>min, when a song is longer than</span><input type="number" id="longCutOver" class="fo-num" min="1" max="600" step="1" value="10"><span>min</span></div>
+        <div class="set-note" id="longCutNote"></div>
         <label class="set-row check"><input type="checkbox" id="resumeLong" checked> Remember where I stopped in long tracks (10 min or more)</label>
         <label class="set-row check"><input type="checkbox" id="resumeOnBoot"> When the Pi starts, carry on playing if it was playing before</label>
+
+        <h4>Folders in the queue</h4>
+        <div class="set-note fo-intro">A folder can be one entry in the queue (or in a playlist): when its turn comes, some of its songs play, then the queue goes on. Add one by dragging a library folder into the queue, with right-click on a library folder › “Add to queue as a folder”, or the queue’s ⋯ menu › “Add a folder”. These options are for every folder without options of its own — right-click a folder in the queue › “Folder options…” to give it its own.</div>
+        <div class="fo-form" id="foDefForm"></div>
 
         <h4>Extra features</h4>
         <label class="set-row check"><input type="checkbox" id="stopEachSet"> Stop after each song (cue mode — press Play for the next one)</label>
@@ -463,6 +497,58 @@
           <button id="piShutdownBtn" class="danger">Shut down</button>
         </div>
 
+        <h4>Help</h4>
+        <div class="help-box" id="helpBox">
+          <details class="help-topic" id="help-song-timing">
+            <summary>Play only part of a song; wait after a song; stop after it</summary>
+            <p><b>Play only part of it…</b> (right-click a song in the queue; on a touch screen press and hold): type how much of it plays, in minutes and seconds (for example 2 min 30 sec). It plays that much, then fades out. <b>After it:</b> continue the queue, stop, or wait some time and then continue.</p>
+            <p><b>Wait after this song…</b>: only the time — when the song has finished there is silence for that long (for example 4 min), then the next song plays. A strip right under the song in the queue shows the wait: <i>Wait 4:00, then the next song · 2:51 PM – 2:55 PM</i>; while the song plays it counts down to the wait (“starts in 0:48”), and during the wait it counts down to the next song, with <b>Play now</b> to end it and <b>Change</b> before it starts. For that song only.</p>
+            <p><b>Stop after this song</b>: the music stops after it; the next song is ready — press Play for it.</p>
+            <p>All three work on several selected songs at once. The tags beside a song show what is set — <b>✂ 0:30</b>, <b>⌛ 4:00</b>, <b>stop</b> — and a <b>double-click on a tag</b> opens its dialog (it does not start the song). <b>Play the whole song</b> takes a part away again.</p>
+            <p><b>Settings › Playback › Long songs:</b> every song longer than a time you set plays only its first minutes. A song’s own choice and a folder’s option come first. Live streams and scheduled songs are never cut.</p>
+          </details>
+          <details class="help-topic" id="help-play-at-time">
+            <summary>Play a song or folder at a specific time; the clock</summary>
+            <p><b>Play at a specific time…</b> (right-click a song or a folder in the queue): choose the time (or “in 5 / 10 / 15 / 30 min”, “in 1 hour”). A time that has passed today means tomorrow.</p>
+            <ul>
+              <li>Until then the queue <b>passes it over</b>; it moves to its place in time order, right after what is playing at that time. Its time shows in yellow.</li>
+              <li>At its time the playing song fades out and it plays — also when nothing is playing then. Then the queue goes on after it. A schedule playing at that time goes first.</li>
+              <li><b>×</b> on its tag cancels it (it plays in its turn again). Starting it yourself cancels the time too.</li>
+            </ul>
+            <p><b>The clock</b> at the top is the Pi’s time, with seconds (Settings › Show / hide › Top bar). Right-click it: <b>24-hour</b>, <b>12-hour (AM/PM)</b> — that applies to every time shown — <b>Check again</b>, or <b>Hide the clock</b>. The ⟳ button asks the Pi to check its clock with internet time and reads it again. The schedules and set times follow the Pi’s clock.</p>
+            <p>The small box beside the Fade button is the <b>fade-out length</b> (1 – 30 s); the default from Settings is in yellow.</p>
+          </details>
+          <details class="help-topic" id="help-queue-folder">
+            <summary>A folder in the queue (some of its songs each turn)</summary>
+            <p>A folder can be <b>one entry</b> in the queue. When its turn comes, some of its songs go in right under it (shown indented) and play; then the queue goes on. Its songs leave the queue when the music moves on — next time the folder plays other songs.</p>
+            <ul>
+              <li><b>Add one</b> — drag a library folder into the queue and choose <i>Add as a folder — plays some songs in turn</i> (or <i>Add all N songs</i>); or right-click a library folder › <i>Add to queue as a folder</i>; or the queue’s <b>⋯</b> menu › <i>Add a folder…</i>.</li>
+              <li><b>Its row</b> shows <i>Folder · 4 songs at random · 3 of 20 played</i>; the small <b>4 songs ▾</b> button shows the songs it plays now.</li>
+              <li><b>Folder options…</b> (right-click it, or the gear on its row): each time <i>all songs</i>, a number of <i>songs</i>, or <i>minutes</i>; each song whole or at most so many minutes; at random or by name; <i>not again until every song has played</i> or any song each time; songs added later; when every song has played; what follows; with subfolders. <b>Start the round again</b> lets every song play again. Without options of its own a folder follows <b>Settings › Folders in the queue</b>.</li>
+              <li><b>Start at a specific time…</b>, <b>Play for a time, or until a time…</b> (its songs keep playing for that long — more are picked if needed — or until a time of day; its tag shows <i>✂ for 10:00 · 6:12 left</i> or <i>🕒 until 3:10 PM</i>), <b>Play its usual songs</b>, <b>Wait after it…</b>, <b>Don’t stop after it</b>.</li>
+            </ul>
+          </details>
+          <details class="help-topic" id="help-timeline">
+            <summary>Timeline — what plays when</summary>
+            <p>The Timeline works out, from the song playing now, the queue after it and your schedules, <b>what will play at what time</b>. It is shown four ways — use any of them (<b>Settings › Show / hide › Timeline</b>):</p>
+            <ul>
+              <li><b>The Timeline window</b> — the button beside the Scheduler’s clock above the queue. The time now, the song playing and when it ends, then every song, folder, wait and schedule after it. Double-click a song to play it now.</li>
+              <li><b>Times in the queue</b> — each row shows the time it should start; a set time is in yellow.</li>
+              <li><b>A bar under the player</b> — the next hour as coloured blocks (songs, folders in teal, schedules in amber), with marks for now, +15, +30, +45 and +1 hour. Click it for the window.</li>
+              <li><b>A panel on the right</b> — the same list inside the page. The <b>Timeline</b> tab on the right edge opens it; the small arrow on its divider folds it away; drag the divider to change its width (double-click: the usual width). A narrow screen has no room for it.</li>
+            </ul>
+            <p>A song whose length is not known yet counts as about 4 minutes (shown with <b>~</b>). When the queue has played to its end, the Timeline shows it from the top, as if you press Play now.</p>
+          </details>
+          <details class="help-topic" id="help-coming-up">
+            <summary>Coming up — Skip and Undo</summary>
+            <p>What plays within the next hour is shown above the queue, in amber, with its time and a countdown. <b>Skip</b> on a row: that time is not played; it stays there crossed out with <b>Undo</b> until its time has gone. Click a row to open that schedule. All times follow the 12-hour / 24-hour choice.</p>
+          </details>
+          <details class="help-topic" id="help-play-log">
+            <summary>History — the Play log and the Schedule log</summary>
+            <p><b>Queue › ⋯ › History — everything played…</b> (or <b>Scheduler › History</b>) has two tabs. <b>Play log</b> is a line for every song the Pi played — from the queue, folders and schedules — with from–to, how long it played and how it ended (to the end, faded out, another song started, a schedule cut in, stopped), and in between the folder turns, waits, set times and stops. <b>Schedule log</b> is what each schedule did. <b>Find</b> keeps the lines that match. Both are text files on the Pi, one per month, kept for two years; <b>Save as a text file</b> copies what is shown to this computer.</p>
+          </details>
+        </div>
+
         <h4>Keyboard shortcuts</h4>
         <table class="keys">
           <tr><td>Space</td><td>Play / pause</td></tr>
@@ -601,6 +687,74 @@
     </div>
   </div>
 
+  <!-- a folder in the queue: how its songs play when its turn comes -->
+  <div class="modal" id="folderModal" hidden>
+    <div class="dialog fo-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span id="foTitle">Folder options</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div class="sub fo-path" id="foPath"></div>
+        <label class="set-row check"><input type="checkbox" id="foUseDef"> Use the default options (Settings › Folders in the queue)</label>
+        <div class="fo-form" id="foForm"></div>
+        <div class="set-row inline fo-round" id="foRoundRow" hidden><span class="sub" id="foRound"></span><button id="foNewRound" title="Every song of the folder can play again">Start the round again</button></div>
+        <div class="yt-actions"><button id="foCancel">Cancel</button><button id="foSave" class="primary">Save</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- right-click a song or folder › Play only part of it… / Wait after this song… / Play for a time, or until a time… -->
+  <div class="modal" id="timingModal" hidden>
+    <div class="dialog fo-dialog tm-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span id="tmTitle">Song timing</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div class="sub fo-path" id="tmWhat"></div>
+        <div id="tmCutBox">
+          <div class="tm-h" id="tmCutH">How much of it plays</div>
+          <span class="seg se-seg" id="tmPfKind" hidden><button type="button" data-v="for">For a length of time</button><button type="button" data-v="until">Until a time of day</button></span>
+          <div class="tm-line" id="tmUntilLine" hidden><span>Play until</span><input type="time" id="tmUntil" class="at-time" step="60"><span class="sub" id="tmUntilIn"></span></div>
+          <div class="tm-line" id="tmForLine"><span id="tmCutLbl">The first</span><input type="number" class="fo-num tm-n" id="tmCutM" min="0" max="600" step="1" title="Minutes"><span class="sub">min</span><input type="number" class="fo-num tm-n" id="tmCutS" min="0" max="59" step="1" title="Seconds"><span class="sub">sec</span></div>
+          <div class="set-note" id="tmCutNote"></div>
+          <div class="tm-h" id="tmAfterH">After it</div>
+          <span class="seg se-seg" id="tmAfter"><button type="button" data-v="next">Go on</button><button type="button" data-v="stop">Stop after it</button><button type="button" data-v="wait">Wait, then go on</button></span>
+          <div class="set-note" id="tmAfterNote"></div>
+        </div>
+        <div id="tmWaitBox">
+          <div class="tm-h" id="tmWaitH">How long to wait after it</div>
+          <div class="tm-line"><span>Wait</span><input type="number" class="fo-num tm-n" id="tmWaitM" min="0" max="600" step="1" title="Minutes"><span class="sub">min</span><input type="number" class="fo-num tm-n" id="tmWaitS" min="0" max="59" step="1" title="Seconds"><span class="sub">sec, then the next song plays</span></div>
+          <div class="set-note" id="tmWaitNote"></div>
+        </div>
+        <div class="set-note" id="tmOnly">Only this song in the queue — kept when the queue is saved as a playlist.</div>
+        <div class="yt-actions"><button id="tmCancel">Cancel</button><button id="tmSave" class="primary">Save</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- right-click › Play at a specific time… -->
+  <div class="modal" id="atModal" hidden>
+    <div class="dialog fo-dialog tm-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span id="atTitle">Play at a specific time</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div class="tm-h">Play it at</div>
+        <div class="tm-line"><input type="time" id="atTime" class="at-time" step="60"></div>
+        <div class="tm-quick" id="atQuick"><button type="button" data-in="5">in 5 min</button><button type="button" data-in="10">in 10 min</button><button type="button" data-in="15">in 15 min</button><button type="button" data-in="30">in 30 min</button><button type="button" data-in="60">in 1 hour</button></div>
+        <div class="set-note" id="atNote"></div>
+        <div class="yt-actions"><button id="atRemove" hidden>Cancel the set time</button><span style="flex:1"></span><button id="atCancel">Cancel</button><button id="atSave" class="primary">Save</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- the Timeline in a window you can move (it keeps updating while you use the queue) -->
+  <div class="modal floating" id="timelineModal" hidden>
+    <div class="dialog tl-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Timeline<span class="drag-hint">drag to move</span></span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body tl-window tl-docked">
+        <div class="tl-head"><div class="tl-now" id="tlwNow"></div><div class="tl-cur" id="tlwCur"></div></div>
+        <div class="tl-notes" id="tlwNotes" hidden></div>
+        <div class="tl-list" id="tlwList"></div>
+        <div class="tl-foot"><span class="sub">Lengths with ~ are not known yet (about 4 min). Schedules in amber.</span><button id="tlwSched"><i data-icon="clock"></i><span>Scheduler</span></button></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Scheduler: songs that play at set times (every day, a date, selected days), on the player's card or another -->
   <div class="modal" id="schedModal" hidden>
     <div class="dialog sched-dialog">
@@ -614,8 +768,22 @@
           <div class="sched-list" id="schedList"></div>
           <div class="sched-foot">
             <button id="schedAddBtn" class="primary"><i data-icon="plus"></i><span>Add schedule</span></button>
+            <button id="schedLogBtn" title="Everything the player played, and what each schedule did (the Play log and the Schedule log)"><i data-icon="list"></i><span>History</span></button>
             <span class="spacer"></span><span class="sub" id="schedClock"></span>
           </div>
+        </div>
+        <!-- History: the Play log and the Schedule log -->
+        <div id="schedLogView" hidden>
+          <div class="sched-log-bar">
+            <button id="schedLogBack"><i data-icon="chev"></i><span>Schedules</span></button>
+            <span class="seg se-seg" id="logKind"><button type="button" data-k="play" class="on" title="Every song the Pi played — from the queue, folders and schedules — and how it ended">Play log</button><button type="button" data-k="sched" title="What each schedule played, and what was skipped">Schedule log</button></span>
+            <input id="schedLogFind" type="search" placeholder="Find (a song, a folder, a date…)" autocomplete="off" spellcheck="false">
+            <button id="schedLogRefresh" class="icon-btn" title="Read it again"><i data-icon="refresh"></i></button>
+          </div>
+          <div class="set-note sched-log-note" id="schedLogNotePlay">♪ a song played: from–to, how long, and how it ended (to the end, ✂ faded out, another song started, stopped) · ⤼ not played · 📁 a folder’s turn · ⌛ a wait · ⏰ a set time · ■ the music stopped. The time in front is when it was written (when the song ended).</div>
+          <div class="set-note sched-log-note" id="schedLogNoteSched" hidden>▶ a schedule started · ♪ a song played (from–to) · ⤼ skipped / not played (and why) · ■ how it ended · · Coming up changes.</div>
+          <pre class="sched-log" id="schedLogText"></pre>
+          <div class="sched-foot"><button id="schedLogSave"><i data-icon="download"></i><span>Save as a text file</span></button><span class="spacer"></span><span class="sub" id="schedLogInfo"></span></div>
         </div>
         <!-- one schedule -->
         <div id="schedEditView" hidden>

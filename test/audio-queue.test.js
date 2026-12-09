@@ -137,3 +137,19 @@ test('one song removed can be undone too — only the last removal', async () =>
   assert.equal((await H.undo()).ok, false);
   await app.stop();
 });
+
+test("shuffle with Loop off: the queue ends after a round; Play or Next by hand then begins a new round (never stuck at the end)", async () => {
+  const { app, P, H, files } = await setup();
+  await H.add({ paths: files });
+  P.S.shuffle = true; P.S.loopMode = "off"; P.S.current = 0;
+  P.shuffleDone = new Set(P.S.queue);                    // every song had its turn
+  assert.equal(P.nextIndex(true, true), -1, "by itself the queue ends (peeking changes nothing)");
+  assert.equal(P.shuffleDone.size, P.S.queue.length);
+  assert.equal(P.nextIndex(true), -1);
+  assert.equal(P.shuffleDone.size, 0, "…and the round is forgotten");
+  P.shuffleDone = new Set(P.S.queue);
+  const j = P.nextIndex(false);                          // Next by hand: a new round
+  assert.ok(j >= 0 && j !== P.S.current, "a song of the new round: " + j);
+  assert.equal(P.shuffleDone.size, 1);
+  await app.stop();
+});

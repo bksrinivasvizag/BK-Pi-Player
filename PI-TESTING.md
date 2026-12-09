@@ -80,6 +80,17 @@ player inside this app (it ran on a Pi as the separate BK Audio Player, but the 
 - [ ] The TV's YouTube link and the audio player's YouTube music at once: the YouTube tool (yt-dlp) is downloaded once, into
       `/var/lib/bk-video-player/tools`, and both work.
 
+## Audio player: song timing, folders, Timeline (1.2.0)
+- [ ] Right-click a song › Play only part… 0:30: at 0:30 minus the fade it fades out and the next song starts; Loop one plays the part again.
+- [ ] Wait after this song… 0:20: silence, the strip under the song counts down; Play now (and the main Play button) end it; a wait before a folder starts the folder.
+- [ ] Stop after this song: the music stops when it ends and the next song is selected, ready for Play.
+- [ ] Play at a specific time… (2 minutes ahead): the playing song fades out at that time and this one plays; the queue puts it in time order; × on its tag cancels.
+- [ ] Several songs selected at once get the same timing; the tags (✂ ⌛ stop ⏰) are on the rows; the timing is still there after a restart and in a saved playlist.
+- [ ] Drag a library folder into the queue: add as a folder (plays 4 songs, then the queue goes on; "3 of 20 played" counts up) and add all songs. Folder › Play for 3 minutes / until a time.
+- [ ] Timeline window, side panel, the bar under the progress bar and the start times on the rows: the times are right on the Pi (its clock), also in 12-hour mode.
+- [ ] Coming up: a schedule in the next hour shows; Skip and Undo work; the Play log and the Schedule log (Scheduler › History) fill up and survive a restart.
+- [ ] The page on a phone: the side panel is hidden, the top bar and the menus fit.
+
 ## Known limits of this first version
 - Cut only: no cross-fade between items, and the next item is not preloaded (a short black moment between items is possible).
 - A video's place after **Black** is kept by re-opening the file at that second (a stream link restarts).

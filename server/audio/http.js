@@ -200,7 +200,7 @@ function createServer(ctx) {
     }
     if (p.startsWith('/api/q/')) {
       const name = p.slice(7);
-      if (!/^[a-zA-Z]{1,30}$/.test(name)) return send(res, 400, { ok: false, error: 'bad request' });
+      if (!/^[a-zA-Z][a-zA-Z0-9]{0,29}$/.test(name)) return send(res, 400, { ok: false, error: 'bad request' });
       let params = {};
       try {
         const body = req.method === 'POST' ? await readBody(req) : '';

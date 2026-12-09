@@ -1,6 +1,6 @@
 # BK (Pi) Player
 
-## Download BK (Pi) Player 1.1.4
+## Download BK (Pi) Player 1.2.0
 
 On the Raspberry Pi, run this one command (it downloads and installs the newest version):
 
@@ -12,9 +12,9 @@ Or download the files yourself and copy them to the Pi:
 
 | File | What it is |
 |---|---|
-| [bk-pi-player-1.1.4.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.1.4/bk-pi-player-1.1.4.tar.gz) | the player |
-| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.1.4/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.1.4.tar.gz` |
-| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.1.4/SHA256SUMS) | checksums to check the download |
+| [bk-pi-player-1.2.0.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.2.0/bk-pi-player-1.2.0.tar.gz) | the player |
+| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.2.0/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.2.0.tar.gz` |
+| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.2.0/SHA256SUMS) | checksums to check the download |
 
 Step by step: [INSTALL.md](INSTALL.md). The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest).
 
@@ -116,9 +116,29 @@ with the video player: one HDMI screen) and the phone remote. What changed in th
   and shared;
 - its music library defaults to **`/srv/pi-audio`** (made by the installer; the video player's is `/srv/pi-video`);
 - the TV screen's folders are one set, in `/srv/pi-video/TV`; the TV's sound can use the audio player's sound cards;
-- the page's own source files are unchanged (`audio/web`, `audio/phone`); the server rewrites their addresses to the
-  `/audio/` prefix while serving them and adds the shared mode bar (`/chrome.js`, `/chrome.css`; a small
+- the page's own source files (`audio/web`, `audio/phone`) are served as they are; the server rewrites their addresses to
+  the `/audio/` prefix while serving them and adds the shared mode bar (`/chrome.js`, `/chrome.css`; a small
   "⌂ BK (Pi) Player" link is the fallback if they do not load).
+
+**Timing, folders and the Timeline** (the same as in the BK Audio Player for Windows; the rules run on the Pi, so every
+open page and the phone remote see the same thing):
+
+- **Timing for each song** (right-click a song in the queue, or several at once): *Play only part…* (minutes and
+  seconds; at the end of the part the song fades out and the next one starts, or the music stops), *Play the whole
+  song*, *Wait after this song…* (a countdown strip under the song with *Play now*), *Stop after this song* and
+  *Play at a specific time…* (the playing song fades out at that time and this one plays; the queue puts it in time
+  order). Small tags on the row show them. Settings › Long songs: play only the first N minutes of songs longer than M.
+  The timing is saved with the queue and in playlists.
+- **Folders in the queue:** drag a Library folder into the queue as one entry that plays some of its songs each turn
+  (a number, a length of time or all; at random or by name; a song comes again only when every song has played), or add
+  all its songs. A folder can also play *for a time* or *until a time of day*, wait or stop after it, and start at a set
+  time. Folder options and the defaults are in the right-click menu and Settings › Folders in the queue.
+- **Timeline:** what plays when — a window, a start time on every queue row, a bar under the progress bar and a side
+  panel beside the queue (each can be switched off in Settings › Show / hide). **Coming up** lists the scheduled items
+  of the next hour, with *Skip* and *Undo*.
+- **Top bar:** a clock (24-hour or 12-hour, right-click it) and the fade length beside the Fade button.
+- **History:** Scheduler › History has a *Play log* (everything that played, and why each song ended) and a *Schedule
+  log*, kept as plain text files, one per month, for 24 months.
 
 ## What you need
 
@@ -135,7 +155,7 @@ See **[INSTALL.md](INSTALL.md)** for the step by step. On the Pi, once a release
 curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
-Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.1.4.tar.gz`.
+Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.2.0.tar.gz`.
 Options: `--port 8081`, `--uninstall`. The audio player is part of the app (no second install, no second port). The
 installer also sets up Bluetooth sound (BlueALSA, a pairing agent) — it stays off until turned on in Settings › Bluetooth.
 

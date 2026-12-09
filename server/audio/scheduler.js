@@ -8,6 +8,10 @@
 // even when the NAS is off or the pendrive is out at that time. A schedule song is then { path: the Pi copy,
 // from: where it came from }. A NAS that is off: tried again every minute. Copies no schedule uses any more are
 // removed (only copies made here; songs uploaded into that folder are kept).
+//
+// Skips ("Coming up" › Skip): skips holds 'YYYY-MM-DD HH:MM' keys of times that are not to play (Undo puts one back);
+// songSkips { 'YYYY-MM-DD HH:MM': [song path] } holds the songs skipped at one time — the other songs play. Both are
+// kept only for yesterday on. The schedule log (opts.schedLog, play-log.js) says what each schedule did.
 const crypto = require('crypto');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -26,12 +30,17 @@ const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const firstTime = (it) => [...(it.times || [])].sort()[0] || '99:99';
 const byTime = (a, b) => firstTime(a).localeCompare(firstTime(b)) || String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true });
+const songName = (p) => String(p || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+const slen = (secs) => { secs = Math.max(0, Math.round(+secs || 0)); const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), x = secs % 60; return h ? `${h}:${pad(m)}:${pad(x)}` : `${m}:${pad(x)}`; };
 
 class Scheduler {
   // opts: cfg, player, log, now (tests), tickMs, folder (the Pi copies), storage (NAS / pendrive places)
   constructor(opts) {
     this.cfg = opts.cfg; this.player = opts.player;
     this.log = opts.log || (() => {});
+    // the schedule log (play-log.js): lines for people to read — what played, when, what was skipped (none: no log)
+    this.hist = opts.schedLog ? (lines) => { try { opts.schedLog.write(lines); } catch {} } : () => {};
+    this.skipLogged = new Set();
     this.now = opts.now || (() => new Date());
     this.tickMs = opts.tickMs || 5000;
     this.timer = null;
@@ -75,7 +84,9 @@ class Scheduler {
     const out = [];
     for (const it of this.items()) {
       if (!it.enabled) continue;
-      const songs = (it.songs || []).map(s => s.name || String(s.path || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, ''));
+      // the songs: [key (the song's path), name, seconds]
+      const all = (it.songs || []).map(s => [s.path, s.name || songName(s.path), this.songSecs(s)]);
+      const skips = it.skips || [], songSkips = it.songSkips || {};
       const main = !!this.player.isMainCard(it.card);
       for (let d = 0; d < 2; d++) {          // today, and tomorrow just after midnight
         const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d);
@@ -85,13 +96,19 @@ class Scheduler {
           const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m);
           const end = this.endOf(it, t, day);
           if (at - now > within || now - at >= (end ? Math.max(GRACE_MS, end - at) : GRACE_MS) || (it.fired || []).includes(`${ymd(at)} ${t}`)) continue;
-          out.push({ id: it.id, name: it.name || '', time: t, ...(end ? { until: hm(end) } : {}), date: ymd(at), at: at.getTime(), mins: Math.max(0, Math.ceil((at - now) / 60000)),
-            songs: songs.slice(0, 20), count: songs.length, main, card: main ? '' : (this.player.deviceLabel(it.card) || 'another sound card'), after: it.after || 'resume' });
+          const when = `${ymd(at)} ${t}`, off = new Set(songSkips[when] || []);
+          const list = all.map(([k, n, secs]) => ({ k, name: n, ...(secs ? { secs: Math.round(secs) } : {}), ...(off.has(k) ? { skipped: true } : {}) }));
+          const songs = list.filter(x => !x.skipped).map(x => x.name);
+          out.push({ id: it.id, key: `${it.id} ${when}`, name: it.name || '', time: t, ...(end ? { until: hm(end) } : {}), date: ymd(at), at: at.getTime(), mins: Math.max(0, Math.ceil((at - now) / 60000)),
+            songs: songs.slice(0, 20), count: songs.length, list: list.slice(0, 200), main, card: main ? '' : (this.player.deviceLabel(it.card) || 'another sound card'), after: it.after || 'resume',
+            ...(list.length && !songs.length ? { allSkipped: true } : {}), ...(skips.includes(when) ? { skipped: true } : {}) });
         }
       }
     }
     return out.sort((a, b) => a.at - b.at);
   }
+  // a schedule song's length (seconds) when it is known — shown in Coming up
+  songSecs(s) { try { return (this.player.dur && this.player.dur({ path: s.path })) || 0; } catch { return 0; } }
   // the pages see it in the player's state; it changes as time goes by (checked with each tick)
   refreshSoon() {
     const soon = this.upcoming();
@@ -127,11 +144,115 @@ class Scheduler {
         if (late < 0 || late > (end ? Math.max(GRACE_MS, end - due - 30000) : GRACE_MS)) continue;
         const key = `${ymd(now)} ${t}`;
         if ((it.fired || []).includes(key)) continue;
+        if ((it.skips || []).includes(key)) {          // skipped ("Coming up" › Skip): nothing plays
+          // (written once; not marked as played: Undo still plays it late, within its time)
+          if (!this.skipLogged.has(`${it.id} ${key}`)) {
+            this.skipLogged.add(`${it.id} ${key}`);
+            this.hist(`·  “${it.name || 'Schedule'}” at ${t} — skipped (Coming up › Skip): nothing played`);
+          }
+          continue;
+        }
         this.markFired(it.id, key);
         this.log(`scheduler: “${it.name || 'schedule'}” due at ${t}${end ? ` until ${hm(end)}` : ''}${late > GRACE_MS ? ` (${Math.round(late / 60000)} min late)` : ''}`);
-        this.player.schedulePlay(it, t, { endIn: end ? end - now : 0 }).catch((e) => this.log(`scheduler: ${e.message}`));
+        Promise.resolve(this.fire(it, t, end ? end - now : 0, (it.songSkips || {})[key] || [])).catch((e) => this.log(`scheduler: ${e.message}`));
       }
     }
+  }
+  // the player plays it. endIn (ms): the scheduled songs stop then. off: the songs skipped at this time ("Coming up" ›
+  // its songs › Skip) — they are left out
+  fire(it, label, endIn = 0, off = [], byHand = false) {
+    const skip = new Set(off);
+    const list = (it.songs || []).filter(s => !skip.has(s.path));
+    const nm = it.name || 'Schedule';
+    const lines = [`▶  “${nm}” at ${label}${byHand ? ' (Run now — tried by hand)' : ''} — ${list.length} song${list.length === 1 ? '' : 's'}${endIn ? `, until ${hm(new Date(this.now().getTime() + endIn))}` : ''}${this.cardWords(it)}`];
+    if (list.length) lines.push(`     songs: ${list.map(s => s.name || songName(s.path)).join(' · ')}`);
+    if (skip.size) lines.push(`     skipped beforehand (Coming up): ${[...skip].map(songName).join(' · ')}`);
+    if (!list.length && (it.songs || []).length) {
+      lines.push('     every song was skipped — nothing played'); this.hist(lines);
+      this.log(`scheduler: “${nm}”: every song skipped at ${label}`);
+      return { ok: true, msg: 'Every song was skipped — nothing played' };
+    }
+    this.hist(lines);
+    return this.player.schedulePlay(skip.size ? { ...it, songs: list } : it, label, { endIn });
+  }
+  cardWords(it) { return it.card && !(this.player.isMainCard ? this.player.isMainCard(it.card) : it.card === 'main') ? ' · on another sound card' : ''; }
+  // ---- what the player says really happened (the schedule log) ----
+  // ev: { kind: 'song', id, name, time, title, outcome: 'played'|'skipped'|'notReached'|'takenOut', why, from, to (ms),
+  //       secs (played), dur }  |  { kind: 'end', id, name, time, how, then, played, skipped, from, to }  |  { kind: 'note', id, name, time, text }
+  report(ev) {
+    if (!ev || typeof ev !== 'object') return { ok: false };
+    const it = this.items().find(x => x.id === ev.id);
+    const nm = String(ev.name || (it && it.name) || 'Schedule').slice(0, 120), title = String(ev.title || '').slice(0, 200);
+    const t = (ms) => (ms ? new Date(+ms).toTimeString().slice(0, 8) : '');
+    if (ev.kind === 'song') {
+      if (ev.outcome === 'played') this.hist(`     ♪ played       ${title} — ${t(ev.from)}–${t(ev.to)} (${slen(ev.secs)}${ev.dur && Math.abs(ev.dur - ev.secs) > 3 ? ` of ${slen(ev.dur)}` : ''})${ev.why ? ` · ${ev.why}` : ''}`);
+      else {
+        const what = ev.outcome === 'takenOut' ? 'taken out  ' : ev.outcome === 'notReached' ? 'not played ' : 'skipped    ';
+        const when = ev.from ? ` — ${t(ev.from)}–${t(ev.to)}, after ${slen(ev.secs)}${ev.dur ? ` of ${slen(ev.dur)}` : ''}` : '';
+        this.hist(`     ⤼ ${what}  ${title}${when}${ev.why ? ` (${ev.why})` : ''}`);
+      }
+      return { ok: true };
+    }
+    if (ev.kind === 'end') {
+      const mins = ev.from && ev.to ? Math.round((ev.to - ev.from) / 60000) : 0;
+      this.hist(`■  “${nm}” at ${ev.time} ${ev.how || 'finished'} — ${ev.played || 0} played${ev.skipped ? `, ${ev.skipped} skipped` : ''}${ev.from ? ` · ${t(ev.from).slice(0, 5)}–${t(ev.to).slice(0, 5)} (${mins} min)` : ''}${ev.then ? ` · then ${ev.then}` : ''}`);
+      return { ok: true };
+    }
+    if (ev.kind === 'note') { this.hist(`·  “${nm}”${ev.time ? ` at ${ev.time}` : ''}: ${String(ev.text || '').slice(0, 300)}`); return { ok: true }; }
+    return { ok: false };
+  }
+  // ---- skipping a time ("Coming up" › Skip) ----
+  // wholeDay: every time of that day too
+  skip(id, date, time, wholeDay = false) {
+    if (!DATE_RE.test(String(date)) || !TIME_RE.test(String(time))) return { ok: false, error: 'That time was not found' };
+    const it = this.items().find(x => x.id === id);
+    if (!it) return { ok: false, error: 'That schedule was not found' };
+    const [y, mo, d] = date.split('-').map(Number);
+    const day = new Date(y, mo - 1, d);
+    const keys = wholeDay ? (this.dayMatches(it, day) ? it.times || [] : []).map(t => `${date} ${t}`) : [`${date} ${time}`];
+    if (!keys.includes(`${date} ${time}`)) keys.push(`${date} ${time}`);
+    const skips = [...new Set([...this.keepSkips(it.skips), ...keys])];
+    this.cfg.set({ schedules: this.items().map(x => (x.id === id ? { ...x, skips } : x)) }); this.cfg.saveNow();
+    this.changed();
+    this.hist(`·  Coming up: “${it.name || 'Schedule'}” ${wholeDay && keys.length > 1 ? `— all its times on ${date} skipped` : `at ${time} (${date}) will be skipped`}`);
+    return { ok: true, msg: wholeDay && keys.length > 1 ? `“${it.name || 'Schedule'}” skipped today` : `“${it.name || 'Schedule'}” at ${time} skipped` };
+  }
+  unskip(id, date, time) {
+    const it = this.items().find(x => x.id === id);
+    if (!it) return { ok: false, error: 'That schedule was not found' };
+    const skips = this.keepSkips(it.skips).filter(k => k !== `${date} ${time}`);
+    this.cfg.set({ schedules: this.items().map(x => (x.id === id ? { ...x, skips } : x)) }); this.cfg.saveNow();
+    this.skipLogged.delete(`${id} ${date} ${time}`);
+    this.changed();
+    this.hist(`·  Coming up: “${it.name || 'Schedule'}” at ${time} (${date}) — skip undone, it plays`);
+    return { ok: true, msg: `“${it.name || 'Schedule'}” at ${time} plays again` };
+  }
+  // one song at one time ("Coming up" › its songs); on false: put back
+  skipSong(id, date, time, song, on = true) {
+    if (!DATE_RE.test(String(date)) || !TIME_RE.test(String(time)) || typeof song !== 'string' || !song) return { ok: false, error: 'That song was not found' };
+    const it = this.items().find(x => x.id === id);
+    if (!it) return { ok: false, error: 'That schedule was not found' };
+    const key = `${date} ${time}`;
+    const all = this.keepSongSkips(it.songSkips);
+    const cur = new Set(all[key] || []);
+    if (on) cur.add(song); else cur.delete(song);
+    if (cur.size) all[key] = [...cur].slice(-200); else delete all[key];
+    this.cfg.set({ schedules: this.items().map(x => (x.id === id ? { ...x, songSkips: all } : x)) }); this.cfg.saveNow();
+    this.changed();
+    const nm = (it.songs || []).find(s => s.path === song)?.name || songName(song);
+    this.hist(`·  Coming up: “${it.name || 'Schedule'}” at ${time} — “${nm}” ${on ? 'will be skipped' : 'skip undone, it plays'}`);
+    return { ok: true, msg: on ? `“${nm}” skipped at ${time}` : `“${nm}” plays at ${time} again` };
+  }
+  // skips of times long gone are dropped (from yesterday on are kept)
+  keepSkips(list) {
+    const n = this.now(), y = ymd(new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1));
+    return (Array.isArray(list) ? list : []).filter(k => typeof k === 'string' && k.slice(0, 10) >= y).slice(-50);
+  }
+  keepSongSkips(obj) {
+    const n = this.now(), y = ymd(new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1));
+    const out = {};
+    for (const [k, v] of Object.entries(obj && typeof obj === 'object' ? obj : {})) if (k.slice(0, 10) >= y && Array.isArray(v)) out[k] = v.filter(x => typeof x === 'string');
+    return out;
   }
   markFired(id, key) {
     const list = this.items().map(x => (x.id === id ? { ...x, fired: [...(x.fired || []), key].slice(-20) } : x));
@@ -147,6 +268,7 @@ class Scheduler {
       for (const t of times) {
         const [h, m] = t.split(':').map(Number);
         const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m);
+        if ((it.skips || []).includes(`${ymd(at)} ${t}`)) continue;          // (skipped in Coming up)
         if (at > from || (from - at < GRACE_MS && !(it.fired || []).includes(`${ymd(at)} ${t}`))) return at;
       }
     }
@@ -168,7 +290,7 @@ class Scheduler {
         const n = this.nextRun(it, now);
         const done = it.repeat === 'date' && it.date < ymd(now);
         const songs = (it.songs || []).map(s => ({ ...s, where: this.songWhere(s) }));
-        return { ...it, songs, fired: undefined, summary: this.describe(it), next: n ? { date: ymd(n), time: hm(n), today: ymd(n) === ymd(now) } : null, done };
+        return { ...it, songs, fired: undefined, skips: undefined, songSkips: undefined, summary: this.describe(it), next: n ? { date: ymd(n), time: hm(n), today: ymd(n) === ymd(now) } : null, done };
       }).sort(byTime),            // arranged by time of day: the earliest time first (then the name)
     };
   }
@@ -312,6 +434,8 @@ class Scheduler {
     const i = x.id ? list.findIndex(s => s.id === x.id) : -1;
     const id = i >= 0 ? list[i].id : 's' + crypto.randomBytes(4).toString('hex');
     const item = { id, ...c.item, fired: i >= 0 ? (list[i].fired || []) : [] };
+    if (i >= 0 && list[i].skips) item.skips = list[i].skips;                 // (skipped times and songs stay)
+    if (i >= 0 && list[i].songSkips) item.songSkips = list[i].songSkips;
     if (i >= 0) list[i] = item; else list.push(item);
     this.save(list);
     const n = this.nextRun(item);
@@ -352,7 +476,7 @@ class Scheduler {
       const end = t && this.endOf(it, t, now);
       if (end) { const [h, m] = t.split(':').map(Number); endIn = end - new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m); }
     }
-    return this.player.schedulePlay(it, hm(now), { endIn });
+    return this.fire(it, hm(now), endIn, [], true);
   }
 }
 
