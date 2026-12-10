@@ -4,7 +4,7 @@
 # One command on the Pi (once the release is published):
 #   curl -fsSL https://github.com/<downloads-repo>/releases/latest/download/install.sh | sudo bash
 # Or from a release file copied to the Pi:
-#   sudo bash install.sh --from ./bk-pi-player-1.2.0.tar.gz
+#   sudo bash install.sh --from ./bk-pi-player-1.2.1.tar.gz
 # Options:  --port 8081   --from FILE   --repo OWNER/NAME   --uninstall
 # Running it again updates the player and keeps the settings, queue, playlists and library.
 set -euo pipefail
@@ -18,6 +18,8 @@ DATA=/var/lib/bk-video-player
 MUSIC=/srv/pi-video          # the video player's videos and pictures (and the TV screen's folders: /srv/pi-video/TV)
 AUDIO=/srv/pi-audio          # the audio player's music library (used when the profile has the audio player on)
 PLAYER_USER=bkplayer
+# the login users' own sound services (see "sound cards" below)
+PW_UNITS="pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service filter-chain.service"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -39,6 +41,9 @@ if [ "$UNINSTALL" = 1 ]; then
   for u in /etc/systemd/system/mnt-bk\\x2dnas-*.automount; do [ -e "$u" ] && systemctl disable --now "$(basename "$u")" 2>/dev/null; done
   rm -f /etc/systemd/system/bk-video-player.service /etc/systemd/system/bk-bt-agent.service /etc/systemd/system/bluealsa.service.d/bk-codecs.conf /etc/systemd/system/mnt-bk\\x2dnas-*.mount /etc/systemd/system/mnt-bk\\x2dnas-*.automount
   rm -f /etc/udev/rules.d/99-bk-video-player-usb.rules /etc/sudoers.d/bk-video-player /usr/local/bin/bk-player
+  # PipeWire for logins is back on, if this installer switched it off
+  # shellcheck disable=SC2086
+  if [ -f /etc/bk-video-player/pipewire-off ]; then systemctl --global unmask $PW_UNITS >/dev/null 2>&1 || true; fi
   rm -rf /usr/lib/bk-video-player "$APP" /etc/bk-video-player
   systemctl daemon-reload; udevadm control --reload || true
   echo "Removed. Settings and playlists are still in $DATA (delete that folder to remove them too)."
@@ -147,6 +152,20 @@ for dev in $(lsblk -rpno NAME,TRAN,TYPE | awk '$2=="usb"{print $1}'); do
     [ "$(blkid -o value -s TYPE "$part" 2>/dev/null)" ] && /usr/lib/bk-video-player/bk-helper usb-add "$part" || true
   done
 done
+
+# ---------------- sound cards: nothing else turns their volume down ----------------
+# A login (SSH, a drive mounted over SFTP) starts the login user's own PipeWire / WirePlumber, and WirePlumber puts a
+# USB sound card's own volume at 40 % (−22.5 dB): everything plays very quiet from then on. (The player turns the card
+# back to full before every song and once a minute, but a song that is playing would go quiet for a moment.) Nothing
+# here uses them — the player talks to ALSA itself, Bluetooth is BlueALSA — so they are switched off for every login.
+# Only on a Pi without a desktop (Raspberry Pi OS Lite); a desktop needs them for its own sound. (bk-helper pipewire-off)
+# To turn them on again:  sudo systemctl --global unmask <the names in PW_UNITS>   (and log in again)
+say "Keeping the sound cards' volume for the player"
+case "$(/usr/lib/bk-video-player/bk-helper pipewire-off 2>/dev/null || true)" in
+  off)     echo "PipeWire is switched off for logins: nothing else on the Pi changes a sound card's own volume." ;;
+  desktop) echo "Note: a desktop runs on this Pi, so PipeWire stays on. It may turn a sound card's own volume down; the player turns it up again before every song." ;;
+  *)       echo "Note: PipeWire could not be switched off. It may turn a sound card's own volume down; the player turns it up again before every song." ;;
+esac
 
 # ---------------- Bluetooth (Settings › Bluetooth; it stays off until it is turned on there) ----------------
 # BlueALSA carries the sound both ways (bluealsa: speakers and phones). Its own "play every phone" service is

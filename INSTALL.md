@@ -22,7 +22,7 @@ Without internet access to GitHub, copy the two release files (`install.sh` and 
 the Pi (`scp`) and run:
 
 ```bash
-sudo bash install.sh --from ./bk-pi-player-1.2.0.tar.gz
+sudo bash install.sh --from ./bk-pi-player-1.2.1.tar.gz
 ```
 
 Options: `--port 8081` (any free port except Bitfocus Companion's 8000), `--uninstall` (your videos, pictures, NAS files and
@@ -76,5 +76,12 @@ Choose an adapter that can make a hotspot (the list greys out the ones that cann
 - **Audio player and video player:** they are one app (one install, port, key and TV screen). Pick what the Pi does in
   Settings › What this Pi does (only one of the two players is active at a time); "Audio Player" leaves the HDMI port empty. A Pi that has the older separate "BK Audio
   Player" installed: uninstall it first (its port 8080 and its `/srv/pi-audio` folder are not needed twice).
+- **Songs suddenly very quiet (a USB sound card):** the card has its own volume, which something else on the Pi can turn
+  down — a login (SSH, a drive mounted over SFTP) starts PipeWire, which puts a USB card at 40 %. The player turns the
+  card back to full before every song and once a minute (`bk-player logs` says when it had to), and saves that so the card
+  is at full after a power-on. The installer also switches PipeWire off for logins on a Pi without a desktop; a Pi that
+  only updated itself gets that when the install command is run again. To turn PipeWire on again:
+  `sudo systemctl --global unmask pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service filter-chain.service`
+  (uninstalling does it too).
 - **Bluetooth:** the installer adds BlueALSA and a pairing agent; they do nothing until Settings › Bluetooth is turned on
   (audio player). Nothing about Bluetooth has been tried on a real Pi in this merged version — see PI-TESTING.md.

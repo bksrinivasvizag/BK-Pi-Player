@@ -51,7 +51,9 @@ class Player extends EventEmitter {
     // scheduler (scheduler.js decides when; the player plays): a run on the player's own card, songs alongside on another card
     this.makeEngine = opts.makeEngine;
     this.schedRun = null; this.schedN = 0; this.schedEngine = null; this.schedAlong = null;
-    this.schedReport = null;       // (ev) => …: what really played, for the Schedule log (audio-mount.js: the Scheduler's report)
+    this.schedVol = null;          // a scheduled song plays on the player's card: its schedule's own volume (else null: S.volume)
+    this.hwBusy = new Set();       // sound cards whose own volume is being checked now (hwCheck)
+    this.schedReport = null;      // (ev) => …: what really played, for the Schedule log (audio-mount.js: the Scheduler's report)
     this.schedWhyNext = '';        // why the scheduled song being left is left (Next, an error …), for the Schedule log
     this.schedSoon = [];        // schedules due within the next hour (scheduler.js keeps it up to date)
     this.schedFade = opts.schedFade;                // seconds of fade-out before a scheduled song (default: the fade-out length)
@@ -194,6 +196,7 @@ class Player extends EventEmitter {
       this.atTimer = setInterval(() => this.atTick(), 1000);        // entries with a set time (their time, their place in the queue)
       this.devTick = setInterval(() => this.refreshDevices().catch(() => {}), 5000);
       this.liveTick = setInterval(() => this.liveWatch(this.main.state.position), 5000);
+      this.hwTick = setInterval(() => this.hwCheckAll(), 60000);     // the cards' own volume: still at full?
     }
     this.youtube?.scheduleMoves(10000);
     this.changed();
@@ -243,7 +246,7 @@ class Player extends EventEmitter {
   async close() {
     this.saveSoon.cancel(); this.rememberPosition(); this.saveNow(); this.cfg.saveNow();
     if (this.plogCur) this.plogClose('the player was closed');
-    for (const t of [this.fadeTick, this.atTimer, this.devTick, this.liveTick, this.sleepTimer, this.fadeTimer, this.gapTimer, this.skipTimer]) { clearInterval(t); clearTimeout(t); }
+    for (const t of [this.fadeTick, this.atTimer, this.devTick, this.liveTick, this.hwTick, this.sleepTimer, this.fadeTimer, this.gapTimer, this.skipTimer]) { clearInterval(t); clearTimeout(t); }
     await Promise.all([this.main.quit(), this.cue.quit(), this.schedEngine ? this.schedEngine.quit() : null]);
   }
 
@@ -327,10 +330,13 @@ class Player extends EventEmitter {
     this.ver.queue++; this.changed(); this.saveSoon();
     if (t.yt) this.ytHint = setTimeout(() => { if (this.loading && S.queue[S.current] === t && this.attempt === attempt) this.toast('Getting the sound from YouTube…'); }, 1500);
     try {
+      const hw = this.hwVolume ? this.hwCheckSoon() : null;      // the card's own volume: still at full? (meanwhile the song is found)
       const src = await this.sourceFor(t);
       if (attempt !== this.attempt) return;
       await this.letGoSound('out');          // the TV screen's videos let go of this card first (if they play there)
       if (attempt !== this.attempt) return;
+      if (hw) { await hw; if (attempt !== this.attempt) return; }
+      this.volumeFor(t);                     // a scheduled song: its schedule's own volume; any other: the player's
       await this.main.load(src, { paused: !this.wantPlay, startAt });
       if (attempt !== this.attempt) return;
       this.loading = false; clearTimeout(this.ytHint);
@@ -370,7 +376,7 @@ class Player extends EventEmitter {
     this.stopped = true; this.loading = false; this.lastError = null;
     this.cancelFade(); this.clearGap(); this.cutting = null; this.pfEnding = false;
     this.rememberPosition();
-    this.main.stop();
+    this.main.stop(); this.volumeFor(null);
     this.needsLoad = this.S.current >= 0 ? { startAt: 0 } : null;
     if (this.schedRun && !this.schedInternal) this.cancelRun();   // Stop during scheduled songs: they leave the queue
     this.changed(); this.saveSoon();
@@ -696,12 +702,55 @@ class Player extends EventEmitter {
   setFadeLen(v) { if (!FADE_LENS.includes(+v)) return false; this.S.fadeLen = +v; this.toast(`Fade-out length: ${this.S.fadeLen} s`); this.settingsChanged(); return true; }
   settingsChanged() { this.ver.settings++; this.saveSoon(); this.changed(); this.emit('settings'); }
   // ---- volume: perceptual curve, × the smooth fade between songs, × the fade-out button / sleep timer ----
+  // A scheduled song on the player's card plays at its schedule's own volume (Scheduler › its Volume): schedVol, set
+  // when the song is opened. The player's own volume (S.volume — what is saved) stays as it is and is back with the
+  // next song that isn't a scheduled one, or when the scheduled songs stop.
+  volNow() { return this.schedVol === null ? this.S.volume : this.schedVol; }
   applyVolume() {
     const S = this.S;
-    this.main.setVolume(S.muted ? 0 : Math.pow(S.volume / 100, 2) * this.tGain * this.fadeMul);
+    this.main.setVolume(S.muted ? 0 : Math.pow(this.volNow() / 100, 2) * this.tGain * this.fadeMul);
   }
-  setVolume(v) { this.S.volume = clamp(Math.round(+v || 0), 0, 100); this.S.muted = false; this.applyVolume(); this.saveSoon(); this.changed(); }
-  changeVolume(d) { this.setVolume(this.S.volume + d); }
+  // the volume for the song about to be opened (t: null — nothing plays: the player's own again)
+  volumeFor(t) {
+    const v = t && t.sched && Number.isFinite(t.sched.vol) ? t.sched.vol : null;
+    if (v === this.schedVol) return;
+    this.schedVol = v; this.applyVolume(); this.changed();
+  }
+  // the volume slider. While scheduled songs play it is theirs: it changes the rest of this schedule's songs now
+  // (not the schedule's saved volume, not the player's own)
+  setVolume(v) {
+    const S = this.S;
+    v = clamp(Math.round(+v || 0), 0, 100);
+    if (this.schedVol !== null) {
+      const m = (S.queue[S.current] || {}).sched, run = this.schedRun;
+      this.schedVol = v;
+      if (m) for (const x of S.queue) if (x.sched && x.sched.run === m.run && x.sched.id === m.id) x.sched.vol = v;
+      if (run && !run.volTold) { run.volTold = true; this.toast(`The volume of the scheduled songs only — yours (${S.volume}%) is back after them`); }
+    } else S.volume = v;
+    S.muted = false; this.applyVolume(); this.saveSoon(); this.changed();
+  }
+  changeVolume(d) { this.setVolume(this.volNow() + d); }
+  // ---- the sound card's own (hardware) volume: kept at full ----
+  // Something else on the Pi may turn it down after the player set it (a login starts PipeWire / WirePlumber, which
+  // puts a USB card at 40 %; ALSA's saved state when a card is plugged in): checked when a card is chosen, before
+  // every song (so before every scheduled one too) and once a minute. alsa.js: one amixer call when nothing is wrong.
+  async hwCheck(id = this.sinkNow.out) {
+    if (!this.hwVolume || !id || id === 'default' || this.hwBusy.has(id)) return;
+    this.hwBusy.add(id);
+    try {
+      const turned = await this.hwVolume(id);
+      if (Array.isArray(turned) && turned.length) this.log(`sound card “${this.deviceLabel(id) || id}”: its own volume (${turned.join(', ')}) was not at full — set to full`);
+    } catch {} finally { this.hwBusy.delete(id); }
+  }
+  // (waited for before a song is opened, but not for long: a song never starts late because of it)
+  hwCheckSoon(id) {
+    let tm;
+    return Promise.race([this.hwCheck(id), new Promise((r) => { tm = setTimeout(r, 500); tm.unref?.(); })]).finally(() => clearTimeout(tm));
+  }
+  hwCheckAll() {
+    const S = this.S, a = this.schedAlong;
+    for (const id of new Set([this.sinkNow.out, S.cueOn ? this.sinkNow.cue : null, a ? a.devId : null])) this.hwCheck(id);
+  }
   setMuted(on) { this.S.muted = !!on; this.applyVolume(); this.saveSoon(); this.changed(); }
   // ---- fade out and stop (button, sleep timer) ----
   cancelFade() { this.fadeThen = null; if (!this.fadeTimer) return; clearInterval(this.fadeTimer); this.fadeTimer = null; this.fading = false; this.fadeMul = 1; this.applyVolume(); }
@@ -1205,7 +1254,7 @@ class Player extends EventEmitter {
     if (eng.state.loaded) await this.letGoSound(which, id);      // the TV screen's videos let go of the new card first
     await eng.setDevice(id === 'default' ? 'auto' : id);
     this.sinkNow[which] = id;
-    if (this.hwVolume && id !== 'default') { try { await this.hwVolume(id); } catch {} }
+    await this.hwCheck(id);                  // the card's own volume to full (and again later: hwCheck)
   }
   async followSavedDevice(which) {
     const S = this.S;
@@ -1502,9 +1551,10 @@ class Player extends EventEmitter {
     if (!this.isMainCard(item.card)) return this.schedAlongside(item, tracks, label, title, endAt);
     let run = this.schedRun;
     const runId = run ? run.id : ++this.schedN;
-    const entries = tracks.map(t => ({ ...t, sched: { run: runId, id: item.id, name: title, time: label } }));
+    const vol = schedVolume(item);          // its own volume (the player's volume slider shows it while its songs play)
+    const entries = tracks.map(t => ({ ...t, sched: { run: runId, id: item.id, name: title, time: label, vol } }));
     const tally = { id: item.id, name: title, time: label, played: 0, notPlayed: 0, from: Date.now() };   // (the Schedule log: one per schedule in the run)
-    this.log(`schedule: “${title}” ${label} — ${entries.length} song(s) on the player's card`);
+    this.log(`schedule: “${title}” ${label} — ${entries.length} song(s) on the player's card, volume ${vol} %`);
     if (run) {      // another schedule while scheduled songs play: its songs follow them
       const last = Math.max(...S.queue.map((t, k) => (t.sched && t.sched.run === run.id ? k : -1)));
       S.queue.splice(last + 1, 0, ...entries);
@@ -1586,7 +1636,7 @@ class Player extends EventEmitter {
     S.current = -1; S.shuffleHistory = [];
     this.schedInternal = true;
     try {
-      this.main.stop(); this.cancelPending(); this.needsLoad = null;
+      this.main.stop(); this.volumeFor(null); this.cancelPending(); this.needsLoad = null;      // (the player's own volume again)
       const back = run && run.interrupted && S.queue.includes(run.interrupted) ? S.queue.indexOf(run.interrupted) : -1;
       const nextAt = run ? Math.min(run.at, S.queue.length - 1) : -1;
       const after = run ? run.after : 'stop';
@@ -1680,10 +1730,10 @@ class Player extends EventEmitter {
     }
     const eng = this.schedEngine;
     await eng.setDevice(dev.id);
-    if (this.hwVolume) { try { await this.hwVolume(dev.id); } catch {} }
-    eng.setVolume(Math.pow(clamp(item.volume === undefined ? 80 : +item.volume, 0, 100) / 100, 2));
+    eng.setVolume(Math.pow(schedVolume(item) / 100, 2));
     eng.setSpeed(1); eng.setLoop(false); eng.setLeveling(this.S.leveling);
-    const a = this.schedAlong = { name: title, time: label, cardLabel: dev.label, list: tracks.slice(), i: -1, tallies: [tally] };
+    // (devId: that card's own volume is put to full before each of its songs — alongNext — and checked once a minute)
+    const a = this.schedAlong = { name: title, time: label, cardLabel: dev.label, devId: dev.id, list: tracks.slice(), i: -1, tallies: [tally] };
     this.log(`schedule: “${title}” ${label} — ${tracks.length} song(s) on ${dev.label}, alongside the music`);
     this.toast(`Scheduled ${label}: “${title}” on ${dev.label}${endAt ? ` until ${new Date(endAt).toTimeString().slice(0, 5)}` : ''}`);
     // the end time: it stops there too
@@ -1709,7 +1759,12 @@ class Player extends EventEmitter {
     const t = a.list[a.i];
     if (!t) { this.alongEnded(a, 'finished', ''); this.schedEngine.stop(); this.schedAlong = null; this.log('schedule: alongside done'); this.changed(); return; }
     this.changed();
-    try { await this.schedEngine.load(await this.sourceFor(t), { paused: false }); }
+    try {
+      const hw = this.hwVolume ? this.hwCheckSoon(a.devId) : null, src = await this.sourceFor(t);
+      if (hw) await hw;
+      if (this.schedAlong !== a || a.list[a.i] !== t) return;      // (stopped, or another song, meanwhile)
+      await this.schedEngine.load(src, { paused: false });
+    }
     catch (e) { if (!/replaced|stopped/.test(e.message)) { this.log(`schedule: alongside: ${e.message}`); if (this.schedAlong === a) this.alongNext('it could not be played'); } }
   }
   // (the Schedule log, as for the player's card; the tallies count per schedule)
@@ -1760,7 +1815,7 @@ class Player extends EventEmitter {
     this.cancelPending(); this.loading = false; this.cancelFade(); this.clearGap();
     this.rememberPosition();
     this.stopped = true;
-    this.main.stop();                                     // the sound card is free for the phone
+    this.main.stop(); this.volumeFor(null);               // the sound card is free for the phone
     this.needsLoad = cur ? { startAt: position } : null;
     await this.letGoSound('out');                         // (and the TV screen's videos let go of it too)
     this.toast(`Bluetooth: “${name}” is playing through the Pi — the player is paused`);
@@ -1832,7 +1887,8 @@ class Player extends EventEmitter {
       soon: this.schedSoon,                        // coming up within the hour: [{ id, name, time, mins, songs, count, main, card, after }]
       playing: this.playing || (this.loading && this.wantPlay) || this.reconnecting, loading: this.loading || this.reconnecting, reconnecting: this.reconnecting,
       position: this.pos, duration: st.duration || (t ? this.dur(t) : 0),
-      volume: S.volume, muted: S.muted, loop: S.loopMode, shuffle: S.shuffle, stopEach: S.stopEach,
+      // (scheduled songs play on the player's card: `volume` is theirs — volSched — and volOwn the player's own, back after them)
+      volume: this.volNow(), ...(this.schedVol !== null ? { volSched: true, volOwn: S.volume } : {}), muted: S.muted, loop: S.loopMode, shuffle: S.shuffle, stopEach: S.stopEach,
       removePlayed: !!S.removePlayed, clearEnd: !!S.clearEnd, speed: S.speed, leveling: !!S.leveling, transition: S.transition, fadeLen: S.fadeLen,
       timeMode: S.timeMode, resumeLong: S.resumeLong,
       sleep: this.sleepLeft(), gap: this.gapUntil ? Math.max(1, Math.ceil((this.gapUntil - Date.now()) / 1000)) : 0,
@@ -1881,6 +1937,8 @@ class Player extends EventEmitter {
 // On other systems everything except "auto".
 const RANK = { default: 3, hdmi: 2, plughw: 1 };
 const cardOfId = (id) => cardOf(id);
+// a schedule's own volume, 0 – 100 (none saved: 80)
+const schedVolume = (item) => (item && item.volume !== undefined && item.volume !== null && Number.isFinite(+item.volume) ? clamp(Math.round(+item.volume), 0, 100) : 80);
 // "alsa/plughw:CARD=Audio,DEV=0" and "alsa/default:CARD=Audio" are the same card: "Audio,0"
 function cardOf(id) { const m = /^alsa\/[a-z]+:CARD=([^,]+)(?:,DEV=(\d+))?$/.exec(String(id || '')); return m ? m[1] + ',' + (m[2] || '0') : ''; }
 function pickDevices(raw) {

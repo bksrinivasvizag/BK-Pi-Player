@@ -193,6 +193,11 @@ options that apply), `finfo` (`{played, total, round, long}`, `{error}` or `null
 epoch ms, for the pages' clocks), `clock12`, `longCut`, `fadeNow`, `fadeLens`, `queueEnded` and `wait` — `null`, or `{ until, secs, from, forId, next, nextId }` while the silence after a
 song (or folder) runs. Changing any of these raises the `qv` / `cv` counters like the other queue and settings changes.
 
+**A schedule's own volume:** a schedule's `volume` (0 … 100, default 80) is the volume of its songs on the player's own sound card too, not only on another card. While a scheduled
+song plays there, `status.volume` is that volume, with `volSched: true` and `volOwn` (the player's own volume, which is back after the scheduled songs); otherwise the two keys are
+absent. `volume?v=` / `set {what:'volume'}` / `volUp` / `volDown` during scheduled songs change only the rest of that schedule's songs now — not the saved schedule and not the
+player's own volume. Mute works as always.
+
 **Saved and in playlists:** the queue's timing is kept across restarts (`queueTiming` in the audio config; an entry's set time too — one that passed while the Pi was off is dropped, with a
 message). A playlist keeps each song's own timing: an `.m3u8` file has a `#BKTIMING:cut=<s>,wait=<s>,stop=0|1,pf=<s>[,pu=HHMM]` line right before the song's path (`pu` has no colon);
 a playlist inside the app (`.json`) has `timing: { "<index>": { cut, wait, stop, pf, pu } }`. A folder is one entry: `#EXTINF:-1,<name>` and its `bkfolder:` line. A set time is not

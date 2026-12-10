@@ -222,6 +222,9 @@
     const on = { loopAll: st.loop === 'all', loopOne: st.loop === 'one', shuffle: !!st.shuffle, stopEach: !!st.stopEach, removePlayed: !!st.removePlayed, clearEnd: !!st.clearEnd };
     for (const b of $$('[data-t]')) b.classList.toggle('on', !!on[b.dataset.t]);
     if (!dragVol) { $('#vol').value = st.volume ?? 80; $('#vol').style.setProperty('--p', (st.muted ? 0 : st.volume ?? 80) + '%'); $('#volNum').textContent = st.muted ? 'off' : (st.volume ?? '') + ''; }
+    // (scheduled songs play at their schedule's own volume: the slider is theirs meanwhile — amber — yours is back after them)
+    $('#volNum').classList.toggle('vol-sched', !!st.volSched);
+    $('#volNum').title = st.volSched ? `Scheduled songs: their own volume. Yours (${st.volOwn ?? ''}%) is back after them.` : '';
     $('#mute').innerHTML = ic(st.muted || st.volume === 0 ? 'mute' : 'vol');
     if (st.speed && $('#speed').options.length) $('#speed').value = String(st.speed);
     $('#next').textContent = st.next ? `Next: ${st.next}` : '';

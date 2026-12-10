@@ -1863,6 +1863,9 @@ function showVolume() {
   vol.value = v;
   vol.style.setProperty('--p', (ST.muted ? 0 : v) + '%');
   setIcon($('#muteBtn'), ST.muted || v === 0 ? 'mute' : v < 50 ? 'volLow' : 'vol');
+  // scheduled songs play at their schedule's own volume: the slider is theirs meanwhile (amber), yours is back after them
+  $('.vol-g').classList.toggle('vol-sched', !!ST.volSched);
+  vol.title = ST.volSched ? `Scheduled songs: their own volume (${v}%). Moving it changes these scheduled songs only — yours (${ST.volOwn ?? ''}%) is back after them.` : '';
 }
 const sendVolume = throttle((v) => q('set', { what: 'volume', value: v }, true), 120);
 function setVolume(v) {
@@ -3960,7 +3963,7 @@ function schedShowNow() {
   $('#schedBtn').classList.toggle('on', lit);
   if (!box) return;
   const parts = [];
-  if (ST.sched) parts.push(`Playing scheduled “${esc(ST.sched.name)}” (${esc(ST.sched.time)}) on the player’s sound card`);
+  if (ST.sched) parts.push(`Playing scheduled “${esc(ST.sched.name)}” (${esc(ST.sched.time)}) on the player’s sound card${ST.volSched ? `, at its own volume (${ST.muted ? 'muted' : (ST.volume ?? '') + '%'})` : ''}`);
   if (ST.schedAlong) parts.push(`Playing “${esc(ST.schedAlong.title || ST.schedAlong.name)}” (${esc(ST.schedAlong.name)}, ${esc(ST.schedAlong.time)}) on ${esc(ST.schedAlong.card)}, alongside the music`);
   box.hidden = !parts.length;
   if (parts.length) box.innerHTML = `${icon('clock')}<span>${parts.join('<br>')}</span><button id="schedStopBtn" class="text-btn">Stop</button>`;
@@ -4171,12 +4174,11 @@ function renderEditor() {
   $('#seDays').hidden = it.ui !== 'days';
   $('#seDays').querySelectorAll('button').forEach(b => b.classList.toggle('on', it.days.includes(+b.dataset.d)));
   const main = it.card === 'main' || (DEV && it.card === DEV.out);
-  $('#seVolRow').hidden = main;
   $('#seAfterBox').hidden = !main;
   $('#seAfter').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.a === (it.after || 'resume')));
   $('#seCardNote').textContent = main
-    ? `At its time the music fades out (fade-out length ${SET.fadeLen || 3} s), the scheduled songs play — shown in amber in the queue — and each leaves the queue when it has played. Then what you choose below.`
-    : 'They play on this sound card alongside the music — the music on the player’s card keeps playing.';
+    ? `At its time the music fades out (fade-out length ${SET.fadeLen || 3} s), the scheduled songs play at the volume set here — shown in amber in the queue — and each leaves the queue when it has played. Then what you choose below. While they play the volume slider shows their volume; yours is back after them.`
+    : 'They play on this sound card alongside the music, at the volume set here — the music on the player’s card keeps playing.';
 }
 function fillSchedCards() {
   const sel = $('#seCard');

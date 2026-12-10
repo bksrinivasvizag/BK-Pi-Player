@@ -543,6 +543,11 @@
             <summary>Coming up — Skip and Undo</summary>
             <p>What plays within the next hour is shown above the queue, in amber, with its time and a countdown. <b>Skip</b> on a row: that time is not played; it stays there crossed out with <b>Undo</b> until its time has gone. Click a row to open that schedule. All times follow the 12-hour / 24-hour choice.</p>
           </details>
+          <details class="help-topic" id="help-sched-volume">
+            <summary>Scheduled songs — their own volume</summary>
+            <p>Every schedule has its own <b>Volume</b> (Scheduler › edit a schedule › Sound card). Its songs play at that volume wherever the volume slider was left, so they sound the same every day. While they play, the slider turns amber and shows their volume; moving it changes only these scheduled songs. After them the slider and the music are back at your volume.</p>
+            <p>The Pi also keeps the sound card’s own volume at full: it checks before every song and once a minute, and the log says when it had to turn it up again.</p>
+          </details>
           <details class="help-topic" id="help-play-log">
             <summary>History — the Play log and the Schedule log</summary>
             <p><b>Queue › ⋯ › History — everything played…</b> (or <b>Scheduler › History</b>) has two tabs. <b>Play log</b> is a line for every song the Pi played — from the queue, folders and schedules — with from–to, how long it played and how it ended (to the end, faded out, another song started, a schedule cut in, stopped), and in between the folder turns, waits, set times and stops. <b>Schedule log</b> is what each schedule did. <b>Find</b> keeps the lines that match. Both are text files on the Pi, one per month, kept for two years; <b>Save as a text file</b> copies what is shown to this computer.</p>
@@ -815,7 +820,7 @@
           <h4>Sound card</h4>
           <label class="set-row"><select id="seCard"></select></label>
           <div class="set-note" id="seCardNote"></div>
-          <label class="set-row" id="seVolRow" hidden>Volume <input type="range" id="seVol" class="range vol" min="0" max="100" value="80"><span id="seVolNum" class="sub">80</span></label>
+          <label class="set-row" id="seVolRow">Volume <input type="range" id="seVol" class="range vol" min="0" max="100" value="80"><span id="seVolNum" class="sub">80</span></label>
           <div id="seAfterBox">
             <h4>After the scheduled songs</h4>
             <span class="seg se-seg" id="seAfter"><button data-a="resume">Go back to the interrupted song</button><button data-a="next">Next song in the queue</button><button data-a="stop">Stop</button></span>

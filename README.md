@@ -1,6 +1,6 @@
 # BK (Pi) Player
 
-## Download BK (Pi) Player 1.2.0
+## Download BK (Pi) Player 1.2.1
 
 On the Raspberry Pi, run this one command (it downloads and installs the newest version):
 
@@ -12,9 +12,9 @@ Or download the files yourself and copy them to the Pi:
 
 | File | What it is |
 |---|---|
-| [bk-pi-player-1.2.0.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.2.0/bk-pi-player-1.2.0.tar.gz) | the player |
-| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.2.0/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.2.0.tar.gz` |
-| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.2.0/SHA256SUMS) | checksums to check the download |
+| [bk-pi-player-1.2.1.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.2.1/bk-pi-player-1.2.1.tar.gz) | the player |
+| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.2.1/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.2.1.tar.gz` |
+| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.2.1/SHA256SUMS) | checksums to check the download |
 
 Step by step: [INSTALL.md](INSTALL.md). The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest).
 
@@ -139,6 +139,9 @@ open page and the phone remote see the same thing):
 - **Top bar:** a clock (24-hour or 12-hour, right-click it) and the fade length beside the Fade button.
 - **History:** Scheduler › History has a *Play log* (everything that played, and why each song ended) and a *Schedule
   log*, kept as plain text files, one per month, for 24 months.
+- **Scheduled songs' volume:** every schedule has its own *Volume*, on the player's own sound card too, so its songs
+  sound the same every day wherever the volume slider was left. The slider turns amber while they play and is back at
+  yours after them. The Pi also keeps the sound card's own volume at full (it checks before every song).
 
 ## What you need
 
@@ -155,7 +158,7 @@ See **[INSTALL.md](INSTALL.md)** for the step by step. On the Pi, once a release
 curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
-Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.2.0.tar.gz`.
+Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.2.1.tar.gz`.
 Options: `--port 8081`, `--uninstall`. The audio player is part of the app (no second install, no second port). The
 installer also sets up Bluetooth sound (BlueALSA, a pairing agent) — it stays off until turned on in Settings › Bluetooth.
 

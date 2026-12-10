@@ -91,6 +91,13 @@ player inside this app (it ran on a Pi as the separate BK Audio Player, but the 
 - [ ] Coming up: a schedule in the next hour shows; Skip and Undo work; the Play log and the Schedule log (Scheduler › History) fill up and survive a restart.
 - [ ] The page on a phone: the side panel is hidden, the top bar and the menus fit.
 
+## Audio player: scheduled songs' own volume, the sound card's volume (1.2.1)
+- [ ] A schedule on the player's card with Volume 90, the slider left at 40: its songs play at 90 (the slider turns amber and shows 90); after them the music and the slider are at 40 again.
+- [ ] Moving the slider during the scheduled songs changes only them; the schedule still says 90 in the editor afterwards.
+- [ ] With a USB sound card chosen, turn its own volume down on the Pi (`amixer -c Device sset Speaker 40%`): within a minute, and at the next song, it is back at 100 % and `bk-player logs` says so; `sudo alsactl restore` after that leaves it at 100 %.
+- [ ] After running the installer on Raspberry Pi OS Lite: a new SSH login no longer starts PipeWire (`systemctl --user status pipewire` says masked) and the card's volume stays at 100 %.
+- [ ] `sudo bash install.sh --uninstall` turns PipeWire on again for logins.
+
 ## Known limits of this first version
 - Cut only: no cross-fade between items, and the next item is not preloaded (a short black moment between items is possible).
 - A video's place after **Black** is kept by re-opening the file at that second (a stream link restarts).

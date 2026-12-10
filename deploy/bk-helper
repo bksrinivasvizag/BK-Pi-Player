@@ -40,6 +40,10 @@
 #   hotspot-auto off|on|fallback                        when it starts by itself (the name and password stay)
 #   set-timezone ZONE                                   the Pi's time zone, e.g. Asia/Kolkata (Settings › This Pi)
 #   bt-unblock [hciN]                                   turn Bluetooth on the first time (Raspberry Pi OS blocks it)
+#   alsa-store                                          save the sound cards' own volume as it is now (the player has just set a
+#       card to full): ALSA puts that back at power-on and when a card is plugged in
+#   pipewire-off                                        switch the login users' PipeWire / WirePlumber off (they turn a USB sound
+#       card's own volume down at every login); not on a Pi with a desktop. Says: off | desktop   (the installer runs it)
 #   reboot | poweroff
 set -u
 umask 022
@@ -714,6 +718,35 @@ set_timezone() {
   timedatectl set-timezone "$z" || die "Could not set the time zone"
   return 0
 }
+# the sound cards' own (hardware) volume as it is now — the player has just turned a card it plays on to full — is what
+# ALSA puts back at power-on and when a card is plugged in (/var/lib/alsa/asound.state)
+alsa_store() {
+  command -v alsactl >/dev/null 2>&1 || die "alsactl is not installed"
+  alsactl store >/dev/null 2>&1 || die "Could not save the sound cards' volume"
+  return 0
+}
+# A login (SSH, a drive mounted over SFTP) starts the login user's own PipeWire / WirePlumber, and WirePlumber puts a USB
+# sound card's own volume at 40 % (−22.5 dB): everything plays very quiet from then on. Nothing here uses them — the
+# player talks to ALSA itself, Bluetooth is BlueALSA — so they are switched off for every login (masked for all users),
+# and the ones running now are stopped. Not on a Pi with a desktop, which needs them for its own sound.
+# Says: off | desktop.   To turn them on again: systemctl --global unmask <PW_UNITS> (install.sh --uninstall does it)
+PW_UNITS="pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service filter-chain.service"
+pipewire_off() {
+  local d u
+  if [ "$(systemctl get-default 2>/dev/null)" = graphical.target ]; then echo desktop; return 0; fi
+  # shellcheck disable=SC2086
+  systemctl --global mask $PW_UNITS >/dev/null 2>&1 || die "Could not switch PipeWire off"
+  mkdir -p /etc/bk-video-player && touch /etc/bk-video-player/pipewire-off
+  for d in /run/user/[0-9]*; do
+    [ -S "$d/bus" ] || continue
+    [ "${d##*/}" -ge 1000 ] 2>/dev/null || continue
+    u=$(id -nu "${d##*/}" 2>/dev/null) || continue
+    # shellcheck disable=SC2086
+    timeout 20 runuser -u "$u" -- env XDG_RUNTIME_DIR="$d" DBUS_SESSION_BUS_ADDRESS="unix:path=$d/bus" systemctl --user stop $PW_UNITS >/dev/null 2>&1
+  done
+  echo off
+  return 0
+}
 
 cmd="${1:-}"; shift || true
 case "$cmd" in
@@ -746,7 +779,9 @@ case "$cmd" in
   hotspot-auto) [ $# -eq 1 ] || die "usage"; hotspot_auto "$1" ;;
   set-timezone) [ $# -eq 1 ] || die "usage"; set_timezone "$1" ;;
   bt-unblock)   [ $# -le 1 ] || die "usage"; bt_unblock "$@" ;;
-  reboot)     systemctl --no-block reboot ;;
+  alsa-store)   [ $# -eq 0 ] || die "usage"; alsa_store ;;
+  pipewire-off) [ $# -eq 0 ] || die "usage"; pipewire_off ;;
+  reboot)    systemctl --no-block reboot ;;
   poweroff)   systemctl --no-block poweroff ;;
   *) die "unknown command" ;;
 esac

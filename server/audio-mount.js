@@ -112,7 +112,13 @@ class AudioMount extends EventEmitter {
     storageOver.musicDir = musicDir; storageOver.youtube = youtube;
     storageOver.allowedRoots = (extra = []) => o.storage.allowedRoots.call(storage, o.paths ? [...extra, o.paths.scheduled] : extra);
     if (!(ao.youtube && ao.youtube.mountedCheck)) youtube.mountedCheck = (folder) => storage.mountedFor(folder);
-    const hwVolume = ao.hwVolume || (engineKind === 'mpv' ? (id) => alsa.fullVolume(alsa.cardName(id)) : null);
+    // a sound card's own volume to full (alsa.js). When it had to be turned up, that is saved as well (the helper:
+    // alsactl store), so the card comes back at full after a power-on or when it is plugged in again
+    const hwVolume = ao.hwVolume || (engineKind === 'mpv' ? async (id) => {
+      const turned = await alsa.fullVolume(alsa.cardName(id));
+      if (turned.length) Promise.resolve(system.runHelper(['alsa-store'])).catch(() => {});
+      return turned;
+    } : null);
     // folders in the queue (their songs are picked each turn) and the Play log / Schedule log (text files in the data folder)
     const { makeFolderQueue } = require('./audio/folder-queue');
     const { makeLogs } = require('./audio/play-log');

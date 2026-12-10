@@ -225,6 +225,9 @@ body.resizing-col { cursor: col-resize; } body.resizing-row { cursor: row-resize
 .range:hover::-webkit-slider-thumb, .range:active::-webkit-slider-thumb { opacity: 1; }
 .theme-studio #seek::-webkit-slider-thumb { width: 3px; height: 18px; border-radius: 0; background: #fff; opacity: 1; }
 .range.vol { flex: 0 1 100px; min-width: 36px; }
+/* scheduled songs play at their schedule's own volume: the slider is theirs meanwhile (amber, as they are in the queue) */
+.vol-g.vol-sched .range.vol, .theme-midnight .vol-g.vol-sched .range.vol { background: linear-gradient(#EF9F27, #EF9F27) 0/var(--p, 0%) 100% no-repeat, var(--track); }
+.vol-g.vol-sched #muteBtn { color: #EF9F27; }
 
 .btn-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; flex-wrap: nowrap; }
 .group { display: flex; align-items: center; gap: 4px; }
