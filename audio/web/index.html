@@ -25,6 +25,9 @@
     <!-- the Pi's clock, with seconds (yellow); right-click: 24-hour / 12-hour, check again, hide -->
     <span class="tb-clock-box" id="tbClockBox"><span id="tbClock" class="tb-clock" title="The Pi’s time now — right-click for 12-hour or 24-hour">00:00:00</span><button id="clockSync" class="icon-btn small tb-sync" title="Check the Pi’s clock with internet time again"><i data-icon="refresh"></i></button></span>
     <button id="updateBtn" class="update-pill" hidden></button>
+    <!-- the Recorder (records on the Pi from a second sound card's input): the running time while it records, a marker button beside it -->
+    <button id="recBtn" class="icon-btn rec-btn" title="Recorder — record from a microphone, a line input or a mixer on a second sound card of the Pi"><i data-icon="rec"></i><span id="recBtnTime" hidden></span><span id="recBtnLeft" class="rec-left" hidden></span></button>
+    <button id="recMarkBtn" class="icon-btn rec-mark-btn" hidden title="Place a marker at this moment of the recording"><i data-icon="marker"></i></button>
     <label class="theme-pick" title="Change the look of the player">
       <span>Theme</span>
       <select id="themeSelect">
@@ -36,6 +39,7 @@
     </label>
     <button id="libBtn" class="icon-btn toggle on" title="Hide the library panel (Ctrl+B)"><i data-icon="sidebar"></i></button>
     <button id="phoneBtn" class="icon-btn" title="Open the phone remote" aria-label="Open the phone remote"><i data-icon="phone"></i></button>
+    <button id="lockBtn" class="icon-btn" hidden title="Operator lock"><i data-icon="lock"></i></button>
     <button id="settingsBtn" class="icon-btn" title="Settings"><i data-icon="gear"></i></button>
   </header>
   <div class="conn-bar" id="connBar" hidden>Connection lost — reconnecting…</div>
@@ -132,8 +136,14 @@
             <div id="npTitle" class="np-title">Nothing playing</div>
             <div id="npSub" class="sub">Add songs from the left to start</div>
           </div>
-          <span class="fmt" id="npFmt"></span>
-          <button id="favBtn" class="icon-btn toggle fav-btn" title="Favourite (F)" disabled><i data-icon="heart"></i></button>
+          <div class="np-side">
+            <!-- the music stops at a time of day (on the Pi: it works with no page open) -->
+            <button id="stopAtBtn" class="stop-at" title="Stop the music at a time of day"><i data-icon="timer"></i><span id="stopAtTxt">Stop at…</span></button>
+            <div class="np-side-row">
+              <span class="fmt" id="npFmt"></span>
+              <button id="favBtn" class="icon-btn toggle fav-btn" title="Favourite (F)" disabled><i data-icon="heart"></i></button>
+            </div>
+          </div>
         </div>
 
         <div class="seek-row">
@@ -163,6 +173,8 @@
             <button id="nextBtn" class="icon-btn" title="Next (Ctrl/⌘ + →)"><i data-icon="next"></i></button>
           </div>
           <div class="group vol-g">
+            <button id="transBtn" class="trans-btn" hidden title="Between songs"></button>
+            <button id="annBtn" class="icon-btn toggle" hidden title="Announcement (A): lower the music while you speak — press again to bring it back" aria-pressed="false"><i data-icon="announce"></i></button>
             <button id="muteBtn" class="icon-btn" title="Mute (M)"><i data-icon="vol"></i></button>
             <input type="range" id="volume" class="range vol" min="0" max="100" value="80" aria-label="Volume">
           </div>
@@ -193,9 +205,12 @@
         </div>
 
         <div class="cue-row" id="cueRow" hidden>
-          <!-- the whole song name, small, above the controls (wraps when long) -->
-          <div id="cueName" class="cue-name"></div>
-          <!-- top line: time, position, speed, volume, add to queue, close -->
+          <!-- the whole song name, small, above the controls (wraps when long) — and Close at its end, in a box of its own, away from “Add to queue” -->
+          <div class="cue-head">
+            <div id="cueName" class="cue-name"></div>
+            <button id="cueClose" class="icon-btn small cue-close" title="Close pre-listen"><i data-icon="x"></i></button>
+          </div>
+          <!-- top line: time, position, speed, volume -->
           <div class="cue-top">
             <span class="cue-badge" title="Pre-listen"><i data-icon="headphones"></i><span class="cue-badge-text">Pre-listen</span></span>
             <span id="cueTime" class="time cue-time"></span>
@@ -207,10 +222,8 @@
               </select>
             </label>
             <input type="range" id="cueVol" class="range vol cue-vol" min="0" max="100" value="80" title="Pre-listen volume">
-            <button id="cueAdd" class="icon-btn small" title="Add to queue"><i data-icon="plus"></i></button>
-            <button id="cueClose" class="icon-btn small" title="Close pre-listen"><i data-icon="x"></i></button>
           </div>
-          <!-- second line: which sound card it plays on, ±10 s / play / pause / stop / next, play in the main player -->
+          <!-- second line: which sound card it plays on, ±10 s / play / pause / stop / next, then the two named buttons: Play in main, Add to queue -->
           <div class="cue-ctrl">
             <label class="cue-out" id="cueOut" title="Sound card of the Pi the pre-listen plays on"><i data-icon="headphones"></i><select id="cueSelect2"></select></label>
             <span class="cue-btns">
@@ -221,7 +234,10 @@
               <button id="cueFwd" class="icon-btn small" title="Forward 10 seconds"><i data-icon="fwd10"></i></button>
               <button id="cueNext" class="icon-btn small" title="Pre-listen the next song in the queue (N)"><i data-icon="next"></i></button>
             </span>
-            <button id="cueToMain" class="text-btn cue-main" title="Play this song in the main player, from where the pre-listen is"><i data-icon="vol"></i><span>Play in main</span></button>
+            <span class="cue-named">     <!-- (the two named buttons stay together: on a narrow screen they go to the next line as a pair) -->
+              <button id="cueToMain" class="text-btn cue-main" title="Play this song in the main player, from where the pre-listen is"><i data-icon="vol"></i><span>Play in main</span></button>
+              <button id="cueAdd" class="text-btn cue-main cue-add" title="Add this song to the end of the queue"><i data-icon="plus"></i><span>Add to queue</span></button>
+            </span>
           </div>
         </div>
       </div>
@@ -247,6 +263,9 @@
   <div class="modal floating" id="settingsModal" hidden>
     <div class="dialog settings-dialog">
       <div class="dlg-hdr" title="Drag to move"><span>Settings<span class="drag-hint">drag to move</span></span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <!-- “Find a setting…”: type a word and only the settings with it stay, in their sections (above the list: it does not scroll away) -->
+      <div class="search set-find" id="setFind"><i data-icon="search"></i><input id="setFindIn" type="search" placeholder="Find a setting…" aria-label="Find a setting" autocomplete="off" spellcheck="false" enterkeyhint="search"><button id="setFindClear" class="icon-btn small" title="Clear (Esc)" hidden><i data-icon="x"></i></button></div>
+      <div class="set-find-info" id="setFindInfo" hidden><span id="setFindCount"></span><button id="setFindHelp" class="link-btn" title="Open the Help topics that have the same words">Look in Help</button></div>
       <div class="dlg-body">
         <h4>Theme</h4>
         <div class="theme-cards" id="themeCards">
@@ -327,6 +346,8 @@
         </label>
         <div class="set-row inline long-cut"><label class="check"><input type="checkbox" id="longCutOn"> Long songs: play only the first</label><input type="number" id="longCutPlay" class="fo-num" min="1" max="600" step="1" value="3"><span>min, when a song is longer than</span><input type="number" id="longCutOver" class="fo-num" min="1" max="600" step="1" value="10"><span>min</span></div>
         <div class="set-note" id="longCutNote"></div>
+        <label class="set-row check"><input type="checkbox" id="trimSilenceSet"> Skip silence at the start and the end of songs</label>
+        <div class="set-note">A song starts at its first sound, and the next one starts when its last sound has ended — the quiet seconds some recordings have at either end are passed over. Songs in your folders only (not YouTube streams, live streams or video files); the Pi measures each file once, before it first plays.</div>
         <label class="set-row check"><input type="checkbox" id="resumeLong" checked> Remember where I stopped in long tracks (10 min or more)</label>
         <label class="set-row check"><input type="checkbox" id="resumeOnBoot"> When the Pi starts, carry on playing if it was playing before</label>
 
@@ -347,6 +368,9 @@
           </select>
         </label>
         <label class="set-row check"><input type="checkbox" id="levelingSet"> Even out loudness (quiet and loud recordings play at a similar level)</label>
+        <div class="set-row inline ann-row"><label class="check"><input type="checkbox" id="annOnSet"> Announcement button — lowers the music to</label>
+          <select id="annLevelSet"><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option></select><span>of its volume</span></div>
+        <div class="set-note">A button beside the volume (and the key <b>A</b>): press it before you speak into the microphone — the music goes down softly and keeps playing; press it again and it comes back up. Schedules, the queue and the timers go on as usual meanwhile. The phone remote has the button too.</div>
 
         <h4>YouTube</h4>
         <div class="set-note">Use the YouTube button above the queue, <span class="mod">Ctrl</span>+V or drag a link from another browser tab — the “Add from YouTube” window opens. Choose <b>Stream</b> or <b>Download</b> (MP3) for each link. Only the sound plays, on the Pi. Right-click a YouTube song → “Save sound” to keep it later.</div>
@@ -390,6 +414,7 @@
         <h4>Scheduler</h4>
         <div class="set-note">Songs that play at set times — every day, today only, on a date or on selected days. The yellow clock above the queue opens the Scheduler too.</div>
         <label class="set-row check"><input type="checkbox" id="setSchedOn"> Scheduler on — schedules play at their times</label>
+        <label class="set-row check"><input type="checkbox" id="schedWarnSet"> Warn me when a schedule I save overlaps another one</label>
         <div class="set-row sched-sum" id="setSchedSum"></div>
         <div class="set-row inline">
           <button id="setSchedAdd" class="primary"><i data-icon="plus"></i> Add a new schedule</button>
@@ -400,6 +425,45 @@
           <div class="t"><div>Scheduled songs on the Pi</div><div class="sub" id="setSchedFolder"></div></div>
         </div>
         <div class="set-note" id="setSchedNote">Songs chosen from the NAS or a pendrive are copied to this folder when a schedule is saved, so they play at their time even when the NAS is off or the pendrive is out. Copies no schedule uses any more are removed by themselves. Files added “from this computer” are uploaded here too.</div>
+
+        <h4>Recording</h4>
+        <div class="set-note">The Recorder is a part of its own: the round red button in the top bar opens it. The Pi records from a microphone, a line input or a mixer plugged into a <b>second USB sound card</b> — never from the sound card the player plays on — whatever the music is doing. The Recorder has only Record, Pause, Stop, the markers and the recording volume. Everything else about a recording is chosen here.</div>
+        <div class="set-row">Record from
+          <select id="recSourceSet" title="The sound inputs of the Pi’s other sound cards (the card the player plays on is left out)"></select>
+          <button id="recSourceRefresh" title="Look for sound inputs again (after plugging a USB sound card in)">Refresh</button>
+        </div>
+        <div class="set-note" id="recSourceSetNote"></div>
+        <label class="set-row">Format
+          <select id="recFormatSet">
+            <option value="mp3">MP3 — small files, plays everywhere</option>
+            <option value="wav">WAV — nothing lost, large files</option>
+            <option value="flac">FLAC — nothing lost, about half of WAV</option>
+          </select>
+        </label>
+        <label class="set-row" id="recKbpsSetRow">MP3 quality
+          <select id="recKbpsSet">
+            <option value="64">64 kbps — speech, smallest</option><option value="96">96 kbps — speech</option><option value="128">128 kbps</option>
+            <option value="192">192 kbps (recommended)</option><option value="256">256 kbps</option><option value="320">320 kbps — best</option>
+          </select>
+        </label>
+        <label class="set-row check"><input type="checkbox" id="recMonoSet"> Mono — one channel (enough for a talk; WAV and FLAC files are half the size)</label>
+        <label class="set-row check"><input type="checkbox" id="recConfirmSet"> Ask before “Stop and save” ends a recording</label>
+        <label class="set-row check"><input type="checkbox" id="recMarkListSet"> Also keep the markers as a list beside the recording (a .csv file: Excel opens it, Adobe Audition imports it)</label>
+        <div class="set-note">Markers: while it records, click <b>Marker</b> in the Recorder (or press M there), or the small marker button beside the red time in the top bar. A WAV or MP3 file keeps its markers inside: Adobe Audition and other editors show them at their places, as Marker 01, Marker 02 … A FLAC file can’t hold them: it gets the list beside it.</div>
+        <div class="set-row inline rec-name-row">File name starts with
+          <input id="recPrefixSet" type="text" maxlength="60" spellcheck="false" autocomplete="off" placeholder="Recording">
+        </div>
+        <div class="set-note" id="recNameNote"></div>
+        <div class="pl-folder">
+          <i data-icon="folder"></i>
+          <div class="t"><div>Recordings are saved in this folder on the Pi</div><div class="sub" id="recFolderSet"></div></div>
+        </div>
+        <div class="set-row inline">
+          <button id="recChooseSet" title="A folder on the Pi, a pendrive or a NAS">Choose folder…</button>
+          <button id="recOpenWin"><i data-icon="rec"></i> Open the Recorder</button>
+        </div>
+        <div class="set-note" id="recSizeSetNote"></div>
+        <div class="set-note">A change made while a recording is running counts from the next recording. The Recorder’s button can be hidden in Show / hide › Top bar (it shows again while a recording runs).</div>
 
         <!-- (BK (Pi) Player: no "TV screen (HDMI)" section here — the TV's modes are on the Home screen; the file box stays for the Start screen's background) -->
         <input type="file" id="tvFiles" accept="image/jpeg,image/png,image/webp,image/bmp,image/gif,.jpg,.jpeg,.png,.webp,.bmp,.gif" multiple hidden>
@@ -477,6 +541,13 @@
         <div id="bkBox" class="bk-box"><div class="sub">Reading…</div></div>
         <input type="file" id="bkFile" accept=".json,application/json" hidden>
 
+        <h4>Operator lock</h4>
+        <div class="set-note">With the lock on, Settings and the Scheduler (and skipping a schedule in “Coming up”) ask for a PIN — on every computer, tablet and phone that opens this player. Everything else stays free: playing, stopping, the queue, the library, playlists, the volume, Between songs, Stop at…, the announcement button and the Recorder (Record, Pause, Stop, markers and its recording volume). For halls where volunteers run the music.</div>
+        <div class="set-row inline lock-row"><span id="lockPinLabel">PIN (4 to 8 digits)</span><input type="password" id="lockPin1" class="pin-in" inputmode="numeric" maxlength="8" autocomplete="new-password" aria-label="PIN"><span>again</span><input type="password" id="lockPin2" class="pin-in" inputmode="numeric" maxlength="8" autocomplete="new-password" aria-label="The PIN again"></div>
+        <div class="set-row inline"><button id="lockSave" class="primary">Turn the lock on</button><button id="lockOff" hidden>Turn the lock off</button></div>
+        <div class="set-note" id="lockNote"></div>
+        <div class="set-note">After the PIN is typed, Settings and the Scheduler stay open on that page until two minutes after you close them — or press the padlock in the top bar to lock at once. Forgotten the PIN? Help › “Operator lock” says how to remove it.</div>
+
         <h4>This Pi</h4>
         <div id="piBox" class="pi-box"><div class="sub">Loading…</div></div>
         <div id="regionBox" class="bk-box region-box"></div>
@@ -503,6 +574,8 @@
             <summary>Play only part of a song; wait after a song; stop after it</summary>
             <p><b>Play only part of it…</b> (right-click a song in the queue; on a touch screen press and hold): type how much of it plays, in minutes and seconds (for example 2 min 30 sec). It plays that much, then fades out. <b>After it:</b> continue the queue, stop, or wait some time and then continue.</p>
             <p><b>Wait after this song…</b>: only the time — when the song has finished there is silence for that long (for example 4 min), then the next song plays. A strip right under the song in the queue shows the wait: <i>Wait 4:00, then the next song · 2:51 PM – 2:55 PM</i>; while the song plays it counts down to the wait (“starts in 0:48”), and during the wait it counts down to the next song, with <b>Play now</b> to end it and <b>Change</b> before it starts. For that song only.</p>
+            <p>The wait can also end at a time of the clock: choose <b>Until a time of day</b> and type the time (for example 07:00). After the song there is silence until then, and the next song plays at that time — whatever the moment the song ended. If the song ends after that time, the next song plays at once. (A time more than 12 hours ahead counts as passed.)</p>
+            <p>Or choose <b>Until the next song’s set time</b>: when a song of the queue has a time of its own (right-click it › <b>Play at a specific time…</b>), the song before it waits in silence until that time, and then it plays — nothing else is played in between, and the queue goes on after it. If no song has a set time to come, the next song plays at once (the choice is greyed while no song has one).</p>
             <p><b>Stop after this song</b>: the music stops after it; the next song is ready — press Play for it.</p>
             <p>All three work on several selected songs at once. The tags beside a song show what is set — <b>✂ 0:30</b>, <b>⌛ 4:00</b>, <b>stop</b> — and a <b>double-click on a tag</b> opens its dialog (it does not start the song). <b>Play the whole song</b> takes a part away again.</p>
             <p><b>Settings › Playback › Long songs:</b> every song longer than a time you set plays only its first minutes. A song’s own choice and a folder’s option come first. Live streams and scheduled songs are never cut.</p>
@@ -552,6 +625,60 @@
             <summary>History — the Play log and the Schedule log</summary>
             <p><b>Queue › ⋯ › History — everything played…</b> (or <b>Scheduler › History</b>) has two tabs. <b>Play log</b> is a line for every song the Pi played — from the queue, folders and schedules — with from–to, how long it played and how it ended (to the end, faded out, another song started, a schedule cut in, stopped), and in between the folder turns, waits, set times and stops. <b>Schedule log</b> is what each schedule did. <b>Find</b> keeps the lines that match. Both are text files on the Pi, one per month, kept for two years; <b>Save as a text file</b> copies what is shown to this computer.</p>
           </details>
+          <details class="help-topic" id="help-stop-at">
+            <summary>Stop the music at a time of day</summary>
+            <p><b>Stop at…</b> (above the heart, at the right of the player) — choose a time of day: whatever plays then fades out and stops, and the queue does not go on. <b>Silent at the time</b> starts the fade before the time, so that at the time itself nothing plays; <b>The fade-out starts at the time</b> plays until the time and fades then. Give the seconds the fade takes, and whether it is for the next time only or every day.</p>
+            <p>Several times can be set — 07:00 every day, 10:00 every day, 22:30 once: press <b>Add this time</b> for each, and the dialog keeps their list (click one to change it, × to take it out, <b>Turn all off</b> for all). While a time is set the button shows the next one in red, with “+2” when two more are set (the last minute it counts down). Songs of the Scheduler still play at their times.</p>
+            <p>The Pi keeps the times and stops the music itself — also when no page is open. Hiding the button (Settings › Show / hide) only hides it on this page; the times stay set until they are taken out of the list.</p>
+          </details>
+          <details class="help-topic" id="help-between">
+            <summary>Between songs — the button beside the volume</summary>
+            <p>Settings › <b>Extra features</b> › <b>Between songs</b>: <i>Play straight on</i>, a few seconds of <i>silence</i>, or a <i>smooth fade</i> (the end of one song fades into the next). While a silence or a smooth fade is set, a small button beside the volume shows it (for example <i>5s</i>): click it to choose another or to turn it off.</p>
+          </details>
+          <details class="help-topic" id="help-fade-before">
+            <summary>Schedules — fade out before the time</summary>
+            <p>In a schedule on the player’s sound card, tick <b>Before its time, fade the playing song out</b> and give the seconds (1 to 300): the playing song then starts to fade that many seconds early, and the scheduled songs start exactly at the time (without it the fade begins at the time, so they start a few seconds after it). Such a schedule shows a small amber fade tag with its seconds — in the Scheduler’s list, under <b>Coming up</b> and on its songs in the queue. If nothing is playing, the songs simply start at the time.</p>
+          </details>
+          <details class="help-topic" id="help-overlap">
+            <summary>Warning when schedules overlap</summary>
+            <p>Off until you turn it on — Settings › <b>Scheduler</b> › <b>Warn me when a schedule I save overlaps another one</b>. When you press Save, the schedule’s times are compared with every other schedule that is on, plays on the same days and uses the same sound card. If one would start while another is still playing, a list is shown and you choose <b>Save anyway</b> or go back. How long a time lasts: until its end time if it has one; else the length of its songs (“about”: some lengths are not known yet and were counted as 4 minutes a song). A schedule on another sound card plays beside the music, so it is not counted as a clash with one on the player’s card.</p>
+          </details>
+          <details class="help-topic" id="help-play-report">
+            <summary>The Play log as a monthly report for Excel</summary>
+            <p>Scheduler › <b>History</b> › <b>Play log</b>: choose a month at the bottom and press <b>Export to Excel…</b>. Two files are downloaded to this computer: <i>BK (Pi) Player - Play log 2026-12.csv</i> — one row for every line of the log (date, song, where it came from, started, ended, how long it played, how it ended) — and <i>… - songs.csv</i> — each song with how many times it played and for how long, most played first. Double-click a file to open it in Excel (or LibreOffice, Google Sheets); names in any language read correctly. The song playing at the moment is written to the log when it ends, so it is in the next export.</p>
+          </details>
+          <details class="help-topic" id="help-announce">
+            <summary>Announcement button — lower the music while you speak</summary>
+            <p>Off until you turn it on — Settings › <b>Extra features</b> › <b>Announcement button</b>, and choose how low the music goes (10% to 50% of its volume). A megaphone button appears beside the volume (and on the phone remote). Press it (or the key <b>A</b>) before you speak: the music goes down in half a second and keeps playing. Press it again: the music comes back up gently. Nothing else changes meanwhile — the queue, schedules, set times and the sleep timer go on as usual; a scheduled song that starts during an announcement is lowered too. The Play log notes when an announcement began and ended. The microphone itself goes through your mixer or amplifier as before.</p>
+          </details>
+          <details class="help-topic" id="help-skip-silence">
+            <summary>Skip silence at the start and end of songs</summary>
+            <p>Off until you turn it on — Settings › <b>Playback</b> › <b>Skip silence at the start and the end of songs</b>. Some recordings have a few quiet seconds before the music or after it; with this on, a song starts at its first sound and counts as ended when only silence is left. For songs in your folders — not YouTube streams, live streams or video files. The Pi measures each file once (the first and last 40 seconds; “silence” is quieter than −50 dB for at least a third of a second), the next song ahead of its turn; the files themselves are never changed. If you move the progress bar into the silence at the end, the song plays to the file’s real end that time.</p>
+          </details>
+          <details class="help-topic" id="help-operator-lock">
+            <summary>Operator lock — a PIN for Settings and the Scheduler</summary>
+            <p>Off until you turn it on — Settings › <b>Operator lock</b>: type a PIN of 4 to 8 digits twice and press <b>Turn the lock on</b>. The PIN is kept on the Pi, so the lock is the same on every computer, tablet and phone that opens this player.</p>
+            <ul>
+              <li><b>Locked:</b> opening Settings (also Help, which is inside Settings), opening the Scheduler and its History, and skipping or changing a schedule in “Coming up”. A phone asks for the PIN when it does something that is locked.</li>
+              <li><b>Free:</b> everything used to play music — Play, Stop, Next, the queue, the library and search, playlists, the volume, Between songs, Stop at…, the Timeline, the announcement button and the Recorder’s Record / Pause / Marker / Stop and its recording volume.</li>
+              <li>A padlock appears in the top bar. After the right PIN, Settings and the Scheduler stay open on that page until two minutes after you close them; click the padlock to lock at once. Five wrong tries: 30 seconds of waiting.</li>
+              <li><b>Change the PIN</b> and <b>Turn the lock off</b> are in the same place.</li>
+            </ul>
+            <p><b>Forgotten the PIN?</b> It is removed on the Pi with: <b>bk-player unlock</b> (the same as for the “What this Pi does” PIN). The lock keeps changes from being made by mistake; it is not a safe.</p>
+          </details>
+          <details class="help-topic" id="help-recorder">
+            <summary>Recorder — record a class, a talk or a programme on the Pi</summary>
+            <p>The Recorder has nothing to do with playing: the Pi records while the music plays, while it is stopped, or while a schedule runs. It records from <b>a second sound card’s input</b> — a USB sound card with a microphone or line input, or a USB mixer — <b>never from the sound card the player plays on</b> (that card is not offered; a Raspberry Pi has no sound input of its own). Click the round red button in the top bar, beside the clock.</p>
+            <ul>
+              <li><b>Record</b> starts, <b>Pause</b> / <b>Resume</b> leaves a part out, <b>Stop and save</b> finishes the file — it asks first (Settings › Recording turns the question off); it goes on recording until you answer. <b>Download</b> then copies the saved file to this computer.</li>
+              <li>The two bars (L, R) show how loud the sound comes in, before and during a recording. Green and yellow are good; red at the right end is too loud and will sound distorted. <b>Recording volume</b>: 100% is the sound as it comes in; lower it when the bars reach red, raise it (up to 200%) for a quiet input. Double-click the slider for 100%.</li>
+              <li>While it records, the top bar shows a red time. The Recorder window can be closed — even this page: the recording goes on, on the Pi. Click the red time to open it again. While it is paused, the time flashes yellow.</li>
+              <li><b>Marker</b> (or the key M in the Recorder window, or the small marker button beside the red time) notes this moment of the recording: Marker 01, Marker 02 … A WAV or MP3 file keeps its markers inside, so Adobe Audition and other editors show them at their places; a FLAC file gets a list beside it.</li>
+              <li><b>Stop at…</b> lets a running recording stop by itself: after a length of time from now, or at a time of day. In its last 30 minutes the time left flashes beside the Recorder’s time and in the top bar. At its time the recording is saved without asking.</li>
+              <li>Recording by itself: Scheduler › <b>Add recording schedule</b> — a name, the file’s name (automatic, or a name of your own — the date and the time follow either), one or more start times, each with its stop (after a number of minutes, at a time of the clock, or by hand), and the days. If a recording is already running at that time, it goes on and gets a marker.</li>
+            </ul>
+            <p>Settings › <b>Recording</b>: <b>Record from</b> (the inputs of the Pi’s other sound cards — none listed: plug in a second USB sound card with a microphone or line input and press Refresh), <b>Format</b> — MP3 (64 to 320 kbps), WAV (nothing lost, about 690 MB an hour) or FLAC (about half of WAV), <b>Mono</b>, <b>File name starts with</b> (the date and time are added: <i>Murli class 2026-12-09 06-30-00.mp3</i>) and the folder on the Pi (at first <i>Recordings</i> in the music folder, so recordings show in the library). A recording needs at least 200 MB free.</p>
+          </details>
         </div>
 
         <h4>Keyboard shortcuts</h4>
@@ -560,7 +687,8 @@
           <tr><td>← / →</td><td>Seek 5 seconds</td></tr>
           <tr><td><span class="mod">Ctrl</span> + ← / →</td><td>Previous / next song</td></tr>
           <tr><td>↑ / ↓</td><td>Volume</td></tr>
-          <tr><td>M</td><td>Mute</td></tr>
+          <tr><td>M</td><td>Mute (in the Recorder window: a marker)</td></tr>
+          <tr><td>A</td><td>Announcement: lower the music / bring it back (when the Announcement button is on)</td></tr>
           <tr><td><span class="mod">Ctrl</span> + B</td><td>Hide / show the library panel</td></tr>
           <tr><td>L</td><td>Loop: off → all → one</td></tr>
           <tr><td>S</td><td>Shuffle</td></tr>
@@ -724,11 +852,86 @@
         </div>
         <div id="tmWaitBox">
           <div class="tm-h" id="tmWaitH">How long to wait after it</div>
-          <div class="tm-line"><span>Wait</span><input type="number" class="fo-num tm-n" id="tmWaitM" min="0" max="600" step="1" title="Minutes"><span class="sub">min</span><input type="number" class="fo-num tm-n" id="tmWaitS" min="0" max="59" step="1" title="Seconds"><span class="sub">sec, then the next song plays</span></div>
+          <span class="seg se-seg" id="tmWtKind"><button type="button" data-v="for">For a length of time</button><button type="button" data-v="until">Until a time of day</button><button type="button" data-v="next" title="Until the time the next song is set to play at (right-click a song › Play at a specific time…)">Until the next song’s set time</button></span>
+          <div class="tm-line" id="tmWaitUntilLine" hidden><span>Wait until</span><input type="time" id="tmWaitUntil" class="at-time" step="60" aria-label="The time of day the next song plays at"><span class="sub" id="tmWaitUntilIn"></span></div>
+          <div class="tm-line" id="tmWaitForLine"><span>Wait</span><input type="number" class="fo-num tm-n" id="tmWaitM" min="0" max="600" step="1" title="Minutes"><span class="sub">min</span><input type="number" class="fo-num tm-n" id="tmWaitS" min="0" max="59" step="1" title="Seconds"><span class="sub">sec, then the next song plays</span></div>
           <div class="set-note" id="tmWaitNote"></div>
         </div>
         <div class="set-note" id="tmOnly">Only this song in the queue — kept when the queue is saved as a playlist.</div>
         <div class="yt-actions"><button id="tmCancel">Cancel</button><button id="tmSave" class="primary">Save</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- the music stops at a time of day (the button above the heart) — the Pi keeps the times and stops the music itself -->
+  <div class="modal" id="stopAtModal" hidden>
+    <div class="dialog fo-dialog tm-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Stop the music at a time</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div class="sa-list" id="saList" hidden></div>
+        <div class="tm-h sa-form-h"><span id="saFormH">Set a time</span><button type="button" class="text-btn" id="saNew" hidden title="Leave this one as it is, and add a new time instead"><i data-icon="plus"></i><span>Add a new time instead</span></button></div>
+        <div class="tm-line"><span>Stop at</span><input type="time" id="saTime" class="at-time" step="60" aria-label="The time of day the music stops at"><span class="sub" id="saIn"></span></div>
+        <div class="tm-h">How it stops</div>
+        <span class="seg se-seg" id="saKind"><button type="button" data-v="end" title="The fade-out starts before the time: at the time itself nothing plays any more">Silent at the time</button><button type="button" data-v="start" title="The music plays until the time, then fades out">The fade-out starts at the time</button></span>
+        <div class="tm-line"><span>Fade out over</span><input type="number" class="fo-num tm-n" id="saFade" min="1" max="300" step="1" value="10" title="How long the fade-out takes (1 to 300 seconds)" aria-label="Seconds the fade-out takes"><span class="sub">sec</span></div>
+        <div class="tm-h">On</div>
+        <span class="seg se-seg" id="saRepeat"><button type="button" data-v="once">The next time only</button><button type="button" data-v="daily">Every day</button></span>
+        <div class="set-note" id="saNote"></div>
+        <div class="yt-actions"><button id="saOff" class="reset-btn" hidden><i data-icon="undo"></i><span id="saOffTxt">Turn it off</span></button><button id="saCancel">Close</button><button id="saSave" class="primary">Set</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- operator lock: the PIN is asked (checked on the Pi) -->
+  <div class="modal" id="pinModal" hidden>
+    <div class="dialog fo-dialog tm-dialog pin-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Operator lock</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div class="set-note" id="pinWhat">Settings and the Scheduler are locked. Type the PIN to open them.</div>
+        <div class="tm-line"><input type="password" id="pinIn" class="pin-in" inputmode="numeric" maxlength="8" autocomplete="off" aria-label="PIN"></div>
+        <div class="set-note warn" id="pinNote" hidden></div>
+        <div class="yt-actions"><span style="flex:1"></span><button id="pinCancel">Cancel</button><button id="pinOk" class="primary">Unlock</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- the Recorder: a window you can move (it keeps going while you use the page; the recording itself runs on the Pi) -->
+  <div class="modal floating" id="recModal" hidden>
+    <div class="dialog rec-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Recorder<span class="drag-hint">drag to move</span></span><button class="icon-btn" data-close title="Close (a recording goes on — the red time in the top bar shows it)"><i data-icon="x"></i></button></div>
+      <div class="dlg-body rec-window">
+        <div class="rec-box" id="recBox">
+          <div class="rec-top"><span class="rec-dot" id="recDot"></span><span class="rec-time" id="recTime">00:00:00</span><span class="rec-count" id="recCount" hidden><i data-icon="stop"></i><b id="recCountT"></b></span></div>
+          <div class="rec-status" id="recStatus">Ready</div>
+          <div class="rec-meters" title="How loud the sound comes in. Green and yellow are good; red at the right end is too loud (it will sound distorted) — turn the recording volume down.">
+            <div class="rec-m"><span>L</span><div class="rec-bar"><i id="recL"></i><b id="recLp"></b></div></div>
+            <div class="rec-m"><span>R</span><div class="rec-bar"><i id="recR"></i><b id="recRp"></b></div></div>
+          </div>
+          <div class="rec-btns">
+            <button id="recGo" class="rec-go"><i data-icon="rec"></i><span>Record</span></button>
+            <button id="recPauseBtn" disabled><i data-icon="pause"></i><span>Pause</span></button>
+            <button id="recMarkW" class="mark" disabled title="Place a marker at this moment of the recording (key M). Markers show at their places when the recording is opened in Adobe Audition or another editor."><i data-icon="marker"></i><span>Marker</span></button>
+            <button id="recTmBtn" class="tm" disabled title="Let the recording stop by itself: after a length of time, or at a time of day"><i data-icon="timer"></i><span>Stop at…</span></button>
+            <button id="recStopBtn" disabled><i data-icon="stop"></i><span>Stop and save</span></button>
+          </div>
+          <div class="rec-marks" id="recMarks" hidden></div>
+          <div class="rec-vol"><span>Recording volume</span><input type="range" id="recGain" class="range" min="0" max="200" step="1" value="100" aria-label="Recording volume" title="Double-click: back to 100 %"><b id="recGainNum">100%</b></div>
+          <div class="rec-sum"><div class="t" id="recSum"></div><button id="recSet" title="What is recorded from, the format and the folder: Settings › Recording"><i data-icon="gear"></i><span>Settings</span></button></div>
+          <div class="rec-last" id="recLast" hidden></div>
+        </div>
+        <div class="rec-ask" id="recAsk" hidden><div class="rec-ask-box" role="alertdialog" aria-label="Stop the recording?">
+          <div class="t">Stop the recording and save it?</div>
+          <div class="sub" id="recAskSub"></div>
+          <div class="rec-ask-btns"><button id="recAskNo">Keep recording</button><button id="recAskYes" class="rec-go"><i data-icon="stop"></i><span>Stop and save</span></button></div>
+        </div></div>
+        <div class="rec-ask" id="recTm" hidden><div class="rec-ask-box" role="dialog" aria-label="Stop the recording by itself">
+          <div class="t">Stop the recording by itself</div>
+          <span class="seg" id="recTmKind"><button type="button" data-v="len">After a length of time</button><button type="button" data-v="at">At a time of day</button></span>
+          <div class="rec-tm-line" id="recTmLenLine"><input type="number" id="recTmH" min="0" max="23" step="1" value="1" aria-label="Hours"><span>h</span><input type="number" id="recTmM" min="0" max="59" step="1" value="0" aria-label="Minutes"><span>min from now</span></div>
+          <div class="rec-tm-line" id="recTmAtLine" hidden><input type="time" id="recTmAt" step="60" aria-label="Time of day"></div>
+          <div class="sub" id="recTmNote"></div>
+          <div class="rec-ask-btns"><button id="recTmOff" class="off" hidden><i data-icon="undo"></i><span>Turn it off</span></button><button id="recTmNo">Cancel</button><button id="recTmYes" class="rec-go"><i data-icon="timer"></i><span>Set</span></button></div>
+        </div></div>
       </div>
     </div>
   </div>
@@ -771,8 +974,13 @@
         <div id="schedListView">
           <div class="sched-now" id="schedNowBox" hidden></div>
           <div class="sched-list" id="schedList"></div>
+          <div id="recSchedBox" hidden>
+            <h4 class="rs-h">Recording <span class="sub">— the Recorder starts and stops by itself at these times</span></h4>
+            <div class="sched-list" id="recSchedList"></div>
+          </div>
           <div class="sched-foot">
             <button id="schedAddBtn" class="primary"><i data-icon="plus"></i><span>Add schedule</span></button>
+            <button id="recSchedAddBtn" title="Record at set times: the Recorder starts by itself, and stops after a number of minutes or at a time"><i data-icon="rec"></i><span>Add recording schedule</span></button>
             <button id="schedLogBtn" title="Everything the player played, and what each schedule did (the Play log and the Schedule log)"><i data-icon="list"></i><span>History</span></button>
             <span class="spacer"></span><span class="sub" id="schedClock"></span>
           </div>
@@ -788,7 +996,34 @@
           <div class="set-note sched-log-note" id="schedLogNotePlay">♪ a song played: from–to, how long, and how it ended (to the end, ✂ faded out, another song started, stopped) · ⤼ not played · 📁 a folder’s turn · ⌛ a wait · ⏰ a set time · ■ the music stopped. The time in front is when it was written (when the song ended).</div>
           <div class="set-note sched-log-note" id="schedLogNoteSched" hidden>▶ a schedule started · ♪ a song played (from–to) · ⤼ skipped / not played (and why) · ■ how it ended · · Coming up changes.</div>
           <pre class="sched-log" id="schedLogText"></pre>
-          <div class="sched-foot"><button id="schedLogSave"><i data-icon="download"></i><span>Save as a text file</span></button><span class="spacer"></span><span class="sub" id="schedLogInfo"></span></div>
+          <div class="sched-foot"><button id="schedLogSave"><i data-icon="download"></i><span>Save as a text file</span></button><span class="play-export" id="playExport" hidden><select id="playExportMonth" title="The month to export" aria-label="The month to export"></select><button id="playExportBtn" title="Save that month of the Play log as a table (CSV) that opens in Excel — with a second file of each song’s total"><i data-icon="save"></i><span>Export to Excel…</span></button></span><span class="spacer"></span><span class="sub" id="schedLogInfo"></span></div>
+        </div>
+        <!-- one recording schedule (the Pi starts and stops the Recorder by itself) -->
+        <div id="recSchedEditView" hidden>
+          <label class="set-row">Name <input id="rsName" type="text" maxlength="60" placeholder="For example: Murli class" autocomplete="off"></label>
+          <div class="set-note">The name it has in the Scheduler’s list. What it records from, the format and the folder are in Settings › Recording.</div>
+          <h4>File name</h4>
+          <span class="seg se-seg" id="rsFile"><button type="button" data-f="auto" title="The usual name of a recording (Settings › Recording), with the date and the time">Automatic, with date and time</button><button type="button" data-f="name" title="A name you type here, with the date and the time">My own name, with date and time</button></span>
+          <label class="set-row" id="rsFileNameRow" hidden>Starts with <input id="rsFileName" type="text" maxlength="60" placeholder="For example: Murli class" autocomplete="off" spellcheck="false"></label>
+          <div class="set-note" id="rsFileNote"></div>
+          <h4>Times</h4>
+          <div class="se-times" id="rsTimes"></div>
+          <div class="set-row inline se-time-row rs-time-row">
+            <label class="se-until">Start <input id="rsTime" type="time" value="07:00" step="60"></label>
+            <span class="seg se-seg" id="rsStop"><button type="button" data-s="minutes">Stop after</button><button type="button" data-s="time">Stop at</button><button type="button" data-s="manual" title="It records until you press Stop and save">I stop it myself</button></span>
+            <label class="se-until" id="rsMinBox"><input id="rsMinutes" type="number" min="1" max="1440" step="1" value="60" title="How many minutes it records (1 to 1440)"> minutes</label>
+            <label class="se-until" id="rsUntilBox" hidden><input id="rsUntil" type="time" step="60" title="The time the recording stops and is saved"></label>
+            <button id="rsTimeAdd">Add this time</button>
+          </div>
+          <div class="set-note" id="rsTimeNote">Each time has its own stop: after a number of minutes, at a time of the clock, or not by itself. Add as many times as you need.</div>
+          <h4>Record on</h4>
+          <span class="seg se-seg" id="rsRepeat"><button type="button" data-r="daily">Every day</button><button type="button" data-r="today">Today only</button><button type="button" data-r="date">A date</button><button type="button" data-r="days">Selected days</button></span>
+          <div class="set-row" id="rsDateRow" hidden><input id="rsDate" type="date"></div>
+          <div class="se-days" id="rsDays" hidden><button type="button" data-d="1">Mon</button><button type="button" data-d="2">Tue</button><button type="button" data-d="3">Wed</button><button type="button" data-d="4">Thu</button><button type="button" data-d="5">Fri</button><button type="button" data-d="6">Sat</button><button type="button" data-d="0">Sun</button></div>
+          <label class="set-row check"><input type="checkbox" id="rsEnabled" checked> This recording schedule is on</label>
+          <div class="set-note">If a recording is already running when its time comes, that recording goes on: a marker with this schedule’s name is placed in it, and it is not stopped by the schedule. The Pi records by itself — no page needs to be open; “Scheduler on” (at the top) turns recording schedules off too.</div>
+          <div class="set-note warn" id="rsProblem" hidden></div>
+          <div class="yt-actions"><button id="rsCancel">Cancel</button><button id="rsSave" class="primary">Save</button></div>
         </div>
         <!-- one schedule -->
         <div id="schedEditView" hidden>
@@ -821,6 +1056,9 @@
           <label class="set-row"><select id="seCard"></select></label>
           <div class="set-note" id="seCardNote"></div>
           <label class="set-row" id="seVolRow">Volume <input type="range" id="seVol" class="range vol" min="0" max="100" value="80"><span id="seVolNum" class="sub">80</span></label>
+          <div id="sePreBox">
+            <label class="set-row check se-pre"><input type="checkbox" id="sePreOn"> <span>Before its time, fade the playing song out — starting</span> <input type="number" id="sePreSecs" min="1" max="300" step="1" value="10" disabled title="How many seconds before the time the playing song starts to fade out (1 to 300)" aria-label="Seconds before the time"> <span>seconds before (the scheduled songs then start exactly at the time)</span></label>
+          </div>
           <div id="seAfterBox">
             <h4>After the scheduled songs</h4>
             <span class="seg se-seg" id="seAfter"><button data-a="resume">Go back to the interrupted song</button><button data-a="next">Next song in the queue</button><button data-a="stop">Stop</button></span>

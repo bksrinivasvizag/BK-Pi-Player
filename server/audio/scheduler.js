@@ -29,6 +29,8 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const firstTime = (it) => [...(it.times || [])].sort()[0] || '99:99';
+// “fade the playing song out … s before the time” (0: off; on the player's card only — elsewhere nothing to fade)
+const preOf = (it) => Math.max(0, Math.min(300, Math.round(+(it && it.fadeBefore) || 0)));
 const byTime = (a, b) => firstTime(a).localeCompare(firstTime(b)) || String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true });
 const songName = (p) => String(p || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
 const slen = (secs) => { secs = Math.max(0, Math.round(+secs || 0)); const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), x = secs % 60; return h ? `${h}:${pad(m)}:${pad(x)}` : `${m}:${pad(x)}`; };
@@ -101,6 +103,7 @@ class Scheduler {
           const songs = list.filter(x => !x.skipped).map(x => x.name);
           out.push({ id: it.id, key: `${it.id} ${when}`, name: it.name || '', time: t, ...(end ? { until: hm(end) } : {}), date: ymd(at), at: at.getTime(), mins: Math.max(0, Math.ceil((at - now) / 60000)),
             songs: songs.slice(0, 20), count: songs.length, list: list.slice(0, 200), main, card: main ? '' : (this.player.deviceLabel(it.card) || 'another sound card'), after: it.after || 'resume',
+            ...(main && preOf(it) ? { pre: preOf(it) } : {}),
             ...(list.length && !songs.length ? { allSkipped: true } : {}), ...(skips.includes(when) ? { skipped: true } : {}) });
         }
       }
@@ -141,7 +144,9 @@ class Scheduler {
         const late = now - due;
         // with an end time: still played late, until the end (a Pi switched on during a live stream's time)
         const end = this.endOf(it, t, now);
-        if (late < 0 || late > (end ? Math.max(GRACE_MS, end - due - 30000) : GRACE_MS)) continue;
+        // “fade out … s before the time”: it comes that much early (and a tick more) — the player starts its songs at the time
+        const pre = preOf(it), early = pre ? pre * 1000 + this.tickMs + 1000 : 0;
+        if (late < -early || late > (end ? Math.max(GRACE_MS, end - due - 30000) : GRACE_MS)) continue;
         const key = `${ymd(now)} ${t}`;
         if ((it.fired || []).includes(key)) continue;
         if ((it.skips || []).includes(key)) {          // skipped ("Coming up" › Skip): nothing plays
@@ -154,13 +159,16 @@ class Scheduler {
         }
         this.markFired(it.id, key);
         this.log(`scheduler: “${it.name || 'schedule'}” due at ${t}${end ? ` until ${hm(end)}` : ''}${late > GRACE_MS ? ` (${Math.round(late / 60000)} min late)` : ''}`);
-        Promise.resolve(this.fire(it, t, end ? end - now : 0, (it.songSkips || {})[key] || [])).catch((e) => this.log(`scheduler: ${e.message}`));
+        // (the time as the player's clock has it: the scheduler's clock may be another one in tests)
+        const extra = late < 0 ? { startAt: Date.now() - late, pre } : {};
+        Promise.resolve(this.fire(it, t, end ? end - now : 0, (it.songSkips || {})[key] || [], false, extra)).catch((e) => this.log(`scheduler: ${e.message}`));
       }
     }
   }
   // the player plays it. endIn (ms): the scheduled songs stop then. off: the songs skipped at this time ("Coming up" ›
   // its songs › Skip) — they are left out
-  fire(it, label, endIn = 0, off = [], byHand = false) {
+  // extra: { startAt, pre } — it came early to fade the music out before its time (fadeBefore)
+  fire(it, label, endIn = 0, off = [], byHand = false, extra = {}) {
     const skip = new Set(off);
     const list = (it.songs || []).filter(s => !skip.has(s.path));
     const nm = it.name || 'Schedule';
@@ -173,7 +181,7 @@ class Scheduler {
       return { ok: true, msg: 'Every song was skipped — nothing played' };
     }
     this.hist(lines);
-    return this.player.schedulePlay(skip.size ? { ...it, songs: list } : it, label, { endIn });
+    return this.player.schedulePlay(skip.size ? { ...it, songs: list } : it, label, { endIn, ...extra });
   }
   cardWords(it) { return it.card && !(this.player.isMainCard ? this.player.isMainCard(it.card) : it.card === 'main') ? ' · on another sound card' : ''; }
   // ---- what the player says really happened (the schedule log) ----
@@ -415,6 +423,7 @@ class Scheduler {
     const card = String(x.card || 'main').slice(0, 200);
     const after = ['resume', 'next', 'stop'].includes(x.after) ? x.after : 'resume';
     const volume = Math.max(0, Math.min(100, Math.round(+x.volume >= 0 ? +x.volume : 80)));
+    const fadeBefore = preOf(x);          // (seconds; 0: the usual short fade at the time)
     // end times, one for a start time (optional): never the same as its start
     const ends = {};
     for (const [t, e] of Object.entries(x.ends && typeof x.ends === 'object' ? x.ends : {})) {
@@ -425,7 +434,45 @@ class Scheduler {
     }
     // a channel's live page plays as long as it is live: it needs an end time
     if (songs.some(s => YT_LIVE_PAGE.test(s.path)) && times.some(t => !ends[t])) return { error: 'A YouTube live needs an end time for every start time (“until”)' };
-    return { item: { name, songs, times, ...(Object.keys(ends).length ? { ends } : {}), repeat, date, days, card, after, volume, enabled: x.enabled !== false } };
+    return { item: { name, songs, times, ...(Object.keys(ends).length ? { ends } : {}), repeat, date, days, card, after, volume, ...(fadeBefore ? { fadeBefore } : {}), enabled: x.enabled !== false } };
+  }
+  // ---- the overlap warning (Settings › Scheduler: “Warn when a schedule overlaps another”) ----
+  // the times of `item` that run into another schedule's (or one of its own) on the same days and the same sound card
+  // (another card never clashes with the player's card: they play side by side). How long a time lasts: until its end
+  // time — else the length of its songs (4 minutes for a song not measured yet: then the end is “about”).
+  // → [{ id, name (the other schedule), time, end, about, otherTime, otherEnd, otherAbout, own, text }]
+  overlaps(item, others = this.items()) {
+    const mins = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+    const hmOfMin = (m) => { m = ((Math.round(m) % 1440) + 1440) % 1440; return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; };
+    const lenOf = (it, t) => {
+      const e = it.ends && it.ends[t];
+      if (e) { let d = mins(e) - mins(t); if (d <= 0) d += 1440; return { m: d, sure: true }; }
+      let secs = 0, sure = true;
+      for (const x of it.songs || []) { const d = this.songSecs(x); if (d > 0) secs += d; else { secs += 240; sure = false; } }
+      return { m: Math.max(1, secs / 60), sure };
+    };
+    const days = (it) => it.repeat === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : it.repeat === 'days' ? (it.days || []) : it.repeat === 'date' && DATE_RE.test(it.date || '') ? [new Date(it.date + 'T12:00:00').getDay()] : [];
+    const sameDay = (a, b) => (a.repeat === 'date' && b.repeat === 'date' ? a.date === b.date : days(a).some(d => days(b).includes(d)));
+    const cardKey = (c) => (this.player.isMainCard ? this.player.isMainCard(c) : !c || c === 'main') ? 'main' : String(c);
+    const span = (it, t) => { const l = lenOf(it, t), a = mins(t); return { a, b: a + l.m, end: hmOfMin(a + l.m), about: !l.sure, txt: `${t}–${l.sure ? '' : 'about '}${hmOfMin(a + l.m)}` }; };
+    const title = (it) => it.name || (it.songs && it.songs[0] && (it.songs[0].name || songName(it.songs[0].path))) || 'a schedule';
+    const out = [];
+    const add = (o, t, u, x, y, own) => out.push({ id: o.id || '', name: title(o), time: t, end: x.end, about: x.about, otherTime: u, otherEnd: y.end, otherAbout: y.about, own,
+      text: own ? `${x.txt} runs into its own time ${y.txt}` : `${x.txt} runs into “${title(o)}” (${y.txt})` });
+    for (const o of others) {
+      if (!o || (item.id && o.id === item.id) || o.enabled === false || o.done) continue;
+      if (cardKey(o.card) !== cardKey(item.card) || !sameDay(item, o)) continue;
+      for (const t of item.times || []) for (const u of o.times || []) {
+        const x = span(item, t), y = span(o, u);
+        if (x.a < y.b && y.a < x.b) add(o, t, u, x, y, false);
+      }
+    }
+    const own = [...(item.times || [])].sort();
+    for (let i = 0; i < own.length; i++) for (let j = i + 1; j < own.length; j++) {
+      const x = span(item, own[i]), y = span(item, own[j]);
+      if (x.a < y.b && y.a < x.b) add(item, own[i], own[j], x, y, true);
+    }
+    return out;
   }
   upsert(x) {
     const c = this.check(x || {});

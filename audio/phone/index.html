@@ -61,6 +61,13 @@
         <input type="range" id="vol" min="0" max="100" value="80" aria-label="Volume">
         <span id="volNum" class="volnum"></span>
       </div>
+      <!-- the announcement button (when it is on in the full page's Settings), the next "Stop at" time, the recording on the Pi -->
+      <div class="extras" id="extras" hidden>
+        <button id="annBtn" class="chip ann-chip" hidden aria-pressed="false" title="Announcement: lower the music while you speak — tap again to bring it back" aria-label="Announcement"><span class="lbl">Announcement</span></button>
+        <span id="stopAtChip" class="stopat-chip" hidden></span>
+      </div>
+      <div class="rec-now" id="recNow" hidden><span class="rec-dot" id="recDot"></span><span class="rec-t" id="recT">0:00</span><span class="rec-left" id="recLeft" hidden></span><span class="grow"></span>
+        <button class="btn small rec-mark" id="recMark" title="Place a marker at this moment of the recording">Marker</button><button class="btn small danger" id="recStop" title="Stop the recording and save it">Stop</button></div>
       <label class="field inline opt-speed"><span>Speed</span><select id="speed"></select></label>
       <div class="next opt-next" id="next"></div>
       <button class="cue-mini opt-cueMini" id="cueMini" hidden><span class="i-cue"></span><span id="cueMiniName"></span><span class="cue-mini-t" id="cueMiniT"></span></button>

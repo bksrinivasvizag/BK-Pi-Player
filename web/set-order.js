@@ -9,6 +9,8 @@
 
    The page calls  SetOrder.init({ modal, ask, bar?, scope?, onChange? })  once its sections exist,  SetOrder.reveal(section?)  and
    SetOrder.load()  when Settings opens and  SetOrder.apply()  whenever the sections it hides change.
+   SetOrder.find(true / false): a setting is being looked for (the audio page's "Find a setting…") — every section may show meanwhile,
+   in the order it has now; false puts back what the screen shows.
      modal     selector of the Settings window (its .dlg-body holds the .set-sec sections)
      ask       function (name, args) → the answer of /api/q/<name> (quiet: no error toast)
      bar       selector of an existing bar element for the notes, which goes last in the window (without it the bar is made here)
@@ -17,7 +19,7 @@
 (function () {
   'use strict';
   if (window.SetOrder) return;
-  var o = null, custom = [], pageOrder = [], dragging = false, dragEnd = 0, bar = null, body = null, showAll = false;
+  var o = null, custom = [], pageOrder = [], dragging = false, dragEnd = 0, bar = null, body = null, showAll = false, finding = false;
 
   var GRIP = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>';
   var CSS =
@@ -94,14 +96,14 @@
   function apply() {
     if (!o) return;
     discover(); handles();
-    var sc = scope(), flt = !!sc && !showAll;
+    var sc = scope(), flt = !!sc && !showAll && !finding;     // (while a setting is looked for: none is hidden here)
     secs().forEach(function (s) {          // (the sections this screen does not need are hidden — they keep their place in the order)
       var off = flt && sc.names.indexOf(s.dataset.sec) < 0;
       s.classList.toggle('ctx-off', off);
       if (off && s.classList.contains('open')) { s.classList.remove('open'); var h = s.querySelector('.set-sec-head'); if (h) h.setAttribute('aria-expanded', 'false'); }
     });
     if (!dragging) {                       // (not while a section is being dragged: the pointer is moving it)
-      var want = custom.length ? full().filter(function (n) { return pageOrder.indexOf(n) >= 0; }) : (flt ? sc.names : pageOrder);
+      var want = custom.length ? full().filter(function (n) { return pageOrder.indexOf(n) >= 0; }) : (sc && !showAll ? sc.names : pageOrder);
       var map = {}; secs().forEach(function (s) { map[s.dataset.sec] = s; });
       var list = want.concat(pageOrder.filter(function (n) { return want.indexOf(n) < 0; })).map(function (n) { return map[n]; }).filter(Boolean);
       var cur = secs();
@@ -116,6 +118,7 @@
     }, function () {});
   }
   function reset() { custom = []; send('settingsOrderSet', { order: [] }); apply(); }
+  function find(on) { on = !!on; if (on === finding) return; finding = on; apply(); }
   // Settings was opened (for this section, when one was asked for): only what the screen needs — a section asked for by name is always there
   function reveal(section) {
     var sc = scope();
@@ -181,5 +184,5 @@
     apply();
   }
 
-  window.SetOrder = { init: init, load: load, apply: apply, reset: reset, reveal: reveal, all: function () { return showAll; }, arranged: function () { return custom.length > 0; }, dragging: function () { return dragging; } };
+  window.SetOrder = { init: init, load: load, apply: apply, reset: reset, reveal: reveal, find: find, all: function () { return showAll; }, arranged: function () { return custom.length > 0; }, dragging: function () { return dragging; } };
 })();

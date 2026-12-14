@@ -450,6 +450,7 @@ body.resizing-col { cursor: col-resize; } body.resizing-row { cursor: row-resize
 #app.hide-sub .row .t .sub,
 #app.hide-fmt .fmt,
 #app.hide-dur .q .dur,
+#app.hide-resDur .res .dur,
 #app.hide-acts .row .acts,
 /* pre-listen turned off (Settings › Sound output): every part of it goes */
 body.cue-off [data-act="cue"], body.cue-off #cueRow, body.cue-off .cue-only { display: none !important; }
@@ -1585,3 +1586,256 @@ details.bk-list[open] > summary::after { content: "Hide \25B4"; background: var(
   .tb-clock { font-size: calc(12.5px * var(--fs)); padding: 2px 6px; letter-spacing: 0; }
   .tb-clock-box { margin-right: 2px; }
 }
+
+/* =====================================================================================================
+   1.3.0 — the desktop's new parts on the Pi page: the operator lock, Stop at a time, the announcement and
+   Between songs buttons, the reset entries of the menus, schedules that fade out before their time, the
+   Play log for Excel, recording schedules and the Recorder (its button in the top bar and its window)
+   ===================================================================================================== */
+/* every new button can be hidden in Settings › Show / hide (the Recorder's own button shows while it records) */
+#app.hide-stopAtBtn #stopAtBtn, #app.hide-transBtn #transBtn, #app.hide-annBtn #annBtn,
+#app.hide-recBtn #recBtn:not(.rec-on), #app.hide-recMarkBtn #recMarkBtn { display: none !important; }
+#tmPfKind, #tmWtKind { margin-bottom: 8px; }
+#tmWtKind button:disabled { opacity: .38; cursor: default; }
+#tmWtKind[hidden] { display: none !important; }
+
+/* menus: the entries that take a setting off again ("No wait after it", "Play the whole song"…) */
+.ctx button.reset { color: #ffa94d; font-weight: 600; background: rgba(255, 169, 77, .1); }
+.ctx button.reset i { color: #ffa94d; }
+.ctx button.reset:hover:not(:disabled) { background: rgba(255, 169, 77, .22); }
+.theme-serene .ctx button.reset, .theme-serene .ctx button.reset i { color: #b45309; }
+/* a button in a dialog with an icon and words: the icon level with the words, a small gap between them */
+.dlg-body button:where(:not(.icon-btn):not([data-theme]):not([hidden]):has(> i[data-icon])) { display: inline-flex; align-items: center; gap: 6px; }
+.dlg-body button:where(:not(.icon-btn):not([data-theme]):has(> i[data-icon])) > i[data-icon] { width: 15px; height: 15px; vertical-align: 0; }
+
+/* ---- the operator lock: the padlock, the PIN boxes ---- */
+#lockBtn[hidden], #annBtn[hidden], #lockOff[hidden], .play-export[hidden] { display: none !important; }
+#lockBtn { color: #f5c400; }
+#lockBtn.lock-open { color: var(--muted); }
+.pin-in { width: 120px; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); outline: none; font: inherit; letter-spacing: 3px; text-align: center; }
+.pin-in:focus { border-color: var(--accent); }
+.pin-dialog .pin-in { width: 170px; font-size: calc(18px * var(--fs)); }
+.pin-dialog { width: min(400px, 92vw); }
+.pin-dialog .tm-line { margin: 10px 0 4px; }
+.lock-row, .ann-row { gap: 8px; align-items: center; }
+.ann-row select { flex: none !important; }
+
+/* ---- the announcement button (lit while the music is lowered) ---- */
+#annBtn.on { color: #ff8a3d !important; background: rgba(255, 138, 61, .2); box-shadow: 0 0 0 1px rgba(255, 138, 61, .55); }
+.theme-serene #annBtn.on { color: #b54a00 !important; }
+
+/* ---- "Between songs" on the player (only while a silence or a smooth fade is set) ---- */
+.trans-btn { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 7px 0 6px; border-radius: 999px; color: #4dd0e1; background: rgba(77, 208, 225, .14); box-shadow: 0 0 0 1px rgba(77, 208, 225, .5); font: 600 calc(11.5px * var(--fs)) var(--mono, ui-monospace, Consolas, monospace); white-space: nowrap; cursor: pointer; flex: none; }
+.trans-btn i { width: 15px; height: 15px; display: inline-flex; }
+.trans-btn i svg { width: 100%; height: 100%; }
+.trans-btn:hover { background: rgba(77, 208, 225, .26); }
+.trans-btn.gap { color: #b197fc; background: rgba(177, 151, 252, .14); box-shadow: 0 0 0 1px rgba(177, 151, 252, .5); }
+.trans-btn.gap:hover { background: rgba(177, 151, 252, .26); }
+.theme-serene .trans-btn { color: #0b7285; } .theme-serene .trans-btn.gap { color: #5f3dc4; }
+.trans-btn[hidden] { display: none !important; }
+.ctrl.fit-s .trans-btn, .ctrl.fit-xs .trans-btn { height: 22px; padding: 0 5px 0 4px; gap: 2px; }
+
+/* ---- the player's top right corner: “Stop the music at a time” above the format tag and the heart ---- */
+.np-side { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; flex: none; margin: -5px 0; }
+.np-side-row { display: flex; align-items: center; gap: 12px; }
+.stop-at { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 5px; border-radius: 999px; border: 1px solid transparent; color: var(--muted);
+  font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: calc(11px * var(--fs)); font-weight: 700; line-height: 1; white-space: nowrap; cursor: pointer; }
+.stop-at i[data-icon] { width: 15px; height: 15px; display: inline-flex; }
+.stop-at:hover { color: var(--text); background: var(--hover); }
+.stop-at.on { padding: 0 8px 0 6px; color: #ff8a8a; background: rgba(255, 91, 91, .13); border-color: rgba(255, 91, 91, .5); }
+.theme-serene .stop-at.on { color: #c22a2a; background: rgba(210, 40, 40, .09); border-color: rgba(200, 40, 40, .45); }
+.stop-at.soon { animation: recCountFlash 1s steps(1, end) infinite; }
+.stop-at:not(.on) { font-family: inherit; font-weight: 500; }
+:where(#app.cmp) .np-side { flex-direction: row; align-items: center; gap: 10px; margin: 0; }
+#stopAtModal .tm-line + .tm-h { margin-top: 12px; }
+#stopAtModal .seg + .tm-line { margin-top: 10px; }
+#stopAtModal #saNote { margin-top: 12px; }
+.sa-list { display: flex; flex-direction: column; gap: 4px; max-height: 190px; overflow-y: auto; margin-bottom: 4px; }
+.sa-list[hidden] { display: none; }
+.sa-row { display: flex; align-items: center; gap: 10px; padding: 5px 6px 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--chip); cursor: pointer; }
+.sa-row:hover { border-color: var(--accent); }
+.sa-row.cur { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.sa-row .sa-t { font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: calc(14px * var(--fs)); min-width: 48px; white-space: nowrap; }
+.sa-row.next .sa-t { color: #ff8a8a; }
+.theme-serene .sa-row.next .sa-t { color: #c22a2a; }
+.sa-row .sa-w { flex: 1; min-width: 0; font-size: calc(12px * var(--fs)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sa-row .sa-in { white-space: nowrap; flex: none; font-size: calc(12px * var(--fs)); }
+.sa-form-h { display: flex; align-items: center; gap: 10px; }
+.sa-form-h .text-btn { margin-left: auto; font-weight: 500; }
+.sa-form-h .text-btn[hidden] { display: none; }
+#stopAtModal .yt-actions .reset-btn { margin-right: auto; color: #ffa94d; }
+#stopAtModal .yt-actions .reset-btn[hidden] { display: none; }
+
+/* ---- schedules that fade the playing song out before their time: the line in the editor, the little amber tag ---- */
+#sePreBox[hidden] { display: none; }
+.se-pre { flex-wrap: wrap; row-gap: 6px; margin-top: 12px; }
+.se-pre input[type=number] { width: 62px; padding: 5px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); outline: none; text-align: center; font: inherit; }
+.se-pre input[type=number]:focus { border-color: var(--accent); }
+.se-pre input[type=number]:disabled { opacity: .5; }
+.sched-pre { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 1px 7px 1px 5px; border-radius: 999px; font-size: calc(11px * var(--fs)); font-weight: 600; line-height: 1.5; vertical-align: 1px;
+  color: #ffc247; background: rgba(255, 194, 71, .14); border: 1px solid rgba(255, 194, 71, .45); white-space: nowrap; flex: none; }
+.sched-pre i[data-icon], .sched-pre svg { width: 12px; height: 12px; }
+.theme-serene .sched-pre { color: #9a6200; background: rgba(200, 130, 0, .12); border-color: rgba(170, 110, 0, .45); }
+
+/* ---- History › Play log › Export to Excel… ---- */
+.play-export { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
+.play-export select { padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); font: inherit; }
+
+/* ---- recording schedules, in the Scheduler's window ---- */
+#recSchedBox[hidden], #recSchedAddBtn[hidden], #recSchedEditView[hidden] { display: none !important; }
+.rs-h { margin: 16px 0 8px; }
+.rs-h .sub { text-transform: none; letter-spacing: 0; font-weight: normal; }
+.rs-row .t i[data-icon] { display: inline-flex; width: 14px; height: 14px; color: #ff5b5b; margin-right: 6px; vertical-align: -2px; }
+.rs-row.rs-on .sched-next { color: #ff6b6b; font-weight: 600; }
+#recSchedEditView h4 { margin: 14px 0 6px; }
+.rs-time-row input[type="number"] { width: 72px; }
+#rsMinBox[hidden], #rsUntilBox[hidden], #rsFileNameRow[hidden], #rsDateRow[hidden], #rsDays[hidden], #rsProblem[hidden] { display: none; }
+#rsFileNameRow { margin-top: 8px; }
+#rsProblem { color: #ffb74d; }
+#recSchedAddBtn i { color: #ff5b5b; }
+
+/* ---- the Recorder: its button in the top bar (right beside the clock) ---- */
+.rec-btn { color: #ff5b5b; }
+.tb-clock-box + #updateBtn[hidden] + .rec-btn { margin-left: -14px; }
+#app.hide-clock .rec-btn { margin-left: 0 !important; }
+.rec-btn.rec-on { width: auto; padding: 0 10px 0 8px; gap: 6px; border-radius: 999px; background: rgba(229, 57, 53, .18); box-shadow: 0 0 0 1px rgba(229, 57, 53, .6); color: #ff6b6b; font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: calc(12px * var(--fs)); font-weight: 600; }
+.rec-btn.rec-on i { animation: recBlink 1.2s steps(2, start) infinite; }
+.theme-serene .rec-btn, .theme-serene .rec-btn.rec-on { color: #c62828; }
+#recBtnTime[hidden] { display: none; }
+@keyframes recBlink { to { opacity: .25; } }
+.rec-btn.rec-on.rec-paused { background: rgba(245, 166, 35, .26); box-shadow: 0 0 0 1px rgba(245, 166, 35, .9); color: #f5a623; animation: recFlashPill 1s steps(2, start) infinite; }
+.rec-btn.rec-on.rec-paused i { animation: none; opacity: 1; }
+.theme-serene .rec-btn.rec-on.rec-paused { color: #8a5a00; }
+@keyframes recFlashPill { to { background: rgba(245, 166, 35, .04); box-shadow: 0 0 0 1px rgba(245, 166, 35, .3); } }
+.rec-mark-btn { color: #f5a623; }
+#recMarkBtn[hidden] { display: none; }
+.rec-mark-btn.hit, #recModal .rec-window button.mark.hit { background: rgba(245, 166, 35, .4); }
+.rec-left { margin-left: 2px; padding: 1px 6px; border-radius: 999px; color: #ffd43b; background: rgba(245, 196, 0, .2); animation: recCountFlash 1s linear infinite; white-space: nowrap; }
+.rec-left[hidden] { display: none; }
+.theme-serene .rec-left { color: #8a6500; }
+@keyframes recCountFlash { 0%, 49% { opacity: 1; } 50%, 100% { opacity: .3; } }
+
+/* ---- the Recorder's window (a window inside the page that can be moved, like the Timeline's) ---- */
+.rec-dialog { width: min(440px, calc(100vw - 16px)); }
+.rec-window { display: block; position: relative; padding: 14px 16px; box-sizing: border-box; overflow: hidden; color: var(--text); font-size: calc(13px * var(--fs)); }
+.rec-box { display: flex; flex-direction: column; gap: 10px; }
+.rec-top { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.rec-time { font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: calc(34px * var(--fs)); font-weight: 600; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
+.rec-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--track); flex: none; }
+.rec-dot.on { background: #e53935; animation: recBlink 1.2s steps(2, start) infinite; }
+.rec-dot.paused { background: #f5a623; }
+.rec-count { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; color: #ffd43b; background: rgba(245, 196, 0, .18); box-shadow: 0 0 0 1px rgba(245, 196, 0, .8); font: 600 calc(13px * var(--fs)) var(--mono, ui-monospace, Consolas, monospace); white-space: nowrap; animation: recCountFlash 1s linear infinite; }
+.rec-count[hidden] { display: none; }
+.rec-count i[data-icon], .rec-count svg { width: 10px; height: 10px; }
+.theme-serene .rec-count { color: #8a6500; }
+.rec-status { text-align: center; color: var(--muted); min-height: 1.4em; overflow-wrap: anywhere; }
+.rec-status.warn { color: #ff6b6b; }
+.theme-serene .rec-status.warn { color: #c62828; }
+.rec-meters { display: grid; gap: 6px; }
+.rec-m { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.rec-m > span { width: 10px; }
+.rec-bar { position: relative; flex: 1; height: 10px; border-radius: 5px; background: var(--track); overflow: hidden; }
+.rec-bar i { display: block; height: 100%; width: 0; background: #37b36b; border-radius: 5px; transition: width .08s linear; }
+.rec-bar i.hot { background: #e0a100; }
+.rec-bar i.clip { background: #e53935; }
+.rec-bar b { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--text); opacity: .75; }
+.rec-bar b[hidden] { display: none; }
+.rec-btns { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin: 2px 0 4px; }
+#recModal .rec-window button:not(.icon-btn) { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--hover); color: var(--text); font: inherit; cursor: pointer; }
+#recModal .rec-window button:not(.icon-btn):hover:not(:disabled) { filter: brightness(1.12); }
+#recModal .rec-window button:disabled { opacity: .45; cursor: default; }
+#recModal .rec-window button i[data-icon], #recModal .rec-window button svg { width: 15px; height: 15px; }
+#recModal .rec-window button.rec-go { background: #d32f2f; border-color: #d32f2f; color: #fff; font-weight: 600; padding: 9px 18px; }
+#recModal .rec-window button.resume { background: #f5a623; border-color: #f5a623; color: #201500; font-weight: 600; animation: recFlashBtn 1s steps(2, start) infinite; }
+@keyframes recFlashBtn { to { background: rgba(245, 166, 35, .18); color: var(--text); } }
+#recModal .rec-window button.mark i[data-icon] { color: #f5a623; }
+#recModal .rec-window button.tm.set { color: #ffd43b; border-color: rgba(245, 196, 0, .6); background: rgba(245, 196, 0, .14); font-weight: 600; }
+.theme-serene #recModal .rec-window button.tm.set { color: #8a6500; }
+.rec-marks { text-align: center; color: var(--muted); font-size: calc(12px * var(--fs)); margin-top: -4px; overflow-wrap: anywhere; }
+.rec-marks[hidden] { display: none; }
+.rec-vol { display: flex; align-items: center; gap: 10px; }
+.rec-vol > span { color: var(--muted); white-space: nowrap; }
+.rec-vol input[type="range"] { flex: 1; min-width: 0; }
+.rec-vol b { min-width: 44px; text-align: right; font-weight: 600; }
+.rec-vol .range::-webkit-slider-thumb { opacity: 1; }
+.rec-sum { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--hover); }
+.rec-sum .t { flex: 1; min-width: 0; color: var(--muted); font-size: calc(12px * var(--fs)); line-height: 1.5; overflow-wrap: anywhere; }
+.rec-sum .t b { color: var(--text); }
+.rec-last { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(55, 179, 107, .5); background: rgba(55, 179, 107, .12); overflow-wrap: anywhere; }
+.rec-last[hidden] { display: none; }
+.rec-last span { flex: 1; min-width: 0; }
+/* the question before Stop and save, and "Stop at…" (over the window) */
+.rec-ask { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(8, 10, 16, .72); }
+.rec-ask[hidden] { display: none; }
+.rec-ask-box { width: 100%; max-width: 330px; padding: 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel2, var(--bg)); display: grid; gap: 8px; }
+.rec-ask-box .t { font-weight: 600; font-size: calc(14px * var(--fs)); }
+.rec-ask-box .sub { color: var(--muted); font-size: calc(12px * var(--fs)); line-height: 1.45; overflow-wrap: anywhere; }
+.rec-ask-btns { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 4px; }
+.rec-ask-box .seg { justify-self: start; max-width: 100%; }
+#recModal .rec-window .seg button { border: 0 !important; border-radius: 0 !important; background: none !important; padding: 6px 10px; font-size: calc(12px * var(--fs)); color: var(--muted); }
+#recModal .rec-window .seg button.on { background: var(--accent) !important; color: var(--play-fg, #fff); font-weight: 600; }
+.rec-tm-line { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: calc(12.5px * var(--fs)); }
+.rec-tm-line[hidden] { display: none; }
+.rec-tm-line input { width: 62px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); font: 600 calc(14px * var(--fs)) var(--mono, ui-monospace, Consolas, monospace); }
+.rec-tm-line input[type="time"] { width: auto; color-scheme: dark; }
+.rec-tm-line input:focus { outline: none; border-color: var(--accent); }
+#recModal .rec-window button.off { color: #ffa94d; border-color: rgba(255, 169, 77, .5); margin-right: auto; }
+#recModal .rec-window button.off[hidden] { display: none; }
+.rec-dialog .dialog:focus, .rec-dialog:focus { outline: none; }
+/* Settings › Recording */
+#recKbpsSetRow[hidden] { display: none; }
+.rec-name-row input[type="text"] { max-width: 260px; }
+@media (prefers-reduced-motion: reduce) {
+  .rec-btn.rec-on.rec-paused, #recModal .rec-window button.resume, .rec-count, .rec-left, .stop-at.soon, .rec-btn.rec-on i, .rec-dot.on { animation: none; }
+}
+
+#stopAtModal .sa-form-h .text-btn { background: none; padding: 4px 9px; }
+
+/* ================= A SONG'S TAGS IN THE QUEUE ALWAYS SHOW (from the Windows BK Audio Player 1.5.20 / 1.5.21) ================= */
+/* “Folder name under each song” hidden (Settings › Show / hide), or the Studio theme (it never shows that line): what a song
+   in the queue carries — its set time, ✂ a part, a wait, stop — still shows, beside its name (the row keeps its height) */
+#app.hide-sub .row.q .t, .theme-studio .row.q .t { display: flex; align-items: center; }
+#app.hide-sub .row.q .t > div:first-child, .theme-studio .row.q .t > div:first-child { flex: 0 1 auto; min-width: 0; }
+#app.hide-sub .row.q .t > .sub, .theme-studio .row.q .t > .sub { display: flex !important; align-items: center; flex: none; overflow: visible; }
+#app.hide-sub .row.q .t > .sub > .qsub-t, .theme-studio .row.q .t > .sub > .qsub-t { display: none !important; }
+/* the line under a song in the queue: a long folder path is shortened (…) — it never pushes the song's tags off the end */
+.row.q .t > .sub { display: flex; align-items: center; }
+.row.q .t > .sub > .qsub-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.q .t > .sub > :not(.qsub-t) { flex: none; }
+/* (a tag is a little taller than the text beside it: it does not make its row taller than the others) */
+.row.q .t > .sub > .qat, .row.q .t > .sub > .qtag, .row.q .t > .sub > .qcut { margin-top: -2px; margin-bottom: -2px; }
+/* the Studio theme shows songs on one line (no folder line) — but where the second line is what a row says, it stays:
+   a schedule's times, days and songs (the Scheduler, the TV Scheduler, the recording schedules), what is coming up,
+   and on the Pi a Wi-Fi network's details, a TV picture's / video's / link's line and a backup's */
+.theme-studio .row.sched-row .sub, .theme-studio .row.soon-row .sub,
+.theme-studio .row.wifi-row .sub, .theme-studio .row.tv-row .sub, .theme-studio .row.bk-row .sub { display: block; }
+/* a song's length in the Songs list (Settings › Show / hide › "Song lengths in the Songs list", off unless switched on) */
+.row.res .dur { min-width: 34px; text-align: right; }
+/* ================= SETTINGS: “FIND A SETTING…” (above the sections: it stays while they scroll; from the Windows BK Audio Player) ================= */
+.settings-dialog .set-find { margin: 8px 18px 4px; }
+.settings-dialog .set-find.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.settings-dialog #setFindClear { flex: none; }
+.settings-dialog #setFindClear[hidden] { display: none; }
+.settings-dialog .set-find-info { display: flex; align-items: center; gap: 12px; margin: 0 18px 4px; padding: 0 2px; font-size: calc(12px * var(--fs)); color: var(--muted); flex: none; }
+.settings-dialog .set-find-info[hidden] { display: none; }
+.settings-dialog .set-find-info .link-btn { margin-left: auto; }
+:where(#app.vw520) .settings-dialog .set-find { margin: 6px 12px 4px; }
+:where(#app.vw520) .settings-dialog .set-find-info { margin: 0 12px 4px; }
+/* while finding: every section that has something is open and shows only that; the rest are put away */
+#settingsModal .settings-dialog.sf-on .set-sec > .set-sec-body { display: block; }
+#settingsModal .settings-dialog.sf-on .set-sec.sf-none, #settingsModal .settings-dialog.sf-on .sf-hide { display: none !important; }
+#settingsModal .settings-dialog.sf-on .set-sec-head .chev { transform: rotate(-90deg); }
+#settingsModal .settings-dialog.sf-on .set-ctx, #settingsModal .settings-dialog.sf-on .storage-tabs { display: none !important; }
+#settingsModal .settings-dialog.sf-on [role="tabpanel"][hidden] { display: block; }
+#settingsModal .sf-only { display: none; }
+#settingsModal .settings-dialog.sf-on .sf-only { display: block; }
+::highlight(set-find) { background-color: color-mix(in srgb, var(--accent) 38%, transparent); color: inherit; }
+/* ================= PRE-LISTEN: CLOSE IN A BOX AT THE END OF THE SONG NAME; “ADD TO QUEUE” NAMED, BESIDE “PLAY IN MAIN” (from the Windows BK Audio Player) ================= */
+.cue-ctrl .cue-main { white-space: nowrap; flex: none; }
+.cue-named { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+.cue-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.cue-head .cue-name { flex: 1 1 auto; min-width: 0; align-self: center; }
+.cue-row .cue-close { flex: none; margin-left: auto; width: 22px; height: 22px; padding: 0; border-radius: 5px; color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--text) 40%, transparent); background: color-mix(in srgb, var(--text) 6%, transparent); }
+.cue-row .cue-close i, .cue-row .cue-close svg { width: 13px; height: 13px; }
+.cue-row .cue-close:hover, .cue-row .cue-close:focus-visible { background: #e5534b; border-color: #e5534b; color: #fff; }

@@ -1,6 +1,6 @@
 # BK (Pi) Player
 
-## Download BK (Pi) Player 1.2.1
+## Download BK (Pi) Player 1.3.1
 
 On the Raspberry Pi, run this one command (it downloads and installs the newest version):
 
@@ -12,9 +12,9 @@ Or download the files yourself and copy them to the Pi:
 
 | File | What it is |
 |---|---|
-| [bk-pi-player-1.2.1.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.2.1/bk-pi-player-1.2.1.tar.gz) | the player |
-| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.2.1/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.2.1.tar.gz` |
-| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.2.1/SHA256SUMS) | checksums to check the download |
+| [bk-pi-player-1.3.1.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.3.1/bk-pi-player-1.3.1.tar.gz) | the player |
+| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.3.1/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.3.1.tar.gz` |
+| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.3.1/SHA256SUMS) | checksums to check the download |
 
 Step by step: [INSTALL.md](INSTALL.md). The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest).
 
@@ -143,6 +143,40 @@ open page and the phone remote see the same thing):
   sound the same every day wherever the volume slider was left. The slider turns amber while they play and is back at
   yours after them. The Pi also keeps the sound card's own volume at full (it checks before every song).
 
+**New in 1.3.1** (from the BK Audio Player for Windows):
+
+- **Find a setting…** at the top of Settings (Ctrl+F there): type a word and only the settings that have it stay, each
+  under its section, with the word marked — also other words people use ("crossfade", "startup", "password", "smb").
+  A section's name shows all of it; Esc clears; "Look in Help" opens the Help topics that have the same words.
+- **Song lengths in the Songs list** (Settings › Show / hide › Songs; off until it is ticked): each song's length at the
+  right of its row. A length not known yet is read on the Pi when its row comes on screen — one file at a time, after
+  the queue's songs — and kept for next time.
+- **The queue's tags always show:** with the folder line hidden (or in the Studio theme) a song's set time, wait, part
+  and stop tags sit beside its name; a long folder path is cut short instead of the tags.
+- **Pre-listen:** Close is a box of its own at the end of the song's name, away from "Add to queue", which is now a
+  named button beside "Play in main".
+
+**New in 1.3.0** (from the BK Audio Player for Windows; every one of them is off until you switch it on):
+
+- **Recorder** (Settings › Recording, the red button by the clock): records a microphone or line input to MP3, WAV or
+  FLAC, with pause, markers (the M key; they open in Adobe Audition), *Stop at…* and recording schedules. It records
+  only from **another sound card than the one the music plays on** — a Pi with one sound card needs a second USB sound
+  card with an input. A recording a power cut stopped is saved at the next start.
+- **Wait until a time / until the next set time:** the *Wait after this song…* dialog can also wait until a time of
+  day, or until the next song with a set time.
+- **Stop at…:** the music fades out and stops at a time of day (once or every day); scheduled songs still play.
+- **Fade out before a schedule's time:** a schedule can fade the music out up to 300 s before its time, so its songs
+  start on the dot.
+- **Announcement button** (key A): lowers the music to 10–50 % while someone speaks, and brings it back.
+- **Skip silence** at the start and end of songs (Settings › Playback), **overlap warning** for schedules that run into
+  each other (Settings › Scheduler), **Between songs** button, orange *reset* entries in the menus.
+- **History › Export to Excel…:** a month of the Play log as a table (every line, or each song's total).
+- **Operator lock** (Settings › Operator lock): a PIN before Settings and the Scheduler can be changed; playing music,
+  the queue, the volume, Stop at… and the announcement button stay free. A forgotten PIN: `bk-player unlock` on the Pi.
+- Safer settings: a copy is kept (`config.json.bak`) and used if the file is ever damaged; large libraries open faster.
+- **Moving from the separate BK Audio Player:** with the video player off, the old addresses (`/api/…`) reach the audio
+  player, so the "BK: Audio Player" Companion module and Stream Deck / HTTP buttons keep working (see INSTALL.md).
+
 ## What you need
 
 - **Raspberry Pi 5 or Pi 4** (4 GB is comfortable), **Raspberry Pi OS Lite (64-bit)**, a TV or monitor on HDMI.
@@ -158,7 +192,7 @@ See **[INSTALL.md](INSTALL.md)** for the step by step. On the Pi, once a release
 curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
-Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.2.1.tar.gz`.
+Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.3.1.tar.gz`.
 Options: `--port 8081`, `--uninstall`. The audio player is part of the app (no second install, no second port). The
 installer also sets up Bluetooth sound (BlueALSA, a pairing agent) — it stays off until turned on in Settings › Bluetooth.
 

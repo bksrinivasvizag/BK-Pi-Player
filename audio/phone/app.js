@@ -66,6 +66,12 @@
     monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     tv: '<rect x="2.5" y="6" width="19" height="13" rx="2"/><path d="M8.5 2.5 12 6l3.5-3.5M8 22h8"/>',
     bt: '<path d="M7 7l10 10-5 5V2l5 5L7 17"/>',
+    // 1.3.0: the announcement button, Stop at a time, the Recorder, the operator lock (the full page's icons)
+    announce: '<path d="M3 10.5v3a1 1 0 0 0 1 1h2.5l6.5 4.5V5L6.5 9.5H4a1 1 0 0 0-1 1z" fill="currentColor" stroke="none"/><path d="M16.5 9a4 4 0 0 1 0 6"/><path d="M19.5 6.5a8 8 0 0 1 0 11"/>',
+    timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2"/><path d="M9.5 2.5h5"/>',
+    rec: '<circle cx="12" cy="12" r="6.5" fill="currentColor" stroke="none"/>',
+    marker: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>',
   };
   const FULL_URL = '/audio/?k=' + encodeURIComponent(K);   // the audio player's full page (desktop design) — the phone icon of its toolbar comes here
   const ic = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n] || ''}</svg>`;
@@ -116,10 +122,24 @@
     t.textContent = msg; t.classList.toggle('bad', !!bad); t.classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
   }
-  async function q(name, params = {}, quiet = false) {
+  // the operator lock (Settings › Operator lock in the full page): a locked request asks for the PIN, then it is sent again
+  // with the unlock token (header x-bk-unlock; it lasts two minutes after its last use). Kept for this tab only.
+  const UNLOCK_SS = 'bkap-pi-unlock';
+  let unlock = ''; try { unlock = sessionStorage.getItem(UNLOCK_SS) || ''; } catch {}
+  const setUnlock = (t) => { unlock = String(t || ''); try { if (unlock) sessionStorage.setItem(UNLOCK_SS, unlock); else sessionStorage.removeItem(UNLOCK_SS); } catch {} };
+  async function q(name, params = {}, quiet = false, pinned = false) {
     try {
-      const r = await fetch(`/api/q/${name}?k=${encodeURIComponent(K)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) });
-      if (r.status === 403) { keyGone(); return { ok: false }; }
+      const r = await fetch(`/api/q/${name}?k=${encodeURIComponent(K)}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(unlock ? { 'x-bk-unlock': unlock } : {}) }, body: JSON.stringify(params) });
+      if (r.status === 403) {
+        let lj = null; try { lj = await r.json(); } catch {}
+        if (lj && lj.locked) {
+          setUnlock('');
+          if (!pinned && name !== 'lockUnlock' && await askPin()) return q(name, params, quiet, true);
+          if (!quiet) toast(lj.error || 'Locked — enter the PIN', true);
+          return { ok: false, locked: true, error: lj.error };
+        }
+        keyGone(); return { ok: false };
+      }
       const j = await r.json();
       if (!quiet) { if (j.msg) toast(j.msg, j.ok === false); else if (j.ok === false && j.error) toast(j.error, true); }
       return j;
@@ -129,6 +149,27 @@
     }
   }
   const cmd = (name, arg) => q('cmd', { name, arg }, true);
+  // the PIN, asked in the action sheet (checked on the Pi: lockUnlock → the unlock token)
+  let pinWait = null;
+  function askPin() {
+    if (pinWait) return pinWait.promise;
+    let resolve; const promise = new Promise((res) => { resolve = res; });
+    sheet('Operator lock', [{ html: `<div class="inline-form pin-form"><input id="pinIn" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="PIN" aria-label="PIN"><button class="btn primary" id="pinGo">Unlock</button></div><div class="sheet-sub pin-note" id="pinNote"></div>` }],
+      'This is locked on the player. Type the PIN to go on.');
+    pinWait = { resolve, promise };
+    setTimeout(() => $('#pinIn')?.focus(), 60);
+    return promise;
+  }
+  function pinDone(ok) { const p = pinWait; pinWait = null; closeSheet(); if (p) p.resolve(!!ok); }
+  async function pinTry() {
+    const pin = ($('#pinIn')?.value || '').trim(); if (!pin) return;
+    const r = await q('lockUnlock', { pin }, true);
+    if (!r || !r.ok || !r.token) { $('#pinIn').value = ''; $('#pinNote').textContent = (r && r.error) || 'Wrong PIN.'; $('#pinIn').focus(); return; }
+    setUnlock(r.token);
+    pinDone(true);
+  }
+  document.addEventListener('click', (e) => { if (e.target.closest('#pinGo')) pinTry(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'pinIn') { e.preventDefault(); pinTry(); } });
   function keyGone() { $('#gone').hidden = false; try { es && es.close(); } catch {} setTimeout(() => $('#keyIn')?.focus(), 50); }
 
   // ---------------- live state ----------------
@@ -183,6 +224,7 @@
     renderNow();
     renderCue();
     renderTimer();
+    renderExtras();
     if (queueShown() && st.qv !== seen.qv) loadQueue();
     else if (queueShown()) markCurrent();
     if (view === 'sound' && (st.dv !== seen.dv || st.out !== prev.out || st.cueCard !== prev.cueCard || st.cueMissing !== prev.cueMissing || st.leveling !== prev.leveling || st.transition !== prev.transition || st.fadeLen !== prev.fadeLen)) loadSound();
@@ -250,6 +292,50 @@
     }
   }
   setInterval(tick, 250);
+
+  // ---------------- 1.3.0: the announcement button, the next "Stop at" time, the recording (its time, Marker, Stop) ----------------
+  const hmOfMs = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const srvMs = () => (typeof st.now === 'number' && st.now > 1e12 ? st.now + (performance.now() - stAt) : Date.now());
+  function recSecsNow(r) { return (+r.secs || 0) + (r.paused ? 0 : Math.max(0, r.secsAt ? (srvMs() - r.secsAt) / 1000 : (performance.now() - stAt) / 1000)); }
+  function renderExtras() {
+    const ann = st.ann && st.ann.on ? st.ann : null, sa = st.stopAt && st.stopAt.time ? st.stopAt : null, rec = st.rec && st.rec.on ? st.rec : null;
+    $('#extras').hidden = !ann && !sa;
+    const a = $('#annBtn');
+    a.hidden = !ann;
+    if (ann) {
+      a.classList.toggle('on', !!ann.active); a.setAttribute('aria-pressed', String(!!ann.active));
+      a.querySelector('.lbl').textContent = ann.active ? `Announcement — music at ${ann.level || 20}%` : 'Announcement';
+    }
+    const c = $('#stopAtChip');
+    c.hidden = !sa;
+    if (sa) {
+      const left = Math.ceil(((+sa.at || 0) - srvMs()) / 1000);
+      c.innerHTML = `${ic('timer')}<span>Stops at <b>${esc(hm12(sa.time))}</b>${sa.daily ? ' every day' : ''}${left > 0 && left <= 60 ? ` · ${left}s` : sa.more > 0 ? ` +${sa.more}` : ''}</span>`;
+      c.classList.toggle('soon', left > 0 && left <= 60);
+      c.title = `The music ${sa.kind === 'start' ? 'starts to fade out' : 'is silent'} at ${hm12(sa.time)} and stops — change it in the full page (the button above the heart)`;
+    }
+    const rn = $('#recNow');
+    rn.hidden = !rec;
+    if (rec) {
+      rn.classList.toggle('paused', !!rec.paused);
+      $('#recT').textContent = (rec.paused ? 'Paused · ' : 'Recording · ') + fmt(recSecsNow(rec));
+      const left = rec.stopAt && rec.stopAt.at ? (rec.stopAt.at - srvMs()) / 1000 : null;
+      $('#recLeft').hidden = !(left !== null && left > 0 && left <= 1800);
+      if (left !== null && left > 0 && left <= 1800) $('#recLeft').textContent = '■ ' + fmt(left);
+      rn.title = `${rec.file || ''}${rec.marks ? ` · ${rec.marks} marker${rec.marks === 1 ? '' : 's'}` : ''}`;
+    }
+  }
+  setInterval(() => { if ((st.rec && st.rec.on) || st.stopAt) renderExtras(); }, 1000);
+  $('#annBtn').insertAdjacentHTML('afterbegin', ic('announce'));
+  $('#annBtn').addEventListener('click', () => { if (st.ann && st.ann.on) { st.ann = { ...st.ann, active: !st.ann.active }; renderExtras(); q('announce', { on: st.ann.active }); } });
+  $('#recMark').insertAdjacentHTML('afterbegin', ic('marker'));
+  $('#recStop').insertAdjacentHTML('afterbegin', ic('stop'));
+  $('#recMark').addEventListener('click', () => q('recMark', {}));
+  $('#recStop').addEventListener('click', () => {
+    const r = st.rec && st.rec.on ? st.rec : null; if (!r) return;
+    sheet('Stop the recording and save it?', [{ label: 'Stop and save', icon: 'stop', danger: true, run: () => q('recStop', {}) }, { label: 'Keep recording', icon: 'rec', run: () => {} }],
+      `${r.file || ''} · ${fmt(recSecsNow(r))} recorded. It keeps recording until you choose.`);
+  });
   $$('[data-p]').forEach((b) => b.addEventListener('click', () => {
     const a = b.dataset.a;
     cmd(b.dataset.p, a !== undefined ? Number(a) : undefined);
@@ -388,7 +474,10 @@
     $('#sheetBody').innerHTML = sheetActions.map((a, i) => a.html ? a.html : `<button class="sheet-btn${a.danger ? ' danger' : ''}" data-i="${i}">${a.icon ? ic(a.icon) : ''}<span>${esc(a.label)}</span></button>`).join('');
     $('#sheet').hidden = false;
   }
-  const closeSheet = () => { $('#sheet').hidden = true; };
+  const closeSheet = () => {
+    $('#sheet').hidden = true;
+    if (pinWait) { const p = pinWait; pinWait = null; p.resolve(false); }      // (the PIN sheet closed without the PIN)
+  };
   $('#sheet').addEventListener('click', (e) => {
     if (e.target === $('#sheet') || e.target.closest('[data-close]')) return closeSheet();
     const b = e.target.closest('[data-i]'); if (!b) return;
@@ -419,7 +508,9 @@
     if (t.at && t.at.hm) out.push('at ' + hm12(t.at.hm));
     if (isFolder(t) && t.pf && (t.pf.for || t.pf.until)) out.push(t.pf.until ? 'until ' + hm12(t.pf.until) : 'for ' + fmt(t.pf.for));
     else if (!isFolder(t) && t.cutEff && t.cutEff.secs) out.push('first ' + fmt(t.cutEff.secs));
-    if (t.waitAfter > 0) out.push('wait ' + fmt(t.waitAfter));
+    if (t.waitNext) out.push('wait for the next set time');
+    else if (t.waitUntil) out.push('wait until ' + hm12(t.waitUntil));
+    else if (t.waitAfter > 0) out.push('wait ' + fmt(t.waitAfter));
     if (t.stopAfter) out.push('stops after');
     return out.join(' · ');
   }

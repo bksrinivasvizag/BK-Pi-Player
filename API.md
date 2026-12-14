@@ -8,11 +8,20 @@ Every request needs the remote key: `?k=KEY` or the header `X-Key: KEY`. A wrong
   requests, state and commands as the BK Audio Player's own API.md with `/audio` in front: `GET /audio/api/status`,
   `GET /audio/api/events` (SSE), `POST /audio/api/q/<name>`, `GET /audio/api/<command>` (`playpause` … `tvstart`,
   `btback`), `/audio/api/upload`, `/audio/api/library`, `/audio/api/queue.m3u8`, `/audio/api/playlist.m3u8`,
-  `/audio/api/backup.json`, `/audio/api/tvupload`, `/audio/api/tvimg`. Its pages need no key; it checks the key the
+  `/audio/api/backup.json`, `/audio/api/tvupload`, `/audio/api/tvimg`, `/audio/api/playreport.csv`, `/audio/api/recording`
+  (1.3.0, below). Its pages need no key; it checks the key the
   same way. While the profile has the audio player off, `/audio/api/…` answers
   `{ ok:false, error:'The audio player is switched off in Settings › What this Pi does' }` and `/audio/` shows a short
   "switched off" page (HTTP 503). Its requests that touch the shared TV, Wi-Fi / network, clock, pendrives, NAS or remote key
   act on the same things as the ones below.
+
+**The separate BK Audio Player's addresses (1.3.0):** while the video player is off (profile `audio` or `audio+display`) and
+the audio player runs, a request to `/api/…` from **outside this app's pages** — the "BK: Audio Player" Companion module, a
+Stream Deck / HTTP button, curl — is answered by the audio player, exactly as `/audio/api/…`: `status`, `events`,
+`q/<name>`, the simple commands, uploads, pictures. So a Pi moved from the separate BK Audio Player keeps its Companion buttons
+and links unchanged. Two exceptions: a `POST /api/q/<name>` the audio player does not have (`profile`, `profileSet`, …) is
+answered here, and requests from this app's own pages (the browser sends `Sec-Fetch-Site: same-origin`, an older one a
+`Referer` from the same address) always get this file's `/api/`. With the video player on, `/api/…` is always this file's.
 
 ## Profiles (Settings › What this Pi does)
 
@@ -33,7 +42,7 @@ mode away; the video player keeps its YouTube window (`features.youtube`). Kept 
 
 **The PIN lock of this section:** `modeLockSet {pin, old?}` (4 to 8 digits; `old` when it is already locked) · `modeLockOff {pin}`.
 While locked, `profileSet` needs `pin` too, else `{ ok:false, error, needPin:true }`; 5 wrong PINs in a row: no tries for a minute.
-`profile` answers `locked`. Only a salted hash is kept. A forgotten PIN: `bk-player unlock` on the Pi.
+`profile` answers `locked`. Only a salted hash is kept. A forgotten PIN: `bk-player unlock` on the Pi (it also removes the audio player's operator lock).
 
 What a profile switches off is refused: the video player's requests (queue, library, YouTube lists, play …) answer
 `{ ok:false, error:'The video player is switched off in Settings › What this Pi does' }`; `tvSet` with a `mode` the profile
@@ -47,7 +56,7 @@ error; the audio player's requests answer as described above.
 | `/` | the full page |
 | `/phone/` | the phone remote (asks for the key if it has none) |
 | `GET /api/status` | the live state (below) |
-| `GET /api/events` | the same, live (Server-Sent Events): `state`, `toast` `{msg,error}`, `yt` (a YouTube download job) |
+| `GET /api/events` | the same, live (Server-Sent Events): `state`, `toast` `{msg,error}`, `yt` (a YouTube download job); the audio player's also `dur` `{p, s}` (a length for the Songs list, below) |
 | `GET /api/library` | every library folder with its files `[path, name, ext, folderKey, kind]` — kind 1 video, 2 picture |
 | `GET /api/thumb?path=…` | a small JPEG of a video or picture in the library (404 until ffmpeg made it) |
 | `GET /api/queue.m3u8` | the queue as a playlist file |
@@ -208,3 +217,79 @@ entry's timing. `queueExport` / `queue.m3u8` and `playlistExport` write the `#BK
 to the end` · `… — ✂ faded out after 1:30 (its own setting | the folder “…” | Settings › Long songs)` · `… — stopped at 1:02` · `⤼ “name” — not played (another song was
 started)` (under 2 s) · `⌛ Wait 0:20 after “name”, then the next` · `⏰ “name” — its set time, 14:30` · `📁 Folder “name” — 4 songs picked (…)` / `… played for 15:00 (its time)` · `■ Stopped after “name” (its setting)` ·
 `■ End of the queue`. Times follow `clock12`.
+
+## Audio player 1.3.0: waits until a time, Stop at…, announcements, skip silence, overlap warning, Play log table, operator lock, the Recorder
+
+Ported from the BK Audio Player (desktop). Every new feature is off until it is switched on. Requests are `POST /audio/api/q/<name>` as above.
+
+**Wait after a song — three kinds:** `timing {ids, …, waitUntil?, waitNext?}` — `waitUntil: 'HH:MM'`: silence until that time of day after the song (`''` clears
+it; a time more than 12 hours ahead counts as passed: no wait); `waitNext: true`: silence until the next entry with a set time (`setAt`) — that entry then plays, and
+the queue goes on (none within 12 hours: no wait). One kind at a time (setting one clears the others; `wait: 0` clears every kind); a wait and a stop exclude each other.
+Queue items add `waitUntil` / `waitNext`; `queue` and `status` add `hasAt` (an entry has a set time within 12 hours); `status.wait` adds `kind: 'secs'|'until'|'next'` and
+`hm`. "Play now" (`waitNow`) during a `waitNext` wait plays the set-time song at once and cancels its set time. Kept as `wu` / `wn` in `queueTiming` and as
+`#BKTIMING:…,wu=0730` / `,wn=1` in `.m3u8` files (the desktop's format). Several entries set for the same moment all play, one after the other.
+
+**Fade out before a schedule's time:** a schedule's `fadeBefore` (1 … 300 s; 0 / absent: the usual short fade at the time). The scheduler calls it that early; the
+song playing fades out so it is silent at the time, and the schedule's songs start at the time itself (nothing playing: they just start at the time; the song ends
+during the fade: they still start at the time, then the next song). Upcoming items and the queue's `sched` add `pre`; Timeline rows add `pre` / `fadeAt` ("fades out
+from 18:59 — “Murli” starts at 19:00").
+
+**Stop at a time of day (the Stop at… button):** `stopAtList` → `{ ok, list:[{ id, time, kind, fade, daily, when }], next }` · `stopAtSave {item:{ id?, time:'HH:MM',
+kind?:'end'|'start', fade?:1…300 (10), daily? }}` → `{ ok, id, msg }` (the same time and daily flag replaces that one) · `stopAtDelete {id}` · `stopAtClear`. `kind:'end'`:
+the fade ends at the time; `'start'`: it starts at it. At the time the music fades out and pauses (a wait between songs ends, nothing starts); a once-only time then
+leaves the list. Scheduled songs still play at their own times. `status.stopAt`: `null` or `{ id, time, at, fadeAt, kind, fade, daily, more }`; Timeline row `kind:'stopAt'`.
+Not locked (the operator's own button). Kept in `audio.stopAt`.
+
+**The announcement button (Settings › Extra features):** `announceSet {on?, level?}` (`level` 10 / 20 / 30 / 40 / 50 %) → `{ ok, announce, msg }` · `announce {on?}`
+(no `on`: toggle) → `{ ok, active, msg }` (`{ ok:false }` while the button is turned off) · plain command `GET /audio/api/announce`. The music goes down to `level` %
+of its volume in 0.5 s and back in 1.5 s; a scheduled song that starts meanwhile is lowered too. `status.ann`: `{ on, active, level }`; `settings` adds `announce` and
+`annLevels`. Play log `📢 Announcement: the music was lowered` / `📢 Announcement over: the music came back`.
+
+**Skip silence at the start and end of songs:** `set {what:'trimSilence', value}` (Settings › Playback; status and `settings` have `trimSilence`). Each file is measured
+once with ffmpeg (−50 dB for 0.3 s, in its first and last 40 s) and remembered in `<data>/audio/silence.json`; the next song is measured ahead. Files only — not YouTube,
+live streams, videos or folder entries.
+
+**Schedule overlap warning:** `set {what:'schedOverlapWarn', value}` (Settings › Scheduler). While on, `scheduleSave {item, force?}` of an enabled schedule that runs
+into another on the same days and the same sound card answers `{ ok:false, confirm:true, overlap:[{ id, name, time, end, about, otherTime, otherEnd, otherAbout, own,
+text }], error }` (`about`: a length was guessed — 4 minutes for a song not measured yet; `own`: two of its own times). Send it again with `force:true` to save anyway.
+
+**The Play log as a table for Excel (History › Export to Excel…):** `playLogMonths` → `{ ok, months:['2026-12', …] }` (newest first) ·
+`GET /audio/api/playreport.csv?month=YYYY-MM&kind=log|songs&k=KEY` → a CSV file (UTF-8 with BOM): `log` every line of the month, `songs` each song's total. A month with
+nothing, or a wrong month: 404 `{ ok:false, error }`.
+
+**The operator lock (Settings › Operator lock):** a PIN (4 … 8 digits; only a salted scrypt hash is kept, `audio.operatorLock`) for Settings and the Scheduler.
+`lockState` → `{ ok, on, open, until? }` · `lockSet {newPin, pin?}` (on / change) → `{ ok, on, open, token, until, msg }` · `lockSet {off:true, pin?}` · `lockUnlock {pin}`
+→ `{ ok, token, until, msg }` (wrong: `{ ok:false, error:'Wrong PIN' }`; the 5th wrong try waits 30 s) · `lockNow` (locks again at once) · `lockKeep` (keeps the token
+alive). The page sends the token in the header `x-bk-unlock`; a token lasts 2 minutes after its last use. A locked request without it answers HTTP 403
+`{ ok:false, locked:true, error:'Locked — enter the PIN' }`. Locked: the Scheduler, Settings (playback rules, sound cards, the announcement button's settings, folders,
+YouTube, NAS, backup, TV screen and its schedules, Bluetooth, Wi-Fi, network, updates, the remote key, the player's name, restart / reboot / shut down) and the
+Recorder's settings and recording schedules. Free on purpose: playing, the queue, the library, playlists, volume, Between songs (`set {what:'transition'}`), the Timeline, Stop at…, the
+announcement button itself, recording (and the Recorder's volume: `recSettings {gain}` alone), reading the folder defaults, setting the clock.
+Every answer to a request sent with a token has the header `x-bk-unlock-left`: the ms it is still good (0: no more). `status.lock`: `{ on }`. A forgotten PIN: `bk-player unlock` on the Pi (it removes this lock too).
+
+**The Recorder (Settings › Recording; the red button by the clock):** records a sound input to an MP3, WAV or FLAC file in the recordings folder (default
+`<music>/Recordings`). **It records only from another sound card than the one the player plays on**: the player's card is never listed, choosing it or starting on it is
+refused, and while a recording runs the player cannot move its sound output onto the recording card. On a Pi with one sound card it needs a second USB sound card with a
+microphone or line input.
+`recInputs` → `{ ok, inputs:[{id, label}], outLabel, chosen, chosenName, chosenOk, note? }` · `recInfo` → `{ ok, settings, state, inputs, outLabel, note?, chosenOk, folder,
+defaultFolder, free, perHour, formats, kbpsList, last }` · `recSettings {input?, inputName?, format?, kbps?, mono?, gain?, name?, folder?, askStop?, markList?}` →
+`{ ok, settings }` · `recStart {name?}` (refused with less than 200 MB free) · `recPause` / `recResume` · `recStop` → `{ ok, file, name, size, secs, format, markers, markersIn,
+markerList, msg }` · `recMark {name?}` (up to 999 markers, kept the way Adobe Audition reads them: a WAV's cue points, an MP3's XMP cue list; a FLAC gets the list
+“… markers.csv” beside it) ·
+`recStopAt {kind:'in', mins}` / `{kind:'in', h, m}` / `{kind:'at', time:'HH:MM'}` / `{kind:'off'}` · `recLevels` → `{ ok, l, r, clip, live, error? }` (the meters; the input
+is opened for them while the page looks) · `recFiles` → the newest 20 recordings · `GET /audio/api/recording?name=<file>&k=KEY` downloads one (409 while it is being recorded).
+**Recording schedules:** `recSchedList` · `recSchedSave {item}` · `recSchedEnable {id, enabled}` · `recSchedDelete {id}` — times of day with a length or an end time, days or a
+date; they follow the Scheduler's master switch and the Pi's clock check. A schedule's time while a recording runs adds a marker instead.
+`status.rec`: `null` or `{ on, paused, stopping, secs, secsAt, file, name, format, kbps, mono, bytes, marks, lastMark, stopAt:{at, kind}, input, inputId, startedAt, sched }`.
+After a power cut the recording is finished at the next start (a WAV's length put right, its markers from `recording.json`). Kept in `audio.rec`, `audio.recSchedules`.
+
+**Settings kept safe:** `config.json` is written to a temporary file and then renamed; the copy before it is kept as `config.json.bak`. A damaged settings file is set aside
+(`config.json.damaged-<ms>`) and the `.bak` copy is used (the journal says so).
+
+## Audio player 1.3.1: song lengths in the Songs list
+
+`durWant {paths:[…]}` → `{ ok, known:{ <path>: seconds } }` — the page's Songs list asks for the songs on screen while Settings › Show / hide › "Song lengths in the
+Songs list" is ticked (it is off until then). The lengths the Pi knows come back at once; the others are read one at a time, only while none of the queue's songs waits
+for its length, and each comes to the pages as the event `dur` `{ p, s }`. A newer list replaces the older one (songs scrolled away before their turn are not read).
+Songs of the library only (at most 300 a request; YouTube addresses never); kept in `durations.json` with the queue's lengths. Read-only: no state push, and the queue's
+version changes only when the song is in the queue too.

@@ -164,12 +164,31 @@ function createServer(ctx) {
     } catch { return send(res, 404, 'not found', 'text/plain'); }
   }
 
+  // A request from one of this app's own pages: the browser says so (Sec-Fetch-Site), an older one by its Referer.
+  // Companion, a Stream Deck button, curl… send neither.
+  function ownPage(req) {
+    const site = req.headers['sec-fetch-site'];
+    if (site) return site === 'same-origin';
+    try { return !!req.headers.referer && new URL(req.headers.referer).host === req.headers.host; } catch { return false; }
+  }
+  // The addresses of the separate BK Audio Player (its "BK: Audio Player" Companion module, Stream Deck / HTTP buttons):
+  // while the video player is off and the audio player runs, an outside client's /api/… goes to the audio player
+  // (/audio/api/…) — except a request only this server knows (profileSet …). This app's own pages keep the main /api/
+  // (they ask /audio/api/ themselves).
+  function forAudio(req, p) {
+    if (!ctx.audio || !ctx.audio.running || !ctx.profileInfo || ctx.profileInfo().features.video || ownPage(req)) return false;
+    if (!p.startsWith('/api/q/')) return true;
+    const h = ctx.audio.handlers;
+    return !!h && Object.prototype.hasOwnProperty.call(h, p.slice(7));
+  }
+
   async function handle(req, res) {
     let url;
     try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { ok: false }); }
     const p = decodeURIComponent(url.pathname);
     // the audio player (switched on / off by the profile)
     if (ctx.audio && (p === '/audio' || p.startsWith('/audio/'))) return ctx.audio.handle(req, res);
+    if (p.startsWith('/api/') && forAudio(req, p)) { req.url = '/audio' + url.pathname + url.search; return ctx.audio.handle(req, res); }
     // the pages' own files: no secrets in them, served without the key
     if (p === '/favicon.ico' || p === '/icon.png') return serveStatic(res, path.dirname(ctx.iconFile), path.basename(ctx.iconFile));
     if (p === '/phone' || p === '/remote') return send(res, 302, '', 'text/plain', { Location: '/phone/' + (url.search || '') });

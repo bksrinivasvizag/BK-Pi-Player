@@ -4,26 +4,63 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const media = require('./media');
 const { coll, folderName, relKey, isWin, withTimeout } = require('./util');
 
+// fn for every item, n at a time, the results in the items' order
+async function mapPool(items, n, fn) {
+  const out = new Array(items.length); let k = 0;
+  const worker = async () => { for (;;) { const i = k++; if (i >= items.length) return; out[i] = await fn(items[i], i); } };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  return out;
+}
+const SKIP_DIR = (n) => n.startsWith('.') || n.startsWith('$') || n === 'lost+found' || n === 'System Volume Information';
 async function scanFolder(root) {
   const out = [];
-  async function walk(dir, depth) {
-    if (depth > 25) return;
-    let entries;
-    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      if (e.name.startsWith('.') || e.name.startsWith('$') || e.name === 'lost+found' || e.name === 'System Volume Information') continue;
-      const full = path.join(dir, e.name);
-      if (e.isDirectory()) await walk(full, depth + 1);
-      else if (e.isFile() && media.isMedia(e.name) && !media.isUnfinishedDownload(e.name)) out.push(media.makeTrack(full, root));
-    }
+  // level by level, 12 folders at a time (one at a time, a big library on a NAS took minutes) — as the desktop app
+  let dirs = [root];
+  for (let depth = 0; dirs.length && depth <= 25; depth++) {
+    const next = [];
+    await mapPool(dirs, 12, async (dir) => {
+      let entries;
+      try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        if (SKIP_DIR(e.name)) continue;
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) next.push(full);
+        else if (e.isFile() && media.isMedia(e.name) && !media.isUnfinishedDownload(e.name)) out.push(media.makeTrack(full, root));
+      }
+    });
+    dirs = next;
   }
-  await walk(root, 0);
   out.sort((a, b) => coll.compare(a.rel, b.rel) || coll.compare(a.name, b.name));
   return media.markVideos(out);
+}
+// the last scan of each library folder is kept (its songs' places under the folder) in <audio data>/library-cache/, so
+// the library is there at once at the next start — the folder is read again behind it (as the desktop app). Written
+// only when the songs changed (the memory card), to a .tmp file first.
+const cacheFile = (dir, root) => path.join(dir, crypto.createHash('sha1').update(String(root)).digest('hex') + '.json');
+const cacheText = (root, tracks) => JSON.stringify({ root, files: tracks.map(t => path.relative(root, t.path)), videos: tracks.map((t, i) => (t.video ? i : -1)).filter(i => i >= 0) });
+async function cacheLoad(dir, root) {
+  try {
+    const text = await fsp.readFile(cacheFile(dir, root), 'utf8');
+    const d = JSON.parse(text);
+    if (!d || d.root !== root || !Array.isArray(d.files)) return null;
+    const vid = new Set(d.videos || []);
+    return { text, tracks: d.files.map((rel, i) => { const t = media.makeTrack(path.join(root, rel), root); if (vid.has(i)) t.video = true; return t; }) };
+  } catch { return null; }
+}
+async function cacheSave(dir, root, text) {
+  const file = cacheFile(dir, root), tmp = file + '.tmp';
+  try {
+    await fsp.mkdir(dir, { recursive: true });
+    const fh = await fsp.open(tmp, 'w');
+    try { await fh.writeFile(text, 'utf8'); await fh.sync(); } finally { await fh.close(); }
+    await fsp.rename(tmp, file);
+    return true;
+  } catch { await fsp.unlink(tmp).catch(() => {}); return false; }
 }
 function buildTree(tracks) {
   const root = { name: '', key: '', count: 0, children: new Map() };
@@ -58,11 +95,21 @@ function searchRank(t, q, first) {
   if (n.includes(first)) return 6;
   return 7;
 }
+// (the ranks of searchRank, with its patterns made once and each name's bare form worked out once — a search of a
+// big library ranks thousands of songs; as the desktop app)
 function rankResults(list, q, terms) {
   if (!terms.length) return list;
-  return list.map((t, i) => ({ t, i, r: searchRank(t, q, terms[0]) }))
-    .sort((a, b) => a.r - b.r || coll.compare(bareName(a.t.name), bareName(b.t.name)) || a.i - b.i)
-    .map(x => x.t);
+  const first = terms[0];
+  const wordRe = (w) => new RegExp('(^|[^\\p{L}\\p{N}\\p{M}])' + escRe(w), 'u');
+  const reQ = wordRe(q), reF = first === q ? reQ : wordRe(first);
+  const rows = list.map((t, i) => {
+    const n = t.name.toLowerCase(), b = bareName(n);
+    const r = n.startsWith(q) ? 0 : b.startsWith(q) ? 1 : reQ.test(n) ? 2 : (n.startsWith(first) || b.startsWith(first)) ? 3
+      : n.includes(q) ? 4 : reF.test(n) ? 5 : n.includes(first) ? 6 : 7;
+    return { t, i, r, b: bareName(t.name) };
+  });
+  rows.sort((a, b) => a.r - b.r || coll.compare(a.b, b.b) || a.i - b.i);
+  return rows.map(x => x.t);
 }
 const haystack = (t) => (t.name + ' ' + t.rel + ' ' + t.rootName + ' ' + t.ext + (t.video ? ' video' : t.yt ? ' youtube' : '')).toLowerCase();
 const pathKey = (p) => (isWin ? String(p).toLowerCase() : String(p));
@@ -78,12 +125,22 @@ class Library extends EventEmitter {
     this.watchTimers = new Map();
     this.remoteRoots = opts.remoteRoots || (() => []);   // NAS mount points: no file watching there, rescanned now and then
     this.scanTimeoutMs = opts.scanTimeoutMs || 10 * 60000;
+    this.cacheDir = opts.cacheDir || '';       // the last scans (none: not kept)
   }
   bump() { this.version++; this.emit('change', this.version); }
   load(list) {
     this.folders = (Array.isArray(list) ? list : []).filter(f => f && f.path).map(f => ({ path: f.path, enabled: f.enabled !== false, tracks: [], tree: buildTree([]), scanning: true, missing: false }));
     this.bump();
-    return Promise.all(this.folders.map(f => this.scan(f)));
+    return Promise.all(this.folders.map(async (f) => { await this.fromCache(f); return this.scan(f); }));
+  }
+  // the folder's songs as the last scan found them, while it is read again (it is still "scanning")
+  async fromCache(f) {
+    if (!this.cacheDir) return;
+    const c = await cacheLoad(this.cacheDir, f.path);
+    if (!c || !f.scanning || f.tracks.length || !this.folders.includes(f)) return;
+    f.cacheText = c.text;
+    f.tracks = c.tracks; f.tree = buildTree(f.tracks);
+    this.reindex(); this.bump();
   }
   saved() { return this.folders.map(f => ({ path: f.path, enabled: f.enabled })); }
   find(root) { return this.folders.find(f => f.path === root); }
@@ -103,6 +160,7 @@ class Library extends EventEmitter {
     if (i < 0) return false;
     this.folders.splice(i, 1);
     this.unwatch(root);
+    if (this.cacheDir) fsp.unlink(cacheFile(this.cacheDir, root)).catch(() => {});
     this.reindex(); this.bump();
     return true;
   }
@@ -114,11 +172,19 @@ class Library extends EventEmitter {
     try { ok = await withTimeout(fsp.stat(f.path).then(st => st.isDirectory(), () => false), 15000, false); } catch {}
     const wasMissing = f.missing;
     f.missing = !ok;
-    f.tracks = ok ? await withTimeout(scanFolder(f.path), this.scanTimeoutMs, []) : [];
+    // (a scan that takes too long — a slow NAS at power-on: the songs of the last scan stay, and its cache is not emptied)
+    const TOO_LONG = {};
+    const found = ok ? await withTimeout(scanFolder(f.path), this.scanTimeoutMs, TOO_LONG) : [];
+    const tooLong = found === TOO_LONG;
+    f.tracks = tooLong ? (f.cacheText ? f.tracks : []) : found;
     f.tree = buildTree(f.tracks);
     f.scanning = false;
     this.reindex(); this.bump();
     if (ok) this.watch(f.path); else this.unwatch(f.path);
+    if (ok && !tooLong && this.cacheDir && this.folders.includes(f)) {
+      const text = cacheText(f.path, f.tracks);
+      if (text !== f.cacheText && await cacheSave(this.cacheDir, f.path, text)) f.cacheText = text;
+    }
     if (wasMissing && ok) this.emit('available', f);
   }
   rescanAll() { return Promise.all(this.folders.map(f => this.scan(f))); }
@@ -190,4 +256,4 @@ class Library extends EventEmitter {
   }
 }
 
-module.exports = { Library, scanFolder, buildTree, findNode, rankResults, bareName, searchRank };
+module.exports = { Library, scanFolder, buildTree, findNode, rankResults, bareName, searchRank, mapPool };

@@ -8,6 +8,7 @@ const { clamp, coll, folderName, isInside, safeName, YT_WATCH } = require('./uti
 const { parseM3U, m3uText } = require('./playlists');
 const { TRANSITIONS, SPEEDS, QUALITIES } = require('./player');
 const SETORDER = require('../settings-order');
+const playReport = require('./play-report');
 
 function makeHandlers(ctx) {
   const { player: P, library: L, playlists: PL, youtube: Y, storage: ST, system: SYS, cfg } = ctx;
@@ -60,6 +61,8 @@ function makeHandlers(ctx) {
       tvnext: () => tvSay('next'),          // the slideshow: the next picture now
       // Bluetooth: back to the player (the phone playing through the Pi is disconnected)
       btback: () => { if (ctx.bt) ctx.bt.back().then((r) => P.toast(r.ok ? r.msg : r.error, !r.ok)).catch(() => {}); },
+      // the announcement button (when it is turned on in Settings): the music lowered ⇄ back
+      announce: () => { if (P.ann.on) P.announce(!P.annActive); else P.toast('The announcement button is turned off (Settings)', true); },
     }[cmd];
     if (!f) return false;
     f(); P.changed(); return true;
@@ -97,6 +100,13 @@ function makeHandlers(ctx) {
           break;
         case 'cueVolume': P.setCueVolume(value); break;
         case 'cueSpeed': P.setCueSpeed(value); break;
+        // skip the silence at the start and the end of songs (files in folders only; each measured once)
+        case 'trimSilence': P.setTrimSilence(!!value); break;
+        // warn when a schedule saved overlaps another on the same sound card (scheduleSave then asks: confirm)
+        case 'schedOverlapWarn':
+          cfg.set({ schedOverlapWarn: !!value }); cfg.saveSoon(); P.settingsChanged();
+          P.toast(value ? 'Schedules: a warning when one overlaps another' : 'Schedules: no overlap warning');
+          break;
         default: return { ok: false, error: 'unknown setting' };
       }
       return said();
@@ -107,6 +117,7 @@ function makeHandlers(ctx) {
       return { ok: true, loop: S.loopMode, shuffle: S.shuffle, stopEach: S.stopEach, removePlayed: S.removePlayed, clearEnd: S.clearEnd, speed: S.speed,
         leveling: S.leveling, transition: S.transition, fadeLen: S.fadeLen, timeMode: S.timeMode, resumeLong: S.resumeLong, resumeOnBoot: S.resumeOnBoot,
         longCut: { ...S.longCut }, clock12: !!S.clock12, fadeNow: P.fadeNow(), fadeLens: P.timingState().fadeLens,
+        trimSilence: !!P.trimOn, schedOverlapWarn: !!cfg.get('schedOverlapWarn', false), announce: { ...P.ann }, annLevels: [10, 20, 30, 40, 50],
         volume: S.volume, muted: S.muted, cueOn: S.cueOn, cueVolume: S.cueVolume, cueSpeed: S.cueSpeed, ytQuality: S.ytQuality, ytAddLib: S.ytAddLib, ytMode: S.ytMode, ytWhere: S.ytWhere,
         ytFolder: path.resolve(Y.saveFolder()), playlistFolder: cfg.get('playlistFolder') || null, musicFolder: ST.musicDir,
         ytNasMode: ['copy', 'move'].includes(cfg.get('ytNasMode')) ? cfg.get('ytNasMode') : 'off', ytNasFolder: cfg.get('ytNasFolder') || '', ytNasWaiting: Y.nasWaiting(),
@@ -130,12 +141,13 @@ function makeHandlers(ctx) {
       return r;
     },
     // the entries' own timing (the dialogs Play only part… / Wait after this song…): cut (seconds ≥ 5 · -1 the whole song ·
-    // 0 clears), wait (seconds · 0 clears), stop (bool); what is left out stays as it is
-    timing: ({ ids, cut, wait, stop } = {}) => {
+    // 0 clears), stop (bool), the wait — one kind: wait (seconds · 0 clears every kind), waitUntil ('HH:MM' · '' clears),
+    // waitNext (true: until the next song's set time · false clears); what is left out stays as it is
+    timing: ({ ids, cut, wait, stop, waitUntil, waitNext } = {}) => {
       const list = entries(ids);
       if (!list.length) return gone();
       fresh();
-      const r = P.setTiming(list, { cut, wait, stop });
+      const r = P.setTiming(list, { cut, wait, stop, waitUntil, waitNext });
       if (r.ok) P.toast(r.msg);
       return r;
     },
@@ -228,6 +240,15 @@ function makeHandlers(ctx) {
 
     // ---------------- library ----------------
     folders: () => ({ ok: true, items: L.list() }),
+    // the Songs list's lengths (Settings › Show / hide, off unless switched on): the songs on screen → the lengths known
+    // now; the others are read one at a time after the queue's songs and come as 'dur' events (songs of the library only)
+    durWant: ({ paths } = {}) => {
+      const list = (Array.isArray(paths) ? paths : []).slice(0, 300).filter(p => typeof p === 'string' && allowed(p));
+      const known = {};
+      for (const p of list) { const s = P.durations.get(p); if (s > 0) known[p] = s; }
+      P.durations.wantLater(list.filter(p => !(p in known)));
+      return { ok: true, known };
+    },
     browse: ({ root, key = '' }) => { const b = L.browse(root, key); if (!b) return { ok: false, error: 'Folder not found' }; return { ok: true, ...b, songs: b.songs.map(t => P.rTrack(t)) }; },
     search: ({ q, limit }) => { const r = L.search(q, Math.min(+limit || 200, 500)); return { ok: true, total: r.total, items: r.items.map(t => P.rTrack(t)) }; },
     coll: ({ which }) => ({ ok: true, items: P.collTracks(which).slice(0, 500).map(t => P.rTrack(t, { extra: P.collExtra(which, t) })) }),
@@ -439,7 +460,15 @@ function makeHandlers(ctx) {
 
     // ---------------- scheduler (songs at set times) ----------------
     schedules: () => ctx.scheduler.list(),
-    scheduleSave: ({ item }) => { const r = ctx.scheduler.upsert(item || {}); if (r.ok) P.toast(r.msg); return r; },
+    // item; force: save it even when it overlaps another (with the overlap warning on: { ok:false, confirm:true, overlap })
+    scheduleSave: ({ item, force } = {}) => {
+      if (!force && cfg.get('schedOverlapWarn', false)) {
+        const c = ctx.scheduler.check(item || {});
+        const ov = !c.error && c.item.enabled ? ctx.scheduler.overlaps({ ...c.item, id: (item && item.id) || '' }) : [];
+        if (ov.length) return { ok: false, confirm: true, overlap: ov, error: ov.length === 1 ? 'This schedule overlaps another one' : `This schedule overlaps ${ov.length} times` };
+      }
+      const r = ctx.scheduler.upsert(item || {}); if (r.ok) P.toast(r.msg); return r;
+    },
     scheduleDelete: ({ id }) => { const r = ctx.scheduler.remove(String(id || '')); if (r.ok) P.toast(r.msg); return r; },
     scheduleEnable: ({ id, enabled }) => ctx.scheduler.setEnabled(String(id || ''), !!enabled),
     schedulerOn: ({ on }) => { const r = ctx.scheduler.setOn(!!on); P.toast(r.msg); return r; },
@@ -494,7 +523,10 @@ function makeHandlers(ctx) {
     },
     setDevice: async ({ which, id }) => {
       if (which !== 'out' && which !== 'cue') return { ok: false, error: 'unknown' };
-      fresh(); await P.chooseDevice(which, String(id)); return said();
+      fresh();
+      const r = await P.chooseDevice(which, String(id));
+      if (r && r.ok === false) return r;          // (the Recorder's card: refused)
+      return said();
     },
     testSound: async ({ which }) => {
       const S = P.S;
@@ -712,6 +744,31 @@ function makeHandlers(ctx) {
       }
       return { ok: true, defaults: FQ.defaults() };
     },
+
+    // ---------------- 1.3.0: stop at a time, the announcement button, the Play log as a table, the operator lock ----------------
+    // Stop at a time: the times that are set (each with `when`: the next time it stops the music) and the next one
+    stopAtList: () => ({ ok: true, list: P.stopAt.json(), next: P.stopAt.status() }),
+    // item { id? (to change one), time 'HH:MM', kind 'end' (silent at the time) | 'start' (the fade starts then), fade 1–300 s,
+    // daily (every day; else once: at — the day it comes next, or the one given) }
+    stopAtSave: ({ item } = {}) => { fresh(); return P.stopAt.put(item && typeof item === 'object' ? item : {}); },
+    stopAtDelete: ({ id } = {}) => { fresh(); return P.stopAt.remove(id); },
+    stopAtClear: () => { fresh(); return P.stopAt.clear(); },
+    // the announcement button: its settings ({ on: shown, level: 10–50 %}) …
+    announceSet: ({ on, level } = {}) => { fresh(); const r = P.setAnnounceCfg({ on, level }); return r.ok ? { ...r, msg: P.lastToast } : r; },
+    // … and the button itself: on (lowered) / off (back); without `on` it changes over
+    announce: ({ on } = {}) => {
+      if (!P.ann.on) return { ok: false, error: 'The announcement button is turned off (Settings)' };
+      fresh(); P.announce(on === undefined || on === null ? !P.annActive : !!on);
+      return { ok: true, active: P.annActive, msg: P.lastToast };
+    },
+    // the months of the Play log (newest first) — each can be saved as a table (GET /api/playreport.csv)
+    playLogMonths: async () => ({ ok: true, months: ctx.logs && ctx.logs.play ? await playReport.months(ctx.logs.play) : [] }),
+    // the operator lock (lock.js): Settings and the Scheduler ask for a PIN
+    lockState: (_b, meta = {}) => (ctx.lock ? ctx.lock.state(meta.token) : { ok: true, on: false, open: true }),
+    lockSet: (b = {}, meta = {}) => { if (!ctx.lock) return { ok: false, error: 'The lock is not available' }; fresh(); const r = ctx.lock.set(b, meta.token); if (r.ok) P.toast(r.msg); return r; },
+    lockUnlock: ({ pin } = {}) => { if (!ctx.lock) return { ok: false, error: 'The lock is not available' }; return ctx.lock.unlock(pin); },
+    lockNow: (_b, meta = {}) => { if (!ctx.lock) return { ok: true }; return ctx.lock.lockNow(meta.token); },      // (only the page that pressed the padlock is locked: it says so itself)
+    lockKeep: (_b, meta = {}) => (ctx.lock ? ctx.lock.keep(meta.token) : { ok: true, open: true }),
   };
   return { handlers: H, runCommand };
 }

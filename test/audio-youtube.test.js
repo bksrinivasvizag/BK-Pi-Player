@@ -231,10 +231,10 @@ test('a live stream that "plays" but gives no sound (the position stands still) 
   // a live stream's address is kept only for a short while (a broadcast that ends gives silence, with no error)
   assert.ok(env.app.youtube.streams.get('OLDbroadcst').expires - Date.now() <= 2 * 60000);
   y.st.now = 'NEWbroadcst';                                             // the broadcast ended: mpv waits, silently
-  env.P.liveStallMs = 40;
+  env.P.liveStallMs = 300;                 // (wide enough that a busy machine doesn't reach it during the short wait below)
   env.P.liveWatch(15); assert.equal(env.P.state().reconnecting, false);
   await wait(20); env.P.liveWatch(15); assert.equal(env.P.state().reconnecting, false, 'not yet');
-  await wait(40); env.P.liveWatch(15);
+  await wait(320); env.P.liveWatch(15);
   assert.equal(env.P.state().reconnecting, true, 'no sound for a while: reconnecting');
   await wait(80); await settle(20);
   assert.match(env.main.loads.at(-1).src.url, /\/NEWbroadcst\//);

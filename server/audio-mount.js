@@ -106,7 +106,7 @@ class AudioMount extends EventEmitter {
     const storage = storageView(o.storage, storageOver, regs);      // (the music folder and YouTube of the view are set below)
 
     let server = null;
-    const library = new Library({ remoteRoots: () => storage.remoteRoots() });
+    const library = new Library({ remoteRoots: () => storage.remoteRoots(), cacheDir: path.join(dataDir, 'library-cache') });
     const durations = new Durations(path.join(dataDir, 'durations.json'), ao.probe ? { probe: ao.probe } : {});
     const youtube = new YouTube({ dataDir, toolDir: o.toolDir, cfg, defaultFolder: path.join(musicDir, 'YouTube'), ...(ao.youtube || {}) });
     storageOver.musicDir = musicDir; storageOver.youtube = youtube;
@@ -124,8 +124,14 @@ class AudioMount extends EventEmitter {
     const { makeLogs } = require('./audio/play-log');
     const folderQueue = ao.folderQueue || makeFolderQueue({ cfg, durations, ...(ao.folderQueueOpts || {}) });
     const logs = ao.logs || makeLogs(dataDir, ao.logNow);
+    // skip the silence at the start and the end of songs (silence.js: measured once per file, kept in silence.json)
+    const { Silence } = require('./audio/silence');
+    const silence = ao.silence || new Silence({ dataDir, ...(ao.silenceRun ? { run: ao.silenceRun } : {}), ...(ao.silenceSaveMs ? { saveMs: ao.silenceSaveMs } : {}) });
     const player = new Player({ cfg, library, durations, youtube, makeEngine, log, version: o.version, hostname: os.hostname(), timers: ao.timers, hwVolume,
-      uptime: ao.uptime, liveRetryDelays: ao.liveRetryDelays, schedFade: ao.schedFade, folderQueue, playLog: logs.play });
+      uptime: ao.uptime, liveRetryDelays: ao.liveRetryDelays, schedFade: ao.schedFade, folderQueue, playLog: logs.play, silence, annMs: ao.annMs });
+    // the operator lock: a PIN for Settings and the Scheduler (lock.js; http.js asks it before each request)
+    const { OperatorLock } = require('./audio/lock');
+    const lock = new OperatorLock({ cfg, ...(ao.lockNow ? { now: ao.lockNow } : {}) });
     const playlists = new Playlists(dataDir, cfg, (entries) => player.resolveEntries(entries));
     const backup = new Backup({ cfg, paths: o.paths, dataDir, musicDir, tvDir: o.tvDir, storage, system, player, log, now: ao.backupNow, statusFile: ao.imageStatusFile });
     const { PendriveOffer } = require('./pendrive');
@@ -150,16 +156,29 @@ class AudioMount extends EventEmitter {
 
     const ctx = {
       player, library, playlists, youtube, storage, system, cfg, port: o.port, engine: engineKind, scheduler, backup, tv, bt, pendrive,
-      folderQueue, logs, getKey: o.getKey, setKey: o.setKey,
+      folderQueue, logs, getKey: o.getKey, setKey: o.setKey, lock, silence,
     };
     const { handlers, runCommand } = makeHandlers(ctx);
     const allowed = (p) => typeof p === 'string' && path.isAbsolute(p) && storage.allowedRoots(library.folders.map(f => f.path)).some(r => isInside(p, r));
+    // the Recorder (recorder.js): records a sound input of ANOTHER sound card than the one the player plays on, to a file
+    // (Settings › Recording; recording schedules). It refuses the player's card, and the player refuses to move onto the card
+    // it records from (cardBusy). Its state is the pages' status.rec.
+    const { makeRecorder, recHandlers, REC_LOCKED } = require('./audio/rec-handlers');
+    const recorder = ao.recorder || makeRecorder({ cfg, dataDir, musicDir, log, toast: (m, e) => player.toast(m, e),
+      outCard: () => player.sinkNow.out || player.findDevice(player.S.outputDeviceId, player.S.outputDeviceName) || 'default',
+      clockOk: ao.schedClockOk || (() => tv.clockOk === true), folderOk: allowed, hist: (l) => logs.sched.write(l), ...(ao.recOpts || {}) });
+    player.cardBusy = (id) => recorder.cardBusy(id);
+    player.recState = () => recorder.recState();
+    recorder.on('change', () => player.changed());
+    Object.assign(handlers, recHandlers(recorder, ctx));
+    lock.addLocked(REC_LOCKED);                       // its settings and recording schedules: locked like Settings / the Scheduler
+    ctx.recorder = recorder;
     server = createServer({
-      player, library, storage, system, backup, tv: tracked(tv, regs), bt, handlers, runCommand, getKey: o.getKey, allowed, log, pendrive,
+      player, library, storage, system, backup, tv: tracked(tv, regs), bt, handlers, runCommand, getKey: o.getKey, allowed, log, pendrive, lock, logs, recorder,
       webDir: o.webDir, phoneDir: o.phoneDir, iconFile: path.join(o.webDir, 'icon.png'),
     });
-    this.parts = { pendrive, ctx, player, library, playlists, youtube, durations, scheduler, backup, bt, handlers, runCommand, server, alsa, cfg };
-    Object.assign(this, { player, library, playlists, youtube, durations, scheduler, backup, bt, handlers, runCommand, ctx });
+    this.parts = { pendrive, ctx, player, library, playlists, youtube, durations, scheduler, backup, bt, handlers, runCommand, server, alsa, cfg, lock, silence, recorder };
+    Object.assign(this, { player, library, playlists, youtube, durations, scheduler, backup, bt, handlers, runCommand, ctx, lock, silence, recorder });
     this.requestHandler = server.server.listeners('request')[0];
 
     // pendrive plugged in / NAS back: folders that were missing come back, waiting YouTube files move
@@ -187,6 +206,8 @@ class AudioMount extends EventEmitter {
     const { player, scheduler, backup, bt, youtube } = this;
     this.on_ = true;
     await player.init();
+    // the Recorder: a recording a power cut left is finished; its timers (and recording schedules) start
+    if (ao.recorderRun !== false) await this.recorder.begin().catch((e) => log(`recorder: ${e.message}`));
     if (ao.schedulerRun !== false) scheduler.start();
     if (ao.backupRun !== false) backup.start();
     if (ao.btRun !== false) bt.start().catch((e) => log(`bluetooth: ${e.message}`));
@@ -209,10 +230,12 @@ class AudioMount extends EventEmitter {
     p.library.close();
     await p.bt.stop().catch(() => {});
     await p.server.close();
+    if (p.recorder) await p.recorder.close().catch(() => {});      // (a running recording is stopped and saved)
     await p.player.close();
     p.durations.save();
+    if (p.silence && p.silence.close) await p.silence.close();
     this.parts = null; this.requestHandler = null;
-    for (const k of ['player', 'library', 'playlists', 'youtube', 'durations', 'scheduler', 'backup', 'bt', 'handlers', 'runCommand', 'ctx']) this[k] = null;
+    for (const k of ['player', 'library', 'playlists', 'youtube', 'durations', 'scheduler', 'backup', 'bt', 'handlers', 'runCommand', 'ctx', 'lock', 'silence', 'recorder']) this[k] = null;
     this.emit('change');
   }
 

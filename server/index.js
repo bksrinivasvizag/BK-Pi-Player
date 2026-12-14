@@ -30,12 +30,16 @@ function args(argv) {
     return;
   }
   if (a.unlock) {
-    // a forgotten PIN of Settings › What this Pi does (`bk-player unlock`, with the player stopped): the lock is removed
+    // a forgotten PIN (`bk-player unlock`, with the player stopped): the lock of Settings › What this Pi does and the
+    // audio player's operator lock (Settings and the Scheduler; audio/lock.js) are removed
     const { Config, defaultDataDir } = require('./config');
+    const { PREFIX } = require('./audio-cfg');
     const c = new Config(a.data || defaultDataDir()); c.load();
     const had = !!c.get('modeLock', null);
-    c.set({ modeLock: null }); c.saveNow();
+    const op = c.get(PREFIX + 'operatorLock', null), hadOp = !!(op && op.on);
+    c.set({ modeLock: null, [PREFIX + 'operatorLock']: { on: false } }); c.saveNow();
     console.log(had ? 'The PIN lock of “What this Pi does” is removed.' : '“What this Pi does” was not locked.');
+    console.log(hadOp ? 'The operator lock of the audio player (Settings and the Scheduler) is removed.' : 'The audio player’s Settings and Scheduler were not locked.');
     return;
   }
   const app = await createApp({ port: a.port, dataDir: a.data, videoDir: a.videos, engine: a.engine });

@@ -6,7 +6,7 @@
 #   bk-player restart   restart the player
 #   bk-player cards     the sound cards the Pi sees
 #   bk-player version
-#   bk-player unlock    remove the PIN lock of Settings › What this Pi does (a forgotten PIN)
+#   bk-player unlock    remove the PIN locks (a forgotten PIN): Settings › What this Pi does, and the audio player's operator lock
 APP=/opt/bk-video-player
 DATA=/var/lib/bk-video-player
 PORT=$(sed -n 's/^BKP_PORT=//p' /etc/default/bk-video-player 2>/dev/null); PORT=${PORT:-8081}

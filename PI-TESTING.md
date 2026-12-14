@@ -98,6 +98,33 @@ player inside this app (it ran on a Pi as the separate BK Audio Player, but the 
 - [ ] After running the installer on Raspberry Pi OS Lite: a new SSH login no longer starts PipeWire (`systemctl --user status pipewire` says masked) and the card's volume stays at 100 %.
 - [ ] `sudo bash install.sh --uninstall` turns PipeWire on again for logins.
 
+## Audio player 1.3.0: the Recorder, Stop at…, announcements, operator lock and the rest
+The Recorder needs a USB sound card with a mic / line input, other than the card the music plays on (on 192.168.20.17: a second USB card).
+- [ ] Settings › Recording lists only the input card — never the card the music plays on; with no second card it says one is needed.
+- [ ] Choosing the music's card in Settings › Sound output while recording from it is refused.
+- [ ] A 2-minute recording in MP3, WAV and FLAC: the meters move, pause leaves a gap out, Stop and save gives a file that plays; the time by the clock counts.
+- [ ] Markers (M key / the marker button): a WAV and an MP3 open in Adobe Audition with "Marker 01", "Marker 02" … at their places; a FLAC has its “… markers.csv”.
+- [ ] Recording *Stop at…* in 2 minutes: it stops and saves by itself, with a toast.
+- [ ] A recording schedule (in 2 minutes, for 2 minutes) starts and stops by itself; a schedule's time during a recording by hand adds a marker.
+- [ ] Pull the power during a WAV recording: after the start the file is saved, its length is right and the markers are there.
+- [ ] Recording and playing music at the same time for an hour: no clicks or gaps in either; the Pi's load stays low (`top`).
+- [ ] Wait until a time of day / until the next set time after a song: silence until then, then the right song.
+- [ ] Stop at… (both kinds, once and every day): the music fades out and stops at the time; a schedule after it still plays.
+- [ ] A schedule with "fade out 30 s before": the music is silent at the time, and its song starts on the dot.
+- [ ] The announcement button (and key A) lowers the music to the level chosen and brings it back; the phone's button too.
+- [ ] Skip silence: a song with 10 s of silence at the start starts at once; the first time a song is measured nothing is heard late.
+- [ ] Overlap warning: two schedules that run into each other are named; Save anyway saves.
+- [ ] History › Export to Excel…: the month's file opens in Excel with the names in Telugu / Hindi correct.
+- [ ] Operator lock: a PIN asked before Settings and the Scheduler on the page and the phone; playing, volume, Stop at… still free; `bk-player unlock` removes it.
+- [ ] A large NAS library opens at once after a restart (the cached list), then updates.
+
+## Audio player 1.3.1: Find a setting, Songs list lengths, queue tags, pre-listen
+- [ ] Settings › "Find a setting…": "nas", "smb", "password", "startup" lead to the right rows; the Storage tabs' rows are found too; Esc clears, a second Esc closes.
+- [ ] Show / hide › "Song lengths in the Songs list" on a NAS library of a few thousand songs: lengths come in for the rows on screen while scrolling; the queue's own
+  lengths come first; music that is playing has no gaps meanwhile; after a restart the lengths read before are there at once.
+- [ ] The queue in the Studio theme / with the folder line hidden: set time, wait, part and stop tags beside the names; the rows stay one height.
+- [ ] Pre-listen on a phone: the boxed × closes it; "Add to queue" adds the song; on a narrow screen the two named buttons go to the next line together.
+
 ## Known limits of this first version
 - Cut only: no cross-fade between items, and the next item is not preloaded (a short black moment between items is possible).
 - A video's place after **Black** is kept by re-opening the file at that second (a stream link restarts).

@@ -1,4 +1,8 @@
 // Settings, queue, favourites… kept in <data>/config.json (written atomically, a moment after each change).
+// Saved so that a power cut can't leave a half-written file: written to a .tmp file, flushed to the memory card, then
+// put in place — and the last good file is kept as config.json.bak (renewed at most every 10 minutes, when a change is
+// saved). A file that can't be read at start-up is never saved over: it is set aside (config.json.damaged-<time>) and
+// the .bak copy is used instead (cfg.note says which, for the log). (As in the BK Audio Player.)
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -24,11 +28,24 @@ class Config {
   }
   load() {
     fs.mkdirSync(this.dir, { recursive: true });
-    try { this.data = JSON.parse(fs.readFileSync(this.file, 'utf8')) || {}; }
-    catch (e) {
-      this.data = {};
+    const read = (f) => { const o = JSON.parse(fs.readFileSync(f, 'utf8')); if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('not settings'); return o; };
+    const bak = this.file + '.bak';
+    const mtime = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
+    this.note = null;
+    if (!fs.existsSync(this.file)) {               // the first start — or the file is gone: the last good copy, if there is one
+      try { this.data = read(bak); this.note = { how: 'missing', from: mtime(bak), aside: '' }; } catch { this.data = {}; }
+    } else {
+      try { this.data = read(this.file); return this.data; } catch {}
       // a damaged file is kept aside, never silently overwritten
-      if (e.code !== 'ENOENT') { try { fs.copyFileSync(this.file, this.file + '.damaged-' + Date.now()); } catch {} }
+      let aside = this.file + '.damaged-' + Date.now();
+      try { fs.renameSync(this.file, aside); } catch { aside = ''; }
+      try { this.data = read(bak); this.note = { how: 'bak', from: mtime(bak), aside }; }
+      catch { this.data = {}; this.note = { how: 'lost', aside }; }
+    }
+    if (this.note) {
+      const n = this.note, when = n.from ? new Date(n.from).toISOString() : '';
+      console.error(n.how === 'lost' ? `config.json was damaged and there was no good copy of it: the player starts with empty settings${n.aside ? ` (the damaged file: ${n.aside})` : ''}`
+        : `config.json was ${n.how === 'missing' ? 'missing' : 'damaged'}: the last good copy (config.json.bak, ${when}) is in use${n.aside ? ` (the damaged file: ${n.aside})` : ''}`);
     }
     return this.data;
   }
@@ -41,8 +58,19 @@ class Config {
     clearTimeout(this.timer); this.timer = null;
     this.frozen = true;
     fs.mkdirSync(this.dir, { recursive: true });
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify(data, null, 1));
-    fs.renameSync(this.file + '.tmp', this.file);
+    this.write(JSON.stringify(data, null, 1));
+  }
+  // the .tmp file, flushed to the card, then put in place (a power cut leaves the old file or the new one, never half
+  // of one); the file in place before it — a good one: read at start-up or flushed when written — becomes the .bak
+  write(json) {
+    const tmp = this.file + '.tmp';
+    const fd = fs.openSync(tmp, 'w');
+    try { fs.writeFileSync(fd, json); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    if (Date.now() - (this.bakAt || 0) > 600000) {
+      this.bakAt = Date.now();
+      try { if (fs.existsSync(this.file)) fs.copyFileSync(this.file, this.file + '.bak'); } catch {}
+    }
+    fs.renameSync(tmp, this.file);
   }
   saveNow() {
     clearTimeout(this.timer); this.timer = null;
@@ -51,8 +79,7 @@ class Config {
       const json = JSON.stringify(this.data, null, 1);
       if (json === this.written) return;          // nothing changed: the memory card is not written
       fs.mkdirSync(this.dir, { recursive: true });
-      fs.writeFileSync(this.file + '.tmp', json);
-      fs.renameSync(this.file + '.tmp', this.file);
+      this.write(json);
       this.written = json;
     } catch (e) { console.error('config save failed:', e.message); }
   }

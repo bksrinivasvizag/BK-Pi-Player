@@ -74,6 +74,7 @@ class Durations {
     this.map = new Map();        // path → seconds (what the pages see)
     this.cache = {};             // path → { s, k: size|mtime }
     this.queue = [];
+    this.later = [];             // the songs on screen in a page's Songs list (wantLater): after the queue's, one at a time
     this.running = 0;
     this.onChange = () => {};
     try { this.cache = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch {}
@@ -81,11 +82,11 @@ class Durations {
     this.saveTimer = null;
   }
   get(p) { return this.map.get(p) || 0; }
-  set(p, s) {
+  set(p, s, list = false) {
     if (!(s > 0)) return;
     if (Math.abs((this.map.get(p) || 0) - s) < 0.5) return;
     this.map.set(p, s);
-    this.onChange(p, s);
+    this.onChange(p, s, list);
   }
   // ask for the lengths of these songs (only those not known yet)
   want(paths) {
@@ -95,22 +96,39 @@ class Durations {
     }
     this.pump();
   }
+  // the songs on screen in a page's Songs list (Settings › Show / hide › "Song lengths in the Songs list", off unless
+  // switched on): read one at a time, only while none of the queue's waits; a newer list replaces the older one, so the
+  // songs scrolled away before their turn are dropped
+  wantLater(paths) {
+    this.later = [];
+    for (const p of paths) {
+      if (!p || this.map.has(p) || /^https?:/i.test(p) || this.queue.includes(p) || this.later.includes(p)) continue;
+      this.later.push(p);
+      if (this.later.length >= 300) break;
+    }
+    this.pump();
+  }
   pump() {
     while (this.running < 2 && this.queue.length) {
       const p = this.queue.shift();
       this.running++;
       this.one(p).finally(() => { this.running--; this.pump(); });
     }
+    if (!this.running && this.later.length) {
+      const p = this.later.shift();
+      this.running++;
+      this.one(p, true).finally(() => { this.running--; this.pump(); });
+    }
   }
-  async one(p) {
+  async one(p, list = false) {
     let st; try { st = await fsp.stat(p); } catch { return; }
     const k = st.size + '|' + Math.round(st.mtimeMs);
     const c = this.cache[p];
-    if (c && c.k === k && c.s > 0) { this.set(p, c.s); return; }
+    if (c && c.k === k && c.s > 0) { this.set(p, c.s, list); return; }
     const s = await this.probe(p);
     if (s > 0) {
       this.cache[p] = { s, k };
-      this.set(p, s);
+      this.set(p, s, list);
       clearTimeout(this.saveTimer);
       this.saveTimer = setTimeout(() => this.save(), 3000);
     }

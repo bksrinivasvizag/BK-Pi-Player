@@ -9,6 +9,16 @@ const path = require('path');
 const { fileURLToPath } = require('url');
 const { safeName, YT_WATCH: YT_VIDEO, YT_LIVE_PAGE, isWin } = require('./util');
 const fq = require('./folder-queue');
+// a playlist is written so that a power cut leaves the old file or the new one, never half of one: to a .tmp file,
+// flushed, then put in place (as the desktop app)
+async function writeFileSafe(file, text) {
+  const tmp = file + '.tmp';
+  try {
+    const fh = await fsp.open(tmp, 'w');
+    try { await fh.writeFile(text, 'utf8'); await fh.sync(); } finally { await fh.close(); }
+    await fsp.rename(tmp, file);
+  } catch (e) { await fsp.unlink(tmp).catch(() => {}); throw e; }
+}
 // a YouTube video, or a YouTube live channel (its live page: what it streams live when the playlist plays)
 const YT_WATCH = { test: (p) => YT_VIDEO.test(p) || YT_LIVE_PAGE.test(p) };
 
@@ -16,13 +26,21 @@ const isM3U = (f) => /\.m3u8?$/i.test(f);
 const itemPath = (it) => (typeof it === 'string' ? it : it.path);
 const pathKey = (p) => (YT_WATCH.test(p) || fq.isFolderLine(p) ? p : isWin ? path.resolve(p).toLowerCase() : path.resolve(p));
 
-// a song's own timing kept with it: { cut, wait, stop, pf, pu } (seconds; cut -1 = always the whole song; pf / pu: a folder
-// that plays for a length of time / until 'HH:MM'). In an .m3u8 it is a line before the path:
-// #BKTIMING:cut=..,wait=..,stop=0|1,pf=..[,pu=HHMM] (the same as the BK Audio Player on Windows)
-const hasTiming = (it) => typeof it === 'object' && !!it && !!(it.cut || it.wait || it.stop || it.pf || it.pu);
-const timingObj = (it) => ({ ...(it.cut ? { cut: it.cut } : {}), ...(it.wait ? { wait: it.wait } : {}), ...(it.stop ? { stop: 1 } : {}), ...(it.pf ? { pf: it.pf } : {}), ...(it.pu ? { pu: it.pu } : {}) });
+// a song's own timing kept with it: { cut, wait, wu, wn, stop, pf, pu } (seconds; cut -1 = always the whole song; wu 'HH:MM':
+// a wait until a time of day; wn 1: a wait until the next song's set time; pf / pu: a folder that plays for a length of
+// time / until 'HH:MM'). In an .m3u8 it is a line before the path:
+// #BKTIMING:cut=..,wait=..,stop=0|1,pf=..[,pu=HHMM][,wu=HHMM][,wn=1] (the same as the BK Audio Player on Windows; 00:00 is wu=0000)
+const hasTiming = (it) => typeof it === 'object' && !!it && !!(it.cut || it.wait || it.stop || it.pf || it.pu || it.wu || it.wn);
+const timingObj = (it) => ({ ...(it.cut ? { cut: it.cut } : {}), ...(it.wait ? { wait: it.wait } : {}), ...(it.stop ? { stop: 1 } : {}), ...(it.pf ? { pf: it.pf } : {}), ...(it.pu ? { pu: it.pu } : {}),
+  ...(it.wu ? { wu: it.wu } : {}), ...(it.wn ? { wn: 1 } : {}) });
 const timingLine = (it) => (hasTiming(it)
-  ? `#BKTIMING:cut=${Math.round(+it.cut || 0)},wait=${Math.round(+it.wait || 0)},stop=${it.stop ? 1 : 0},pf=${Math.round(+it.pf || 0)}${/^\d\d:\d\d$/.test(it.pu || '') ? `,pu=${it.pu.replace(':', '')}` : ''}\n` : '');
+  ? `#BKTIMING:cut=${Math.round(+it.cut || 0)},wait=${Math.round(+it.wait || 0)},stop=${it.stop ? 1 : 0},pf=${Math.round(+it.pf || 0)}${/^\d\d:\d\d$/.test(it.pu || '') ? `,pu=${it.pu.replace(':', '')}` : ''}${/^\d\d:\d\d$/.test(it.wu || '') ? `,wu=${it.wu.replace(':', '')}` : ''}${it.wn ? ',wn=1' : ''}\n` : '');
+// a playlist file's text: UTF-8 — or Windows-1252, for a file another program saved in the Windows code page (names
+// with accents would otherwise come out broken)
+const m3uDecode = (buf) => {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch {}
+  try { return new TextDecoder('windows-1252').decode(buf); } catch { return Buffer.from(buf).toString('latin1'); }
+};
 
 function m3uEntries(items) {
   return items.map(it => {
@@ -92,12 +110,12 @@ class Playlists {
     name = String(name || '').trim();
     if (!name) throw new Error('Type a name for the playlist');
     const folder = this.userFolder();
-    if (folder) { await fsp.writeFile(path.join(folder, safeName(name) + '.m3u8'), m3uText(name, items), 'utf8'); return; }
+    if (folder) { await writeFileSafe(path.join(folder, safeName(name) + '.m3u8'), m3uText(name, items)); return; }
     await fsp.mkdir(this.appDir, { recursive: true });
     const names = {}, timing = {};
     for (const it of items) if (typeof it === 'object' && it && YT_WATCH.test(it.path) && it.name) names[it.path] = it.name;
     items.forEach((it, k) => { if (hasTiming(it)) timing[k] = timingObj(it); });
-    await fsp.writeFile(path.join(this.appDir, safeName(name) + '.json'), JSON.stringify({ name, saved: Date.now(), paths: items.map(itemPath), names, ...(Object.keys(timing).length ? { timing } : {}) }, null, 2));
+    await writeFileSafe(path.join(this.appDir, safeName(name) + '.json'), JSON.stringify({ name, saved: Date.now(), paths: items.map(itemPath), names, ...(Object.keys(timing).length ? { timing } : {}) }, null, 2));
   }
   // add songs (made if new); songs already in it are left out
   async add(name, items) {
@@ -109,9 +127,9 @@ class Playlists {
     let created = false, add;
     if (folder) {
       const f = await this.m3uFileFor(folder, name);
-      if (!f) { created = true; add = newOnes(new Set()); await fsp.writeFile(path.join(folder, safeName(name) + '.m3u8'), m3uText(name, add), 'utf8'); }
+      if (!f) { created = true; add = newOnes(new Set()); await writeFileSafe(path.join(folder, safeName(name) + '.m3u8'), m3uText(name, add)); }
       else {
-        const text = (await fsp.readFile(f, 'utf8')).replace(/^\uFEFF/, '');
+        const text = m3uDecode(await fsp.readFile(f)).replace(/^\uFEFF/, '');
         add = newOnes(new Set(parseM3U(text, path.dirname(f)).map(e => pathKey(e.path))));
         if (add.length) await fsp.appendFile(f, (text && !text.endsWith('\n') ? '\n' : '') + m3uEntries(add) + '\n', 'utf8');
       }
@@ -130,7 +148,7 @@ class Playlists {
       }
       d.saved = Date.now();
       await fsp.mkdir(this.appDir, { recursive: true });
-      await fsp.writeFile(file, JSON.stringify(d, null, 2));
+      await writeFileSafe(file, JSON.stringify(d, null, 2));
     }
     return { name, added: add.length, already: items.length - add.length, created };
   }
@@ -139,7 +157,7 @@ class Playlists {
     if (folder) {
       const f = await this.m3uFileFor(folder, name);
       if (!f) return null;
-      return parseM3U(await fsp.readFile(f, 'utf8'), path.dirname(f));
+      return parseM3U(m3uDecode(await fsp.readFile(f)), path.dirname(f));
     }
     let d; try { d = JSON.parse(await fsp.readFile(path.join(this.appDir, safeName(name) + '.json'), 'utf8')); } catch { return null; }
     const names = d.names || {};
@@ -184,4 +202,4 @@ class Playlists {
   }
 }
 
-module.exports = { Playlists, parseM3U, m3uText, m3uEntries, hasTiming, timingObj };
+module.exports = { Playlists, parseM3U, m3uText, m3uEntries, hasTiming, timingObj, m3uDecode };

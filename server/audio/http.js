@@ -7,22 +7,27 @@ const fsp = fs.promises;
 const path = require('path');
 const media = require('./media');
 const { isInside } = require('./util');
+const playReport = require('./play-report');
 
 const COMMANDS = ['playpause', 'play', 'pause', 'next', 'prev', 'stop', 'fade', 'volup', 'voldown', 'mute', 'shuffle', 'loop', 'stopeach', 'volume', 'seek', 'jump',
   // TV screen: the picture of the day · the default picture · black · black ⇄ picture · the start screen
   'tvauto', 'tvdefault', 'tvblank', 'tvtoggle', 'tvstart',
-  'btback'];                // Bluetooth: back to the player (the phone playing through the Pi is disconnected)
+  'btback',                 // Bluetooth: back to the player (the phone playing through the Pi is disconnected)
+  'announce'];              // the announcement button (when it is turned on): the music lowered ⇄ back
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png',
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const UPLOAD_LIMIT = 4 * 1024 ** 3;
 
-// ctx: { player, library, storage, handlers, runCommand, getKey, webDir, phoneDir, iconFile, log }
+// ctx: { player, library, storage, handlers, runCommand, getKey, webDir, phoneDir, iconFile, log, lock (lock.js), logs (play-log.js), recorder (recorder.js) }
+// requests that only read (the Recorder's meters ask 8 times a second): no state is pushed to the pages after them
+const READ_ONLY = new Set(['recLevels', 'recInfo', 'recInputs', 'recFiles', 'recSchedList', 'lockState', 'lockKeep', 'stopAtList', 'playLogMonths', 'durWant']);
 function createServer(ctx) {
   const clients = new Set();
   let lastJSON = '', pushTimer = null, pushAt = 0;
   // netPending: a change of the Pi's address that still goes back by itself (Settings › Network)
   const state = () => ({ ...ctx.player.state(), sv: ctx.storage ? ctx.storage.version : 0, pd: ctx.pendrive ? ctx.pendrive.list() : [], pdAuto: ctx.pendrive ? ctx.pendrive.auto() : false, netPending: ctx.system ? ctx.system.pending() : null,
     backup: ctx.backup ? ctx.backup.brief() : null,        // a backup / SD card image running: { busy, image:{ pct, step } }
+    lock: ctx.lock ? { on: ctx.lock.active() } : null,       // the operator lock is on (the pages' padlock follows it)
     tv: ctx.tv ? ctx.tv.brief() : null,                     // TV screen: { on, what, name, held, shown, error, v }
     // no internet time (and no clock chip): the pages ask to set the Pi's clock from the phone / computer
     clockWait: ctx.tv ? ctx.tv.clockWaiting() : false,
@@ -50,6 +55,7 @@ function createServer(ctx) {
   ctx.player.on('change', () => pushState(true));
   ctx.player.on('toast', (t) => broadcast('toast', t));
   ctx.player.on('yt', (j) => broadcast('yt', j));
+  ctx.player.on('dur', (d) => broadcast('dur', d));            // a length for the Songs list (durWant)
   ctx.library.on('change', () => pushState(true));
   ctx.storage?.on('change', () => pushState(true));
   ctx.tv?.on('change', () => pushState(true));
@@ -190,13 +196,27 @@ function createServer(ctx) {
       if (!r.ok) return send(res, 404, r);
       return send(res, 200, r.text, 'audio/x-mpegurl; charset=utf-8', { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.file)}` });
     }
+    // a recording to download (the Recorder's last one: a plain link, the key in the address only — not locked)
+    if (p === '/api/recording' && ctx.recorder) return ctx.recorder.recDownload(req, res, url.searchParams.get('name') || '');
+    // the operator lock (lock.js): the page's unlock token
+    const unlock = String(req.headers['x-bk-unlock'] || '');
     if (p === '/api/upload' && req.method === 'POST') return upload(req, res, url);
-    if (p === '/api/tvupload' && req.method === 'POST' && ctx.tv) return tvUpload(req, res, url);
+    if (p === '/api/tvupload' && req.method === 'POST' && ctx.tv) {
+      const g = ctx.lock && ctx.lock.gate('tvSet', {}, unlock);       // (a picture for the TV screen: Settings)
+      if (g) return send(res, 403, g);
+      return tvUpload(req, res, url);
+    }
     if (p === '/api/tvimg' && ctx.tv) return tvImage(res, url);
     // Settings › Backup › Export to this computer
     if (p === '/api/backup.json' && ctx.backup) {
       const snap = ctx.backup.snapshot();
       return send(res, 200, JSON.stringify(snap, null, 1), 'application/json; charset=utf-8', { 'Content-Disposition': `attachment; filename="bk-backup-${snap.host}-${snap.made.slice(0, 10)}.json"` });
+    }
+    // the Play log of a month as a table for Excel (play-report.js): ?month=YYYY-MM&kind=log (every line) | songs (each song's total)
+    if (p === '/api/playreport.csv') {
+      const r = await playReport.report(ctx.logs && ctx.logs.play, url.searchParams.get('month'), url.searchParams.get('kind'));
+      if (!r.ok) return send(res, 404, r);
+      return send(res, 200, r.csv, 'text/csv; charset=utf-8', { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.file)}` });
     }
     if (p.startsWith('/api/q/')) {
       const name = p.slice(7);
@@ -208,11 +228,17 @@ function createServer(ctx) {
         params = body ? JSON.parse(body) : JSON.parse(url.searchParams.get('p') || '{}');
       } catch { return send(res, 400, { ok: false, error: 'bad request' }); }
       const h = Object.prototype.hasOwnProperty.call(ctx.handlers, name) ? ctx.handlers[name] : null;
+      if (!params || typeof params !== 'object') params = {};
+      // the operator lock: a request that changes Settings or the Scheduler needs a valid unlock token while it is on
+      const g = h && ctx.lock ? ctx.lock.gate(name, params, unlock) : null;
+      if (g) return send(res, 403, g);
       let r;
-      try { r = h ? await h(params && typeof params === 'object' ? params : {}) : { ok: false, error: 'unknown request' }; }
+      try { r = h ? await h(params, { token: unlock }) : { ok: false, error: 'unknown request' }; }
       catch (e) { ctx.log?.(`request ${name} failed: ${e.stack || e}`); r = { ok: false, error: String(e.message || e) }; }
-      pushState(true);
-      return send(res, 200, r || { ok: false });
+      if (!READ_ONLY.has(name)) pushState(true);             // (a request that only reads changes nothing to send)
+      // the page's unlock token: how long it is still good (the padlock follows it)
+      const left = unlock && ctx.lock ? { 'x-bk-unlock-left': String(ctx.lock.left(unlock)) } : {};
+      return send(res, 200, r || { ok: false }, undefined, left);
     }
     const m = p.match(/^\/api\/([a-z]+)$/);
     if (m && COMMANDS.includes(m[1])) {

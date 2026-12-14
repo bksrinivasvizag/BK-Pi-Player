@@ -27,8 +27,8 @@ async function make(profile, extra = {}) {
   const stop = app.stop.bind(app); let stopped = false;
   app.stop = async () => { if (stopped) return; stopped = true; await stop(); };
   track(env);
-  env.q = (name, body) => request(env.port, 'POST', `/api/q/${name}?k=${key}`, body || {}).then(r => r.json);
-  env.aq = (name, body) => request(env.port, 'POST', `/audio/api/q/${name}?k=${key}`, body || {}).then(r => r.json);
+  env.q = (name, body) => request(env.port, 'POST', `/api/q/${name}?k=${key}`, body || {}, PAGE).then(r => r.json);     // (as the page asks)
+  env.aq = (name, body) => request(env.port, 'POST', `/audio/api/q/${name}?k=${key}`, body || {}, PAGE).then(r => r.json);
   return env;
 }
 function request(port, method, p, body, headers = {}) {
@@ -42,6 +42,8 @@ function request(port, method, p, body, headers = {}) {
   });
 }
 const OFF = /is switched off in Settings › What this Pi does/;
+// what a browser sends with every request of this app's own pages (fetch, EventSource, <img>); Companion, curl… do not
+const PAGE = { 'Sec-Fetch-Site': 'same-origin' };
 
 test('the four profiles: tiles, features, TV modes, the tile to open straight away, labels', () => {
   const d = (p) => Profiles.describe(p);
@@ -82,7 +84,7 @@ test('profile / profileSet and the profile fields of /api/status', async () => {
   assert.equal((await env.q('profile')).profile, 'video+display', 'unchanged');
   r = await env.q('profileSet', { profile: 'audio' });
   assert.equal(r.ok, true); assert.equal(r.profile, 'audio'); assert.equal(r.direct, 'audio'); assert.deepEqual(r.tvModes, []);
-  const s = (await request(env.port, 'GET', `/api/status?k=${env.key}`)).json;
+  const s = (await request(env.port, 'GET', `/api/status?k=${env.key}`, undefined, PAGE)).json;
   assert.equal(s.profile, 'audio'); assert.equal(s.direct, 'audio'); assert.deepEqual(s.tiles, [{ id: 'audio', label: 'Audio player' }]);
   assert.deepEqual(s.features, { audio: true, video: false, display: false, youtube: false }); assert.equal(s.audioOn, true);
   assert.equal(JSON.parse(fs.readFileSync(path.join(env.root, 'data', 'config.json'), 'utf8')).profile, 'audio', 'saved');
@@ -136,7 +138,7 @@ test('audio: the HDMI screen is forced off and stays off; it comes back with the
   assert.match((await env.q('tvSet', { enabled: true })).error, OFF);
   assert.match((await env.aq('tvSet', { enabled: true })).error, OFF);
   assert.equal(tv.opts().enabled, false);
-  const st = (await request(env.port, 'GET', `/api/status?k=${env.key}`)).json;
+  const st = (await request(env.port, 'GET', `/api/status?k=${env.key}`, undefined, PAGE)).json;
   assert.equal(st.tv.on, false);
   assert.equal((await env.q('profileSet', { profile: 'audio+display' })).ok, true);
   assert.equal(tv.opts().enabled, true, 'it was on before: back on');
@@ -398,5 +400,67 @@ test('the audio player\'s phone remote gets the phone mode bar (back to Home / P
   assert.match(page, /<script src="\/phone\/audio-bar\.js"><\/script>\s*<script src="\/audio\/phone\/app\.js">/, 'the bar before its own script');
   const js = await request(env.port, 'GET', '/phone/audio-bar.js');
   assert.equal(js.status, 200); assert.match(js.text, /choose=/);
+  await env.app.stop();
+});
+
+// the first "state" event of an SSE stream (then the connection is closed)
+function firstState(port, p, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const r = http.get({ host: '127.0.0.1', port, path: p, headers }, (res) => {
+      let buf = '';
+      res.on('data', (d) => {
+        buf += d;
+        const m = buf.match(/event: state\ndata: (.*)\n\n/);
+        if (m) { r.destroy(); resolve({ status: res.statusCode, state: JSON.parse(m[1]) }); }
+      });
+      res.on('end', () => resolve({ status: res.statusCode, state: null }));
+    });
+    r.on('error', (e) => { if (e.code !== 'ECONNRESET') reject(e); });
+  });
+}
+
+test('the old BK Audio Player addresses: with the video player off, an outside client\'s /api/… is the audio player\'s', async () => {
+  const env = await make('audio');
+  const p = env.port, k = env.key, A = env.app.audio;
+  const isAudio = (s) => s && s.ok === true && 'title' in s && !('profile' in s);
+  const isMain = (s) => s && s.ok === true && s.profile === 'audio';
+  // Companion ("BK: Audio Player" module): the key in X-Key, no browser headers
+  assert.ok(isAudio((await request(p, 'GET', '/api/status', undefined, { 'X-Key': k })).json), 'status: the audio player\'s');
+  assert.ok(isAudio((await request(p, 'GET', `/api/status?k=${k}`)).json), 'with ?k= too (curl, a Stream Deck button)');
+  assert.equal((await request(p, 'GET', '/api/status', undefined, { 'X-Key': 'wrong' })).status, 403, 'the key is still checked');
+  const ev = await firstState(p, '/api/events', { 'X-Key': k, Accept: 'text/event-stream' });
+  assert.equal(ev.status, 200); assert.ok(ev.state && 'title' in ev.state && !('profile' in ev.state), 'live updates: the audio player\'s');
+  // a simple command and a request reach the audio player
+  assert.equal((await request(p, 'GET', '/api/volume?v=40', undefined, { 'X-Key': k })).json.ok, true);
+  await settle();
+  assert.equal(A.player.S.volume, 40, 'GET /api/volume?v=40 set the audio player\'s volume');
+  assert.equal((await request(p, 'POST', '/api/q/set', { what: 'loop', value: 'all' }, { 'X-Key': k })).json.ok, true);
+  assert.equal(A.player.S.loopMode, 'all', 'POST /api/q/set → the audio player');
+  // a request only this server knows still gets its answer (a script switching the profile)
+  const pr = (await request(p, 'POST', `/api/q/profile?k=${k}`, {})).json;
+  assert.equal(pr.ok, true); assert.equal(pr.profile, 'audio');
+  // this app's own pages keep the main /api/ (a browser says so; an older one by its Referer from this address)
+  assert.ok(isMain((await request(p, 'GET', `/api/status?k=${k}`, undefined, PAGE)).json), 'Sec-Fetch-Site: same-origin');
+  assert.ok(isMain((await request(p, 'GET', `/api/status?k=${k}`, undefined, { Referer: `http://127.0.0.1:${p}/audio/` })).json), 'Referer from this address');
+  assert.ok(isAudio((await request(p, 'GET', `/api/status?k=${k}`, undefined, { 'Sec-Fetch-Site': 'none' })).json), 'typed into the address bar: an outside request');
+  assert.ok(isAudio((await request(p, 'GET', `/api/status?k=${k}`, undefined, { 'Sec-Fetch-Site': 'cross-site' })).json), 'another site');
+  assert.ok(isAudio((await request(p, 'GET', `/api/status?k=${k}`, undefined, { Referer: 'http://example.com/page' })).json), 'a Referer from another address');
+  const ms = await firstState(p, `/api/events?k=${k}`, PAGE);
+  assert.ok(ms.state && ms.state.profile === 'audio', 'the page\'s live updates: the main ones');
+  await env.app.stop();
+});
+
+test('the old addresses stay with the video player while it is on, and with this server while the audio player is off', async () => {
+  const env = await make('video+display');
+  const s = (await request(env.port, 'GET', '/api/status', undefined, { 'X-Key': env.key })).json;
+  assert.equal(s.profile, 'video+display', 'video player on: /api/ is its own, for every client');
+  // audio+display: the video player is off → the audio player's
+  assert.equal((await env.q('profileSet', { profile: 'audio+display' })).ok, true);
+  const a = (await request(env.port, 'GET', '/api/status', undefined, { 'X-Key': env.key })).json;
+  assert.ok(a.ok && 'title' in a && !('profile' in a), 'Audio Player + Display: the audio player\'s');
+  // the audio player stopped (switching): nothing is handed over
+  await env.app.audio.stop();
+  const m = (await request(env.port, 'GET', '/api/status', undefined, { 'X-Key': env.key })).json;
+  assert.equal(m.profile, 'audio+display', 'the audio player is not running: this server answers');
   await env.app.stop();
 });
