@@ -51,7 +51,7 @@ html.bkc-nodisplay #settingsModal .set-sec[data-sec="Start screen"],
 html.bkc-nodisplay #tvSchedModal { display: none !important; }
 html.bkc-noyt .tv-tab[data-tvmode="youtube"] { display: none !important; }
 
-/* Settings › What this Pi does, inside the audio page's Settings (chrome.js): four cards, the chosen one highlighted.
+/* Settings › What this Pi does, inside the audio page's Settings (chrome.js): five cards, the chosen one highlighted.
    Uses the audio page's own theme colours. */
 .bkc-prof { display: grid; gap: 8px; margin: 8px 0 4px; }
 .bkc-pcard { display: grid; gap: 3px; text-align: left; width: 100%; min-height: 56px; padding: 10px 14px; border-radius: 10px; cursor: pointer;

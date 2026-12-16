@@ -49,8 +49,9 @@ Running the installer again updates the player and keeps everything (settings, q
 3. **Settings › Library folders:** add folders from the Pi, a pendrive or a NAS. Videos you upload from the browser go
    to "Videos on the Pi" (`/srv/pi-video`).
 4. **Settings › Phone and tablet:** change the remote key `bkpi` to your own (it is the key of both players).
-5. **Settings › What this Pi does:** choose Audio Player, Audio Player + Display, Video player or Video player + Display
-   (the default). This is where you switch between the audio player and the video player — they never run together. The audio player is at `/audio/`; its music folder is `/srv/pi-audio`.
+5. **Settings › What this Pi does:** choose Audio Player, Audio Player + Display, Video player, Video player + Display
+   (the default) or Audio Player + Video player (both players; the TV shows only the video player's queue — play the music
+   on a USB sound card so a video's sound is not muted while a song plays). The audio player is at `/audio/`; its music folder is `/srv/pi-audio`.
 6. Add something to the queue and press Play.
 
 Give the Pi a fixed address in your router ("DHCP reservation"), or use Settings › Network, so the links and QR codes

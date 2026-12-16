@@ -1,4 +1,4 @@
-// Settings › What this Pi does: the four profiles, the /audio/ mount of the audio player, the config namespacing.
+// Settings › What this Pi does: the five profiles, the /audio/ mount of the audio player, the config namespacing.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -45,9 +45,9 @@ const OFF = /is switched off in Settings › What this Pi does/;
 // what a browser sends with every request of this app's own pages (fetch, EventSource, <img>); Companion, curl… do not
 const PAGE = { 'Sec-Fetch-Site': 'same-origin' };
 
-test('the four profiles: tiles, features, TV modes, the tile to open straight away, labels', () => {
+test('the five profiles: tiles, features, TV modes, the tile to open straight away, labels', () => {
   const d = (p) => Profiles.describe(p);
-  assert.deepEqual(Profiles.PROFILES, ['audio', 'video', 'audio+display', 'video+display']);
+  assert.deepEqual(Profiles.PROFILES, ['audio', 'video', 'audio+display', 'video+display', 'audio+video']);
   assert.equal(Profiles.DEFAULT_PROFILE, 'video+display');
   assert.deepEqual(d('audio').tiles.map(t => t.id), ['audio']);
   assert.deepEqual(d('audio').features, { audio: true, video: false, display: false, youtube: false });
@@ -61,11 +61,19 @@ test('the four profiles: tiles, features, TV modes, the tile to open straight aw
   assert.deepEqual(d('video+display').tiles.map(t => t.id), ['video', 'pictures', 'videos', 'youtube', 'slideshow']);
   assert.deepEqual(d('video+display').features, { audio: false, video: true, display: true, youtube: true });
   assert.deepEqual(d('video+display').tvModes, ['queue', 'pictures', 'videos', 'youtube', 'slideshow']);
+  // the two players: no pictures, videos (loop), YouTube link, slideshow; Home has both player tiles
+  assert.deepEqual(d('audio+video').tiles.map(t => t.id), ['audio', 'video']);
+  assert.deepEqual(d('audio+video').features, { audio: true, video: true, display: false, youtube: true }, 'the video player has its YouTube window');
+  assert.deepEqual(d('audio+video').tvModes, ['queue']); assert.equal(d('audio+video').direct, null);
+  assert.deepEqual(d('audio+video').choices, [], 'no display modes to tick');
+  assert.equal(d('audio+video').label, 'Audio Player + Video player');
+  assert.equal(d('audio+video').summary, 'Audio player · Video player');
   assert.deepEqual(d(ALL).tiles.map(t => t.id), ['audio', 'video', 'pictures', 'videos', 'youtube', 'slideshow']);
   assert.deepEqual(d(ALL).tiles[1], { id: 'video', label: 'Video player' });
   assert.deepEqual(d(ALL).features, { audio: true, video: true, display: true, youtube: true });
   assert.equal(d(ALL).direct, null);
-  assert.deepEqual(Profiles.LABELS, { audio: 'Audio Player', 'audio+display': 'Audio Player + Display', video: 'Video player', 'video+display': 'Video player + Display', [ALL]: 'Everything (tests only)' });
+  assert.deepEqual(Profiles.LABELS, { audio: 'Audio Player', 'audio+display': 'Audio Player + Display', video: 'Video player', 'video+display': 'Video player + Display',
+    'audio+video': 'Audio Player + Video player', [ALL]: 'Everything (tests only)' });
   assert.ok(!Profiles.all().some(p => p.id === ALL || p.id === 'all'), 'no "all" in the list');
   assert.equal(d('audio+display').summary, 'Audio player · Pictures · Videos (loop) · Slideshow');
   assert.equal(d('nonsense').profile, 'video+display');
@@ -76,7 +84,7 @@ test('profile / profileSet and the profile fields of /api/status', async () => {
   const env = await make('video+display');
   let r = await env.q('profile');
   assert.equal(r.ok, true); assert.equal(r.profile, 'video+display'); assert.equal(r.direct, null);
-  assert.equal(r.profiles.length, 4); assert.deepEqual(Object.keys(r.labels), Profiles.PROFILES);
+  assert.equal(r.profiles.length, 5); assert.deepEqual(Object.keys(r.labels), Profiles.PROFILES);
   assert.ok(!JSON.stringify(r).includes('ALL') && !r.profiles.some(p => p.id === 'all')); assert.equal(r.labels.audio, 'Audio Player'); assert.ok(r.summary);
   assert.equal((await env.q('profileSet', { profile: 'bogus' })).ok, false);
   assert.equal((await env.q('profileSet', { profile: 'all' })).ok, false, 'the removed "all"');
@@ -175,6 +183,48 @@ test('video+display / video: no audio player, no audio engines, /audio/ refused'
     assert.match((await env.aq('add', { paths: [] })).error, OFF);
     await env.app.stop();
   }
+});
+
+test('audio+video: both players run; the TV shows only the queue; the video\'s sound gives way to the music on the same card', async () => {
+  const env = await make('audio');                       // from Audio Player: nothing on the HDMI port
+  const tv = env.app.tv, A = env.app.audio;
+  assert.equal(tv.opts().enabled, false);
+  const r = await env.q('profileSet', { profile: 'audio+video' });
+  assert.equal(r.ok, true); assert.equal(r.profile, 'audio+video'); assert.equal(r.direct, null); assert.deepEqual(r.tvModes, ['queue']);
+  // both players run
+  assert.equal(A.running, true); assert.ok(env.engines.main, 'the audio sound engine runs');
+  assert.equal((await request(env.port, 'GET', `/audio/api/status?k=${env.key}`)).json.ok, true, 'the audio player answers');
+  assert.equal((await env.q('queue')).ok, true, 'the video player answers');
+  // the HDMI screen is back, on the queue; the display modes are refused
+  assert.equal(tv.opts().enabled, true, 'it was on before Audio Player: back on');
+  assert.equal(tv.opts().mode, 'queue');
+  for (const m of ['pictures', 'videos', 'youtube', 'slideshow']) assert.match((await env.q('tvSet', { mode: m })).error, OFF, m);
+  assert.match((await env.aq('tvSet', { mode: 'pictures' })).error, OFF, 'not from the audio page either');
+  assert.equal((await env.q('tvSet', { mode: 'queue' })).ok, true);
+  // the pages: the two player tiles, the audio player on
+  const s = (await request(env.port, 'GET', `/api/status?k=${env.key}`, undefined, PAGE)).json;
+  assert.deepEqual(s.tiles, [{ id: 'audio', label: 'Audio player' }, { id: 'video', label: 'Video player' }]); assert.equal(s.audioOn, true);
+  // an outside client (Companion): /api/… is the video player's; the audio player's is /audio/api/…
+  assert.equal((await request(env.port, 'GET', '/api/status', undefined, { 'X-Key': env.key })).json.profile, 'audio+video');
+  assert.ok('title' in (await request(env.port, 'GET', '/audio/api/status', undefined, { 'X-Key': env.key })).json);
+  // the video's sound on the TV (HDMI 0): muted while the music plays on that card, back when it stops; the music on a
+  // USB card does not matter
+  tv.devices = () => [{ id: 'alsa/default:CARD=vc4hdmi0', label: 'HDMI 0' }, { id: 'alsa/default:CARD=Device', label: 'USB Audio Device' }];
+  assert.equal((await env.q('tvSet', { sound: 'alsa/default:CARD=vc4hdmi0' })).ok, true);
+  let inUse = [];
+  A.player.cardsInUse = () => inUse;                    // (what the audio player has open: the music, pre-listen, a phone)
+  const plan = () => tv.soundPlan({ ...tv.opts(), mode: 'queue' });
+  assert.equal(plan().device, 'alsa/default:CARD=vc4hdmi0');
+  inUse = [{ id: 'alsa/plughw:CARD=vc4hdmi0,DEV=0', what: 'music' }];
+  assert.deepEqual([plan().device, plan().auto, plan().note], [null, true, 'Muted while the music plays on “HDMI 0”']);
+  inUse = [{ id: 'alsa/plughw:CARD=Device,DEV=0', what: 'music' }];
+  assert.equal(plan().device, 'alsa/default:CARD=vc4hdmi0', 'the music on the USB card: both are heard');
+  inUse = [];
+  assert.equal(plan().device, 'alsa/default:CARD=vc4hdmi0', 'the song stopped: the video has its sound again');
+  // → Video player: the audio player stops, the queue stays
+  assert.equal((await env.q('profileSet', { profile: 'video' })).ok, true);
+  assert.equal(A.running, false); assert.equal(tv.opts().mode, 'queue');
+  await env.app.stop();
 });
 
 test('Settings › the order of the sections is one list for the video page and the audio page, and both pages load the module that drags them', async () => {

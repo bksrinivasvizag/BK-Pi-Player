@@ -31,8 +31,8 @@ One install, **one port (8081), one remote key**, one set of network / Wi-Fi / p
 
 ## What this Pi does (Settings › What this Pi does)
 
-Four **profiles** decide which parts run. The audio player and the video player never run together (they would fight over
-the sound output): you switch between them here, in **Settings › What this Pi does**. They are enforced by the server (a part that is off is not even started, and
+Five **profiles** decide which parts run; you switch between them here, in **Settings › What this Pi does**. The audio player
+and the video player run together only in **Audio Player + Video player** (see below for the sound card). They are enforced by the server (a part that is off is not even started, and
 its requests are refused); the pages only show what is on. Stored in the settings as `profile`; the default is **Video player + Display** (what an
 already installed video player does — the audio player is opt-in, so upgrading switches nothing on or off). An older stored
 value that no longer exists (such as `all`) also gives the default.
@@ -43,6 +43,7 @@ value that no longer exists (such as `all`) also gives the default.
 | **Video player** (`video`) | off | yes | the queue only |
 | **Audio Player + Display** (`audio+display`) | yes | off | pictures, videos (loop), slideshow |
 | **Video player + Display** (`video+display`) | off | yes | queue, pictures, videos, YouTube link, slideshow |
+| **Audio Player + Video player** (`audio+video`) | yes | yes | the queue only — no pictures, videos (loop), YouTube link or slideshow |
 
 The audio player's own YouTube (music from links) works whenever the audio player is on. Switching a profile is live:
 the audio player's sound engines, scheduler, Bluetooth and backup start or stop at once, the queue's player starts or
@@ -50,6 +51,13 @@ stops, and a TV mode the new profile does not have is changed to the first one i
 off; it comes back with the next profile that has a screen). With only one thing available (`audio`, `video`) the
 Home screen opens it straight away. (In `audio+display` the slideshow's own music and the audio player's music can
 play at the same time: the TV's sound mutes itself while a song plays on the same sound card.)
+
+**Audio Player + Video player** (`audio+video`): both players run, each with its own Scheduler; Home has the two player
+tiles and the TV shows only the video player's queue. A sound card plays one sound at a time, so a video never takes the
+card the music, pre-listen or a phone uses: on the same card the video plays muted while a song plays, and gets its sound
+back when the song stops. For both at once, play the music on a USB sound card and leave the video's sound on the TV
+(HDMI). With the video player on, `/api/…` is the video player's: Companion / Stream Deck buttons for the audio player
+use `/audio/api/…`.
 
 Where things are: the new pages at `/` (Home, Video player, TV screen, Settings) and `/phone/`; the **audio
 player's own page** — kept as it was — at **`/audio/`**, its phone remote at `/audio/phone/`, its requests at
@@ -230,7 +238,7 @@ to use a window instead of the Pi's DRM output).
 
 | Folder | What |
 |---|---|
-| `server/profiles.js` | the four profiles (what each switches on) |
+| `server/profiles.js` | the five profiles (what each switches on) |
 | `server/audio-mount.js`, `server/audio-cfg.js` | the audio player built around the shared TV / System / Storage, mounted at `/audio/`; its `audio.<key>` settings |
 | `server/audio/` | the audio player's own server code (player, scheduler, Bluetooth, playlists, backup, library, YouTube, requests) |
 | `audio/web/`, `audio/phone/` | the audio player's page and phone remote (as they were) |

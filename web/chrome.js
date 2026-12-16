@@ -131,7 +131,7 @@
       if (s && s.ok !== false) { st = s; var j = JSON.stringify([s.tiles, s.tv && s.tv.on, s.tv && s.tv.mode]); if (j !== poll.last) { poll.last = j; sig = ''; } render(); } }, function () {});
   }
 
-  // ---- Settings › What this Pi does, inside the audio page's own Settings (the profile: four cards) ----
+  // ---- Settings › What this Pi does, inside the audio page's own Settings (the profile: five cards) ----
   // The audio page folds its Settings into sections made from its headings; one more section of the same kind goes first.
   var PROF = null, profBox = null;
   function addProfileSection() {

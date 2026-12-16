@@ -1,21 +1,29 @@
-// Settings › What this Pi does: FOUR profiles decide which parts of BK (Pi) Player run. Enforced on the server
+// Settings › What this Pi does: FIVE profiles decide which parts of BK (Pi) Player run. Enforced on the server
 // (app.js starts / stops the parts, handlers.js and http.js refuse what is off); the pages only show what is on.
 //
 //   audio          Audio Player                 the audio player only; nothing on the HDMI port
 //   video          Video player                 the queue on the TV only
 //   audio+display  Audio Player + Display       the audio player + the TV's pictures, videos (loop), slideshow
 //   video+display  Video player + Display       the queue + the TV's pictures, videos, YouTube link, slideshow
+//   audio+video    Audio Player + Video player  the audio player + the queue on the TV; no pictures, videos (loop),
+//                                               YouTube link or slideshow
 //
-// The audio player and the video player never run together (both would fight over the sound output), so there is no "all".
-// A hidden internal profile INTERNAL ('_all': audio + video + every TV mode) exists only for the automated tests (app option
-// opts.profile / env BKP_PROFILE); it is not listed and profileSet refuses it. Default: video+display (what an already
-// installed video player does: queue + all TV modes, no audio player — the audio player is opt-in).
+// audio+video: both players run, each with its own Scheduler. A sound card plays one sound at a time: the video's sound
+// never takes a card the music, pre-listen or a phone uses (tv.js soundPlan / letGo, as for the videos of audio+display) —
+// on the same card the video plays muted while a song plays; with the music on a USB card and the video's sound on the
+// TV (HDMI) both are heard. The video player is on, so an outside client's /api/… is the video player's (http.js
+// forAudio): the audio player's Companion / Stream Deck buttons use /audio/api/….
+// There is no "all": a hidden internal profile INTERNAL ('_all': audio + video + every TV mode) exists only for the
+// automated tests (app option opts.profile / env BKP_PROFILE); it is not listed and profileSet refuses it. Default:
+// video+display (what an already installed video player does: queue + all TV modes, no audio player — the audio player
+// is opt-in).
 //
 // Tile ids on the Home screen: audio, video (= the TV mode 'queue'), pictures, videos, youtube, slideshow.
-const PROFILES = ['audio', 'video', 'audio+display', 'video+display'];
+const PROFILES = ['audio', 'video', 'audio+display', 'video+display', 'audio+video'];
 const INTERNAL = '_all';
 const DEFAULT_PROFILE = 'video+display';
-const LABELS = { audio: 'Audio Player', 'audio+display': 'Audio Player + Display', video: 'Video player', 'video+display': 'Video player + Display', [INTERNAL]: 'Everything (tests only)' };
+const LABELS = { audio: 'Audio Player', 'audio+display': 'Audio Player + Display', video: 'Video player', 'video+display': 'Video player + Display',
+  'audio+video': 'Audio Player + Video player', [INTERNAL]: 'Everything (tests only)' };
 const TILE_LABELS = { audio: 'Audio player', video: 'Video player', pictures: 'Pictures', videos: 'Videos (loop)', youtube: 'YouTube link', slideshow: 'Slideshow' };
 const TILE_ORDER = ['audio', 'video', 'pictures', 'videos', 'youtube', 'slideshow'];
 // what each profile switches on: tiles, TV modes (the video tile is the mode 'queue')
@@ -24,6 +32,8 @@ const SPEC = {
   video: { tiles: ['video'], display: false, direct: 'video' },
   'audio+display': { tiles: ['audio', 'pictures', 'videos', 'slideshow'], display: true, direct: null },
   'video+display': { tiles: ['video', 'pictures', 'videos', 'youtube', 'slideshow'], display: true, direct: null },
+  // the two players, no display modes: Home has the two player tiles (no "direct": the TV shows the queue only)
+  'audio+video': { tiles: ['audio', 'video'], display: false, direct: null },
   [INTERNAL]: { tiles: TILE_ORDER.slice(), display: true, direct: null },
 };
 

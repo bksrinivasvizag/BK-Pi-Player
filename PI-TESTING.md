@@ -1,7 +1,7 @@
 # What still has to be tried on a real Pi
 
 The automated tests (`npm test`) use a pretend screen and pretend sound engines: they check the queue rules, the requests, the TV
-screen's choices, the audio player's rules (ported from the BK Audio Player's own tests), the four profiles and the /audio/ mount.
+screen's choices, the audio player's rules (ported from the BK Audio Player's own tests), the five profiles and the /audio/ mount.
 **Nothing in this merged project has run on a Raspberry Pi yet** — not the video player's queue controls, and not the audio
 player inside this app (it ran on a Pi as the separate BK Audio Player, but the merge — shared TV / System / Storage, the
 `audio.<key>` settings, the /audio/ address prefix, live profile switching — is new). Please try:
@@ -60,12 +60,15 @@ player inside this app (it ran on a Pi as the separate BK Audio Player, but the 
       copied to `/srv/pi-audio` (or uploaded from the page) show up in its library and play through the right sound card.
 - [ ] The audio page through the prefix: the queue, drag and drop, uploads, the live bar (SSE), the phone remote at `/audio/phone/`,
       the QR codes in its Settings, the mode bar (Home button) on top, backup download (`/audio/api/backup.json`).
-- [ ] Settings › What this Pi does — each of the four profiles, switched live without a restart:
+- [ ] Settings › What this Pi does — each of the five profiles, switched live without a restart:
   - [ ] **Audio Player**: music plays; nothing on the HDMI port (the TV shows no signal / its own menu); /api video requests answer "switched off".
   - [ ] **Video player**: no audio engine runs (`ps` shows no mpv for the music), `/audio/` shows "switched off", the queue plays on the TV.
   - [ ] **Audio Player + Display**: music plays AND the TV shows pictures / videos (loop) / slideshow; the queue and the YouTube-link mode are refused.
   - [ ] **Video player + Display**: queue, pictures, videos, YouTube link, slideshow on the TV; no audio player.
   - [ ] **Audio Player + Display**: the slideshow's own music and the audio player's music at the same time — the TV's sound mutes itself while a song plays on the same card.
+  - [ ] **Audio Player + Video player**: Home shows only the two player tiles; music plays AND the queue plays on the TV; pictures, videos (loop), YouTube link and slideshow are refused.
+    With the music on a USB card and the video's sound on the TV (HDMI): both are heard. With both on the same card: the video is muted while a song plays and its sound comes back about 2 s after the song stops.
+    Both Schedulers run (a scheduled song and a scheduled video at the same time). Companion: the audio player's buttons work through `/audio/api/…`.
 - [ ] Switching from Audio Player + Display to Video player while a song plays: the song stops, the sound card is let go, the TV keeps its sound.
 - [ ] Settings of both players survive a restart and a reboot (queue, favourites, schedules, the video queue, the TV settings).
 - [ ] Scheduler (songs at set times; a scheduled YouTube live), sleep timer, fades, pre-listen.

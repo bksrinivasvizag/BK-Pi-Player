@@ -28,10 +28,12 @@ answered here, and requests from this app's own pages (the browser sends `Sec-Fe
 `POST /api/q/profile` → `{ ok, profile, label, tiles:[{id,label}], features:{audio,video,display,youtube}, tvModes:[…], direct, summary,
 labels:{id:label}, profiles:[{id,label,summary,tiles,features,tvModes,direct}] }`
 
-`POST /api/q/profileSet {profile}` (`audio` | `video` | `audio+display` | `video+display` — four; anything else, also the removed `all`, answers `{ ok:false, error }`; the default is `video+display`) → the same as `profile` plus `msg`, or
+`POST /api/q/profileSet {profile}` (`audio` | `video` | `audio+display` | `video+display` | `audio+video` — five; anything else, also the removed `all`, answers `{ ok:false, error }`; the default is `video+display`) → the same as `profile` plus `msg`, or
 `{ ok:false, error }` for an unknown profile. It is saved and applied live (parts start or stop; the TV mode / screen is
 adjusted). Tile ids: `audio`, `video` (TV mode `queue`), `pictures`, `videos`, `youtube`, `slideshow`. `direct` is the tile to open
-straight away (`audio` → "audio", `video` → "video"), else `null`.
+straight away (`audio` → "audio", `video` → "video"), else `null`. `audio+video` (Audio Player + Video player): tiles `audio`,
+`video`; features `{ audio:true, video:true, display:false, youtube:true }`; `tvModes` `['queue']`; `direct` `null` — both
+players run, and `/api/…` is this file's (the audio player's requests are at `/audio/api/…`).
 
 **The display modes of a "+ Display" profile (the chips under its card):** `profileModes {profile, tiles, pin?}` — `profile`
 `audio+display` (tiles from `pictures`, `videos`, `slideshow`) or `video+display` (`pictures`, `videos`, `youtube`, `slideshow`);
