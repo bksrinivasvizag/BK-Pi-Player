@@ -8,7 +8,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..');
-const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+// line endings made \n: a copy taken with Windows line endings (a plain `git archive` on Windows) must pass too
+const read = (p) => fs.readFileSync(path.join(root, p), 'utf8').replace(/\r\n/g, '\n');
 const html = read('audio/web/index.html'), js = read('audio/web/app.js'), css = read('audio/web/app.css');
 const grab = (src, from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a + from.length); assert.ok(a >= 0 && b > a, `${from} … ${to} not found`); return src.slice(a, b); };
 const ids = new Set([...html.matchAll(/\bid="([^"$]+)"/g)].map(m => m[1]));
