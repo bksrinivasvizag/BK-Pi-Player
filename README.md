@@ -1,6 +1,6 @@
 # BK (Pi) Player
 
-## Download BK (Pi) Player 1.3.1
+## Download BK (Pi) Player 1.4.0
 
 On the Raspberry Pi, run this one command (it downloads and installs the newest version):
 
@@ -12,13 +12,13 @@ Or download the files yourself and copy them to the Pi:
 
 | File | What it is |
 |---|---|
-| [bk-pi-player-1.3.1.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.3.1/bk-pi-player-1.3.1.tar.gz) | the player |
-| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.3.1/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.3.1.tar.gz` |
-| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.3.1/SHA256SUMS) | checksums to check the download |
+| [bk-pi-player-1.4.0.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.4.0/bk-pi-player-1.4.0.tar.gz) | the player |
+| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.4.0/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.4.0.tar.gz` |
+| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.4.0/SHA256SUMS) | checksums to check the download |
 
 Step by step: [INSTALL.md](INSTALL.md). The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest).
 
-One app for a **Raspberry Pi** with two players in it (one of them active at a time — see below), controlled from a browser on the same network (a phone, a tablet
+One app for a **Raspberry Pi** with two players in it (one of them, or both together — see below), controlled from a browser on the same network (a phone, a tablet
 or a PC):
 
 - the **Audio Player** — the headless BK Audio Player: a music queue and library, playlists, YouTube music, sleep timer,
@@ -151,6 +151,14 @@ open page and the phone remote see the same thing):
   sound the same every day wherever the volume slider was left. The slider turns amber while they play and is back at
   yours after them. The Pi also keeps the sound card's own volume at full (it checks before every song).
 
+**New in 1.4.0:**
+
+- **Audio Player + Video player** (Settings › What this Pi does, a fifth choice): both players run at once. The Home
+  screen and the phone remote have only the Audio player and Video player tiles, and the TV shows only the video
+  player's queue — no pictures, videos (loop), YouTube link or slideshow. Play the music on a USB sound card and leave
+  the video's sound on the TV (HDMI) to hear both; on one shared card a video is muted while a song plays. See
+  [What this Pi does](#what-this-pi-does-settings--what-this-pi-does). The other four choices are unchanged.
+
 **New in 1.3.1** (from the BK Audio Player for Windows):
 
 - **Find a setting…** at the top of Settings (Ctrl+F there): type a word and only the settings that have it stay, each
@@ -200,7 +208,7 @@ See **[INSTALL.md](INSTALL.md)** for the step by step. On the Pi, once a release
 curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
-Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.3.1.tar.gz`.
+Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.4.0.tar.gz`.
 Options: `--port 8081`, `--uninstall`. The audio player is part of the app (no second install, no second port). The
 installer also sets up Bluetooth sound (BlueALSA, a pairing agent) — it stays off until turned on in Settings › Bluetooth.
 
