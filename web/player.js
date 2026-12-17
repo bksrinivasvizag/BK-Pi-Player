@@ -188,6 +188,8 @@ function itemSub(e) {
   if (isCur) parts.push(`<b class="now-mark">${ST.q.black ? 'Black' : ST.q.paused ? 'Paused' : 'Playing'}</b>`);
   if (e.sched) parts.push(`${icon('clock')} Scheduled · ${esc(e.sched.name || 'Schedule')} · ${esc(e.sched.time || '')}`);
   parts.push(e.kind === 'picture' ? 'Picture' : e.yt ? (e.wait ? 'YouTube download' : 'YouTube') : e.kind === 'url' ? 'Stream' : esc(e.ext || 'Video'));
+  // the playing YouTube video: the picture the TV gets now (YouTube may send less than the quality asked for)
+  if (isCur && isYtStream(e) && ST.q.lines > 0 && !ST.q.black) parts.push(`<span class="qlines" title="The picture the TV gets from YouTube now — the quality on the TV is up to ${+ST.q.ytq || 1080}p (right-click to change it)">${+ST.q.lines}p</span>`);
   const len = itemLen(e);
   if (len > 0 && !e.wait) parts.push(e.kind === 'picture' ? `${len} s` : fmtTime(len));
   if (e.kind === 'video' && e.start > 0 && !e.wait) parts.push(`<span class="startchip" data-act="start" role="button" title="Starts from ${fmtTime(e.start)} — click to change">from ${fmtTime(e.start)}</span>`);
@@ -209,7 +211,7 @@ function queueRow(e, i) {
 }
 function renderQueue() {
   const el = $('#queueList');
-  const sig = JSON.stringify([Q, ST.q.curId, ST.q.playing, ST.q.active, ST.q.paused, ST.q.black, ST.q.picSecs, qSelMode, [...qSel]]);
+  const sig = JSON.stringify([Q, ST.q.curId, ST.q.playing, ST.q.active, ST.q.paused, ST.q.black, ST.q.picSecs, ST.q.lines, ST.q.ytq, qSelMode, [...qSel]]);
   updateQueueHead();
   if (sig === qSig) return;
   qSig = sig;
@@ -261,7 +263,7 @@ async function startFrom(e) {
   if (!isFinite(s)) { toast('Type a time like 1:24', true); return; }
   q('setStart', { id: e.id, s }, { okMsg: s > 0 ? `“${e.name}” will start from ${fmtTime(s)}` : 'It starts from the beginning' });
 }
-function rowMenu(btn, e) {
+function queueRowMenu(btn, e) {   // (not rowMenu: that name is the library's, library.js, which loads later)
   const i = Q.indexOf(e), ci = Q.findIndex(x => x.id === ST.q.curId);
   const isCur = ST.q.curId === e.id && qPlaying();
   showMenu(btn, [
@@ -273,6 +275,8 @@ function rowMenu(btn, e) {
     i > 0 && { label: 'Move to the top', icon: 'top', action: () => q('move', { ids: [e.id], to: 0 }, true) },
     i < Q.length - 1 && { label: 'Move to the bottom', icon: 'bottom', action: () => q('move', { ids: [e.id], to: Q.length }, true) },
     e.yt && { label: 'Open on YouTube', icon: 'yt', action: () => window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(e.yt)}`, '_blank', 'noopener') },
+    // the YouTube quality on the TV: one for all YouTube videos (Settings › YouTube); the playing one opens again in it
+    ...(isYtStream(e) ? ['-', ...YT_STREAM_Q.map(([v, t]) => ({ label: `YouTube quality: ${t}`, icon: +ST.q.ytq === v ? 'check' : 'dot', action: () => setStreamQuality(v) }))] : []),
     '-',
     { label: 'Remove from the queue', icon: 'x', danger: true, action: () => q('remove', { ids: [e.id] }, true) },
   ], e.name);
@@ -282,11 +286,18 @@ $('#queueList').addEventListener('click', (ev) => {
   const id = row.dataset.id, e = qById(id); if (!e) return;
   const act = ev.target.closest('[data-act]')?.dataset.act;
   if (ev.target.closest('.grip')) return;
-  if (act === 'more') { rowMenu(ev.target.closest('button'), e); return; }
+  if (act === 'more') { queueRowMenu(ev.target.closest('button'), e); return; }
   if (act === 'remove') { q('remove', { ids: [id] }, true); return; }
   if (act === 'start') { ev.stopPropagation(); startFrom(e); return; }
   if (qSelMode) { toggleSel(id); return; }
   playItem(id);
+});
+// right-click a row: its menu, as ⋯ (a YouTube video's has the quality on the TV)
+$('#queueList').addEventListener('contextmenu', (ev) => {
+  const row = ev.target.closest('.qrow'); if (!row) return;
+  const e = qById(row.dataset.id); if (!e) return;
+  ev.preventDefault();
+  queueRowMenu(row.querySelector('.qmore') || row, e);
 });
 $('#queueList').addEventListener('keydown', (ev) => {
   const row = ev.target.closest('.qrow'); if (!row || ev.target.closest('.grip')) return;

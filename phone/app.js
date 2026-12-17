@@ -334,8 +334,12 @@
       if (qDirty) { qDirty = false; if (st.q && st.q.qv !== seen.qv) loadQueue(); }
     }
   }
+  // a YouTube video streamed from YouTube; its quality on the TV is one setting for all (Settings › YouTube)
+  const isYtStream = (e) => !!e && e.kind === 'url' && (!!e.yt || /youtu/i.test(e.path || ''));
+  const YT_STREAM_Q = [[1080, 'up to 1080p (Full HD)'], [720, 'up to 720p'], [480, 'up to 480p']];
   function itemSub(e) {
     const bits = [KIND_WORDS[e.kind] || ''];
+    if (e.id === Q().curId && isYtStream(e) && Q().lines > 0) bits.push(`${Q().lines}p`);      // the picture the TV gets now
     if (e.wait) bits.push(`saving ${e.pct || 0}%`);
     else if (e.dur) bits.push(fmt(e.dur));
     if (e.start > 0) bits.push(`from ${fmt(e.start)}`);
@@ -347,7 +351,7 @@
     $('#qClear').hidden = !items.length;
     const cur = items.findIndex((e) => e.id === Q().curId);
     const n = Math.min(items.length, Math.max(qShow, cur + 10));
-    const sig = `${Q().curId}|${n}|` + items.slice(0, n).map((e) => `${e.id}~${e.name}~${e.wait ? 1 : 0}~${e.dur}~${e.start}`).join('|');
+    const sig = `${Q().curId}|${Q().lines || 0}|${n}|` + items.slice(0, n).map((e) => `${e.id}~${e.name}~${e.wait ? 1 : 0}~${e.dur}~${e.start}`).join('|');
     if (sig === qSig) { updateProgress(); return; }          // only a download's progress changed: no repaint (keeps taps and scrolling steady)
     qSig = sig;
     $('#qList').innerHTML = items.length ? items.slice(0, n).map((e, i) => `<div class="row${e.id === Q().curId ? ' cur' : ''}${e.wait ? ' wait' : ''}" data-id="${esc(e.id)}" data-i="${i}">
@@ -392,6 +396,7 @@
       { label: 'Play now', icon: 'play', run: () => playItem(it.id) },
       !isCur && i !== cur + 1 && { label: 'Play next', icon: 'playNext', run: () => q('move', { ids: [it.id], to: cur + 1 }, true) },
       i !== queue.items.length - 1 && { label: 'Move to the end', icon: 'bottom', run: () => q('move', { ids: [it.id], to: queue.items.length }, true) },
+      ...(isYtStream(it) ? YT_STREAM_Q.map(([v, t]) => ({ label: `YouTube quality: ${t}${+Q().ytq === v ? ' ✓' : ''}`, icon: 'yt', run: () => q('tvSet', { ytQuality: v }) })) : []),
       { label: 'Remove from the queue', icon: 'trash', danger: true, run: () => q('remove', { ids: [it.id] }) },
     ], itemSub(it));
   }

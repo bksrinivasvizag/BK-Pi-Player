@@ -280,8 +280,10 @@ class MpvScreen extends EventEmitter {
   // → { pos, dur, paused } of the file now open (null: nothing open)
   async position() {
     if (!this.conn) return null;
-    const [pos, dur, paused] = await Promise.all([this.get('time-pos'), this.get('duration'), this.get('pause')]);
-    return { pos: typeof pos === 'number' ? pos : 0, dur: typeof dur === 'number' ? dur : 0, paused: paused === true };
+    const [pos, dur, paused, w, h] = await Promise.all([this.get('time-pos'), this.get('duration'), this.get('pause'), this.get('width'), this.get('height')]);
+    // lines: the picture as the TV gets it, its shorter side (720 = 720p; a tall Short of 1080×1920 is 1080p too)
+    const lines = typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0 ? Math.min(w, h) : 0;
+    return { pos: typeof pos === 'number' ? pos : 0, dur: typeof dur === 'number' ? dur : 0, paused: paused === true, lines };
   }
   // the slideshow: the next picture now
   async next() { if (this.conn) await this.send(['playlist-next', 'force']).catch(() => {}); }
@@ -378,7 +380,12 @@ class MockScreen extends EventEmitter {
   async seekBy(s) { this.pos = Math.max(0, (this.pos || 0) + (+s || 0)); }
   async setSpeed(x) { this.speed = x; }
   async setLoop(on) { this.loop = !!on; }
-  async position() { return this.open && this.shown ? { pos: this.pos || 0, dur: this.dur || 0, paused: !!this.paused } : null; }
+  // lines: a YouTube link comes in the quality asked for, but at most fakeLines (720: YouTube often sends less than asked)
+  async position() {
+    if (!(this.open && this.shown)) return null;
+    const cap = +((String(this.format || '').match(/height<=\?(\d+)/) || [])[1]) || 1080;
+    return { pos: this.pos || 0, dur: this.dur || 0, paused: !!this.paused, lines: isUrl(this.shown) ? Math.min(cap, this.fakeLines || 720) : 0 };
+  }
   // tests: the video played to its end
   finish() { this.emit('finished'); }
   async next() { this.nexts++; }

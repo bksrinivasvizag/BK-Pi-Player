@@ -492,6 +492,7 @@ async function setPiTime(btn) {
   const r = await q('timeSet', { now: Date.now() });
   if (btn) btn.disabled = false;
   if (r.ok && !$('#settingsModal').hidden) loadSystem();
+  if (r.ok && typeof loadPiClock === 'function') loadPiClock();
   return r;
 }
 function clockBar() {

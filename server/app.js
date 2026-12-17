@@ -175,6 +175,7 @@ async function createApp(opts = {}) {
   server = createServer({
     player, library, storage, system, tv, thumbs, youtube, handlers, runCommand, getKey: ctx.getKey, allowed, log, version: VERSION, audio, profileInfo: pinfo, pendrive,
     playerName: () => cfg.get('playerName') || os.hostname(),          // this Pi's name (Settings › This Pi), in the pages' state
+    clock12: () => (audio && audio.running ? !!audio.player.S.clock12 : !!cfg.get('audio.clock12')),   // the top bar's clock: 12-hour (one setting with the audio player)
     webDir: path.join(ROOT, 'web'), phoneDir: path.join(ROOT, 'phone'), iconFile: path.join(ROOT, 'web', 'icon.png'),
   });
 

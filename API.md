@@ -71,7 +71,9 @@ error; the audio player's requests answer as described above.
 ```json
 { "q":  { "active": true, "playing": true, "paused": false, "black": false, "index": 2, "curId": "…", "kind": "video",
           "pos": 84.2, "dur": 310, "speed": 1, "loop": "off|all|one", "shuffle": false, "stopAfter": false,
-          "removePlayed": false, "clearAtEnd": false, "picSecs": 10, "qv": 17, "count": 5 },
+          "removePlayed": false, "clearAtEnd": false, "picSecs": 10, "qv": 17, "count": 5,
+          "lines": 720, "ytq": 1080 },
+  "clock12": false,
   "tv": { "on": true, "mode": "queue|pictures|videos|youtube|slideshow", "what": "…", "name": "…", "shown": true,
           "error": "", "mute": false, "…": "…" },
   "sv": 0, "lv": 3, "clockWait": false, "netPending": null,
@@ -97,7 +99,7 @@ again with `queue`).
 `move {ids, to}` · `clear` · `setStart {id, s}` · `queueExport`
 
 **YouTube:** `ytResolve {text}` → `{items:[{id,title,duration,channel,live}]}` · `ytAdd {rows:[{id,title,duration,mode:stream|download,quality?}], where: end|next}` ·
-`youtube {text, how}` (add links without the list) · `ytJobs` · `ytClearDone` · `ytTool` · `ytUpdate` · `ytFolder {path}` ·
+`youtube {text, how}` (add links without the list) · `ytJobs` · `ytClearDone` · `ytTool` (`stream`: the quality on the TV) · `ytUpdate` · `ytFolder {path}` ·
 `ytQuality {quality: 2160|1440|1080|720|480|360|best}`
 
 **Settings › YouTube (one section for both players):** live channels, shared with the audio player — `ytChannels` ·
@@ -116,7 +118,8 @@ The state's `q.fav` says whether the playing item is a favourite; `q.hv` changes
 **Pendrives and NAS:** `storage` · `driveEject {path}` · `nasDiscover` · `nasShares` · `nasAdd` · `nasRemove {id}` · `nasRetry {id}`
 
 **TV screen:** `tv` (all its settings and lists) · `tvSet {…}` (`enabled`, `mode`, `port`, `fit`, `rotate`, `sound`,
-`volume`, `mute`, `ytLink`, `ytQuality`, slideshow and start screen settings) · `tvShow {what, name}` (`what`: `auto`, `default`,
+`volume`, `mute`, `ytLink`, `ytQuality` (1080|720|480: the YouTube link and the queue's YouTube videos — one setting, also in
+Settings › YouTube; a YouTube video the queue plays opens again in it), slideshow and start screen settings) · `tvShow {what, name}` (`what`: `auto`, `default`,
 `blank`, `next`, `image`, `video`, `link`, and `slide` — one of the slideshow's pictures, a hidden one too, until midnight) ·
 `tvDefault {name}` · `tvDelete {name}` · `tvVideoDefault {name}` · `tvVideoDelete {name}` · `tvSlideDelete {name}` (refused while
 a TV Scheduler time shows that picture) · `tvSlideHide {name, hidden}` (`hidden` defaults to true; a hidden picture stays in the

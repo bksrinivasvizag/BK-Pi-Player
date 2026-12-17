@@ -20,10 +20,18 @@ player inside this app (it ran on a Pi as the separate BK Audio Player, but the 
 - [ ] 4K H.264 and H.265/HEVC (a Pi 4 decodes HEVC in hardware, a Pi 5 does it in software — expect limits).
 - [ ] An MKV with AC3 / DTS sound, an AVI, a WMV, a `.ts` file, a portrait phone video (rotation).
 
+## The clock in the top bar
+- [ ] The video page's top bar shows the Pi's time with seconds (yellow), the same as the audio page's; ⟳ checks it with
+      internet time. Right-click → 12-hour: both pages show AM / PM; Hide the clock → Settings › Show / hide › Top bar
+      brings it back.
+
 ## YouTube
 - [ ] Paste 3 links (one a playlist): the list shows pictures and titles; Stream one, Download one (1080p) — the download
       shows its progress in the queue and plays when saved; the saved file is under `/srv/pi-video/YouTube`.
 - [ ] A live stream plays (Stream only); Download is refused for it.
+- [ ] Quality on the TV: right-click the playing YouTube video in the queue → "YouTube quality: up to 480p": after a short
+      break it plays on in 480p (an ordinary video from its place, a live stream at the live point); the row shows the
+      picture the TV gets (e.g. "YouTube · 480p"); Settings › YouTube › Streaming quality on the TV shows the same choice.
 - [ ] Offline: the error is clear and the queue does not get stuck.
 
 ## The TV screen modes

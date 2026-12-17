@@ -29,6 +29,7 @@ function createServer(ctx) {
   const prof = () => { if (!ctx.profileInfo) return {}; const d = ctx.profileInfo(); return { profile: d.profile, features: d.features, tiles: d.tiles, direct: d.direct, tvModes: d.tvModes }; };
   const state = () => ({ ...prof(), audioOn: ctx.audio ? ctx.audio.running : false, name: ctx.playerName ? ctx.playerName() : '', q: ctx.player.state(), sv: ctx.storage ? ctx.storage.version : 0, lv: ctx.library.version, pd: ctx.pendrive ? ctx.pendrive.list() : [], pdAuto: ctx.pendrive ? ctx.pendrive.auto() : false, netPending: ctx.system ? ctx.system.pending() : null,
     tv: ctx.tv ? ctx.tv.brief() : null,
+    clock12: ctx.clock12 ? ctx.clock12() : false,       // the clock in the top bar: 12-hour (AM / PM) or 24-hour
     // no internet time (and no clock chip): the pages ask to set the Pi's clock from the phone / computer
     clockWait: ctx.tv ? ctx.tv.clockWaiting() : false });
 

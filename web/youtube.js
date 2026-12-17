@@ -28,6 +28,15 @@ function parseYouTube(text) {
 // the Pi, then it plays like any file). "Add N videos to the queue" puts them at the end or after the playing one.
 const YT_LS = 'bkvp-yt-list';
 const YT_QUALITIES = [['2160', '2160p (4K)'], ['1440', '1440p'], ['1080', '1080p (Full HD)'], ['720', '720p'], ['480', '480p'], ['360', '360p'], ['best', 'The best available']];
+// the YouTube quality on the TV (streams): the queue's YouTube videos and the TV's YouTube link — one setting (tvSet ytQuality)
+const YT_STREAM_Q = [[1080, 'up to 1080p (Full HD)'], [720, 'up to 720p'], [480, 'up to 480p']];
+const isYtStream = (e) => !!e && e.kind === 'url' && (!!e.yt || /youtu/i.test(e.path || ''));
+function setStreamQuality(v) { return q('tvSet', { ytQuality: +v }); }
+// (it may change elsewhere: the queue row's menu, the YouTube link's tab, another page)
+function ytStreamSync() {
+  const s = $('#ytStreamSet');
+  if (s && ST.q && ST.q.ytq && document.activeElement !== s) setSelect(s, ST.q.ytq);
+}
 let YTT = null;                  // the tool: { installed, version, folder, quality }
 const ytRows = [];               // { k, link, kind, id, state: loading | ok | error, items, playlist, live, error, mode }
 let ytKey = 0;
@@ -47,7 +56,7 @@ const loadYtTool = loader(async () => {
   const r = await q('ytTool', {}, true);
   if (!r.ok) return;
   YTT = r;
-  setSelect($('#ytQuality2'), r.quality); setSelect($('#ytQualitySet'), r.quality);
+  setSelect($('#ytQuality2'), r.quality); setSelect($('#ytQualitySet'), r.quality); setSelect($('#ytStreamSet'), r.stream);
   $('#ytWhere').textContent = r.folder ? `Downloads are saved on the Pi in: ${r.folder}` : '';
   $('#ytFolderPath').textContent = r.folder || '';
   $('#ytToolInfo').textContent = r.installed ? (r.version ? 'version ' + r.version : 'ready') : 'is fetched the first time you add a YouTube link';
@@ -258,6 +267,7 @@ $('#ytFolderChoose').onclick = async () => {
   if (r.ok) loadYtTool();
 };
 $('#ytQualitySet').addEventListener('change', (e) => { $('#ytQuality2').value = e.target.value; q('ytQuality', { quality: e.target.value }, { okMsg: 'Download quality saved' }); });
+$('#ytStreamSet').addEventListener('change', (e) => setStreamQuality(e.target.value));
 $('#ytUpdateBtn').onclick = async () => {
   $('#ytToolInfo').textContent = 'updating…';
   const r = await q('ytUpdate', {}, true);

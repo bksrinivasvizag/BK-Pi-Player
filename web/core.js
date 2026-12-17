@@ -467,6 +467,8 @@ function onState(s) {
   clockBar();
   netKeepCheck();
   tvState();
+  if (typeof ytStreamSync === 'function') ytStreamSync();
+  if (typeof piClockState === 'function') piClockState();  // the Pi's clock in the top bar (display.js)  // Settings › YouTube › Streaming quality on the TV (youtube.js)
   if (typeof schedState === 'function') schedState();     // Scheduler, Coming up, sleep timer, Undo (sched.js)
   if (typeof renderPd === 'function') renderPd();         // a new pendrive (library.js)
 }

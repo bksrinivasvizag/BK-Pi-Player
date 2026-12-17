@@ -42,7 +42,7 @@ const SHOW_ITEMS = [
               ['stopAfter', 'Stop after each'], ['clearAtEnd', 'Clear at end'], ['removePlayed', 'Remove played'], ['black', 'Black screen'], ['volume', 'Volume'],
               ['speed', 'Speed'], ['picSecs', 'Seconds for each picture'], ['sleep', 'Sleep timer']]],
   ['Panel divider', [['splitArrow', 'Arrow between the library and the queue']]],
-  ['Top bar', [['tvDot', 'TV light'], ['themePick', 'Theme picker']]],
+  ['Top bar', [['clock', 'Clock'], ['tvDot', 'TV light'], ['themePick', 'Theme picker']]],
 ];
 const isShown = (k) => !S.show || S.show[k] !== false;
 function buildShowChecks() {
@@ -74,6 +74,73 @@ function hidePart(k) {
   S.show = S.show || {}; S.show[k] = false; applyShow(); save();
   toast(`“${showLabel(k)}” hidden — bring it back in Settings › Show / hide`);
 }
+// ================= THE PI'S CLOCK IN THE TOP BAR (as on the audio page) =================
+// The Pi's own time, in its time zone, with seconds: asked from the Pi, then counted on here (asked again every 5 minutes,
+// when the page shows again, and after ⟳). Right-click: 24-hour / 12-hour (one setting with the audio player), check
+// again with internet time, hide (Settings › Show / hide › Top bar brings it back).
+let tbClockOff = null, tbClockTz = '', tbClockAsked = 0, tbClockFmt = null, tbClockFmtTz = '';
+async function loadPiClock() {
+  tbClockAsked = Date.now();
+  const t0 = Date.now(), r = await q('clock', {}, true), t1 = Date.now();
+  if (!r || r.ok === false || !(+r.now > 0)) return null;
+  tbClockOff = +r.now - Math.round((t0 + t1) / 2); tbClockTz = r.tz || '';
+  paintPiClock();
+  return r;
+}
+function piClockParts() {           // → { h, mi, s } in the Pi's time zone, or null (not known yet)
+  if (tbClockOff === null) return null;
+  const d = new Date(Date.now() + tbClockOff), tz = tzOk(tbClockTz);
+  if (!tz) return { h: d.getHours(), mi: d.getMinutes(), s: d.getSeconds() };
+  if (!tbClockFmt || tbClockFmtTz !== tz) { tbClockFmtTz = tz; tbClockFmt = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hourCycle: 'h23', hour: 'numeric', minute: 'numeric', second: 'numeric' }); }
+  const p = Object.fromEntries(tbClockFmt.formatToParts(d).map(x => [x.type, x.value]));
+  return { h: (+p.hour || 0) % 24, mi: +p.minute || 0, s: +p.second || 0 };
+}
+function piClockText() {
+  const c = piClockParts(); if (!c) return '--:--:--';
+  const m = String(c.mi).padStart(2, '0'), x = ':' + String(c.s).padStart(2, '0');
+  return ST.clock12 ? `${c.h % 12 || 12}:${m}${x} ${c.h < 12 ? 'AM' : 'PM'}` : `${String(c.h).padStart(2, '0')}:${m}${x}`;
+}
+function paintPiClock() { const el = $('#tbClock'); if (el && !document.hidden) el.textContent = piClockText(); }
+(function tickPiClock() {
+  paintPiClock();
+  setTimeout(tickPiClock, 1000 - (((Date.now() + (tbClockOff || 0)) % 1000) + 1000) % 1000 + 5);
+})();
+// (core.js, with each live state: the page is connected — the Pi's time is asked the first time; 12 / 24-hour may have changed)
+function piClockState() {
+  if (tbClockOff === null && Date.now() - tbClockAsked > 10000) loadPiClock();
+  paintPiClock();
+}
+setInterval(() => { if (!document.hidden && connected) loadPiClock(); }, 5 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && connected) loadPiClock(); });
+async function setPiClock12(on) {
+  const was = !!ST.clock12;
+  ST.clock12 = !!on; paintPiClock();
+  const r = await q('clock12', { on: !!on });
+  if (r && r.ok === false) { ST.clock12 = was; paintPiClock(); }          // (the Pi did not take it: back as it was)
+}
+$('#tbClockBox').addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const h = (piClockParts() || { h: new Date().getHours() }).h;
+  showMenu($('#tbClock'), [
+    { label: `24-hour  (${String(h).padStart(2, '0')}:00)`, icon: ST.clock12 ? 'dot' : 'check', action: () => setPiClock12(false) },
+    { label: `12-hour, AM / PM  (${h % 12 || 12}:00 ${h < 12 ? 'AM' : 'PM'})`, icon: ST.clock12 ? 'check' : 'dot', action: () => setPiClock12(true) },
+    '-',
+    { label: 'Check again (internet time)', icon: 'refresh', action: () => $('#clockSync').click() },
+    { label: 'Hide the clock', icon: 'x', action: () => hidePart('clock') },
+  ], 'Clock');
+});
+// ⟳: the Pi checks its clock with internet time, and this page reads it again
+$('#clockSync').onclick = async () => {
+  const b = $('#clockSync'); if (b.classList.contains('busy')) return;
+  b.classList.add('busy');
+  const r = await q('timeSync', {}, { quiet: true });
+  const c = await loadPiClock();
+  b.classList.remove('busy');
+  if (r.ok === false) toast(r.error || 'Could not check the clock', true);
+  else if (c && c.available && !c.synced) toast('The Pi’s clock is not synchronized — is the internet connected? Settings › This Pi can set it from this device.');
+  else toast(r.msg || 'The Pi’s clock is checked with internet time');
+};
+
 document.addEventListener('contextmenu', (e) => {
   if (e.defaultPrevented) return;            // videos / folders have their own menus
   const hit = HIDE_TARGETS.find(([sel]) => e.target.closest?.(sel));

@@ -303,6 +303,7 @@
   // ---- Settings › YouTube: ONE section for both players (the same as in the video player's Settings) ----
   // The audio page has Live channels, its own save folder / quality and the yt-dlp tool; this adds the part headings,
   // the Video player's downloads (folder + quality, /api/q/ytFolder | ytQuality) and the legal note.
+  var VS = [['1080', 'Up to 1080p (Full HD)'], ['720', 'Up to 720p — for a slower internet'], ['480', 'Up to 480p — for a slow internet']];   // streams on the TV (tvSet ytQuality)
   var VQ = [['2160', '2160p (4K)'], ['1440', '1440p'], ['1080', '1080p (Full HD)'], ['720', '720p'], ['480', '480p'], ['360', '360p'], ['best', 'The best available']];
   function part(title, sub) {
     var d = document.createElement('div'); d.className = 'bkc-ytpart'; d.textContent = title;
@@ -323,10 +324,12 @@
     // the Video player's part, after the Add row
     var add = sec.querySelector('.yt-ch-add');
     var v = document.createElement('div'); v.id = 'bkcYtVideo';
-    v.appendChild(part('Video player', 'downloads (MP4)'));
-    v.insertAdjacentHTML('beforeend', '<div class="pl-folder"><i data-icon="folder"></i><div class="t"><div>Download folder on the Pi</div><div class="sub" id="bkcYtVFolder">…</div></div></div>' +
+    v.appendChild(part('Video player', 'on the TV and downloads (MP4)'));
+    v.insertAdjacentHTML('beforeend', '<label class="set-row">Streaming quality on the TV <select id="bkcYtVStream">' + VS.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      '<div class="set-note">YouTube videos played straight from YouTube: the video player’s queue and the TV’s YouTube link (one setting for both). Less quality uses less internet.</div>' +
+      '<div class="pl-folder"><i data-icon="folder"></i><div class="t"><div>Download folder on the Pi</div><div class="sub" id="bkcYtVFolder">…</div></div></div>' +
       '<div class="set-row inline"><button type="button" id="bkcYtVChoose" title="A folder on the Pi, a pendrive or a NAS">Choose folder…</button></div>' +
-      '<label class="set-row">Quality <select id="bkcYtVQuality">' + VQ.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      '<label class="set-row">Download quality <select id="bkcYtVQuality">' + VQ.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select></label>' +
       '<div class="set-note" id="bkcYtVOff" hidden>Used when the Pi is a video player.</div>');
     var ico = sec.querySelector('.pl-folder i[data-icon="folder"]'); if (ico && ico.innerHTML) v.querySelector('i[data-icon]').innerHTML = ico.innerHTML;
     (add || list).insertAdjacentElement('afterend', v);
@@ -348,6 +351,9 @@
         post('ytFolder', { path: p }).then(function (r) { if (r && r.ok === false) tell(r.error || 'Could not save the folder', true); else { tell('YouTube videos will be saved in ' + p); loadYtVideo(); } }, function () { tell('Not connected to the Pi', true); });
       });
     });
+    v.querySelector('#bkcYtVStream').addEventListener('change', function (e) {
+      post('tvSet', { ytQuality: +e.target.value }).then(function (r) { tell(r && r.ok ? (r.msg || 'Quality saved') : ((r && r.error) || 'Could not save'), !(r && r.ok)); }, function () {});
+    });
     v.querySelector('#bkcYtVQuality').addEventListener('change', function (e) {
       post('ytQuality', { quality: e.target.value }).then(function (r) { tell(r && r.ok ? (r.msg || 'Quality saved') : ((r && r.error) || 'Could not save'), !(r && r.ok)); }, function () {});
     });
@@ -360,6 +366,7 @@
       ytVid = r;
       var f = document.getElementById('bkcYtVFolder'); if (f) f.textContent = r.folder || '';
       var s = document.getElementById('bkcYtVQuality'); if (s && r.quality) s.value = r.quality;
+      var vs = document.getElementById('bkcYtVStream'); if (vs && r.stream) vs.value = String(r.stream);
       var off = document.getElementById('bkcYtVOff'); if (off) off.hidden = !!(st && st.features && st.features.video);
     }, function () {});
   }

@@ -60,10 +60,10 @@ class VideoPlayer extends EventEmitter {
     const p = String(e.path);
     const url = isUrl(p);
     const kind = url ? 'url' : e.kind === 'picture' || media.isImage(p) ? 'picture' : 'video';
-    // yt: the YouTube video's id · d: its length (YouTube links) · wait: a YouTube download that is not saved yet (a place in the queue)
+    // yt: the YouTube video's id · d: its length · live: a live stream (YouTube links) · wait: a YouTube download that is not saved yet (a place in the queue)
     const wait = !!e.wait && !url;
     return { id: e.id || newId(), kind, path: p, name: String(e.name || (url ? p : path.basename(p, path.extname(p)))), ext: url || e.yt ? 'YT' : path.extname(p).slice(1).toUpperCase(),
-      start: kind === 'video' && e.start > 0 ? Math.round(e.start * 10) / 10 : 0, ...(e.yt ? { yt: String(e.yt) } : {}), ...(e.d > 0 ? { d: +e.d } : {}),
+      start: kind === 'video' && e.start > 0 ? Math.round(e.start * 10) / 10 : 0, ...(e.yt ? { yt: String(e.yt) } : {}), ...(e.d > 0 ? { d: +e.d } : {}), ...(url && e.live ? { live: true } : {}),
       ...(wait ? { wait: true, pct: 0 } : {}), ...(e.sched ? { sched: e.sched } : {}) };
   }
   // the YouTube tool's download of a queue place: its progress, and the saved file takes the place
@@ -185,7 +185,9 @@ class VideoPlayer extends EventEmitter {
       gap: this.S.gap, placeLong: this.S.placeLong, gapLeft: this.gapUntil ? Math.max(0, Math.ceil((this.gapUntil - Date.now()) / 1000)) : 0,
       sleep: this.sleepEnd ? 'end' : this.sleepAt ? Math.max(0, Math.round((this.sleepAt - Date.now()) / 1000)) : 0,
       sleepSetting: this.sleepEnd ? 'end' : this.sleepAt ? this.sleepMinutes : 0,
-      undo: !!this.undoSnap, sched: this.schedRun ? { name: this.schedRun.name, time: this.schedRun.time } : null, soon: this.schedSoon, schv: this.ver.sched };
+      undo: !!this.undoSnap, sched: this.schedRun ? { name: this.schedRun.name, time: this.schedRun.time } : null, soon: this.schedSoon, schv: this.ver.sched,
+      // lines: the picture the TV gets now (720 = 720p; 0: not known yet) · ytq: the YouTube quality on the TV (one setting)
+      lines: this.lines || 0, ytq: this.tv.opts ? this.tv.opts().ytQuality : 1080 };
   }
   list() {
     return { ok: true, qv: this.qv, index: this.index, items: this.S.queue.map(e => ({ ...e, dur: e.kind === 'video' && !e.wait ? this.durations.get(e.path) || 0 : e.d || 0 })) };
@@ -209,7 +211,7 @@ class VideoPlayer extends EventEmitter {
     const place = from === undefined && !e.start && e.kind === 'video' && this.S.placeLong ? Math.round(+this.places[e.path] || 0) : 0;
     this.index = i; this.playing = true; this.paused = false; this.black = false; this.posId = e.id;
     this.startAt = e.kind === 'video' && from > 0 ? from : place || e.start || 0;
-    if (place) this.toast(`“${e.name}” carries on from ${Math.floor(place / 60)}:${String(place % 60).padStart(2, '0')} — where it was stopped`); this.pos = this.startAt; this.dur = e.kind === 'video' ? this.durations.get(e.path) || 0 : 0;
+    if (place) this.toast(`“${e.name}” carries on from ${Math.floor(place / 60)}:${String(place % 60).padStart(2, '0')} — where it was stopped`); this.pos = this.startAt; this.lines = 0; this.dur = e.kind === 'video' ? this.durations.get(e.path) || 0 : 0;
     this.seq++; this.playedIds.add(e.id);
     this.remember(e);
     if (e.kind === 'video') this.durations.want([e.path]);
@@ -335,13 +337,24 @@ class VideoPlayer extends EventEmitter {
     await this.tv.apply();
     return true;
   }
+  // the YouTube quality on the TV changed (Settings › YouTube, the queue row's menu, the YouTube link's tab): a YouTube
+  // video the queue plays now opens again in it — an ordinary video at its place, a live stream at the live point
+  async reopenStream() {
+    const e = this.cur();
+    if (!this.playing || this.black || this.gapUntil || !e || e.kind !== 'url' || !/youtu/i.test(e.path) || !(this.tv.cur && this.tv.cur.queue)) return false;
+    this.startAt = e.live || !(this.dur > 0) ? 0 : Math.floor(this.pos);
+    this.pos = this.startAt; this.lines = 0; this.seq++;
+    this.changed(false);
+    await this.tv.apply();
+    return true;
+  }
   async pollPosition() {
     const e = this.cur();
     if (!this.playing || this.black || this.gapUntil || !e || e.kind === 'picture' || !this.tv.cur || !this.tv.cur.shown || !this.tv.screen.running()) return;
     const seq = this.seq;
     const p = await this.tv.screen.position();
     if (!p || this.seq !== seq) return;
-    this.pos = p.pos;
+    this.pos = p.pos; this.lines = p.lines || 0;
     if (p.dur > 0) { this.dur = p.dur; if (e.kind === 'video') this.durations.set(e.path, p.dur); }
     this.keepResume();          // (written every 15 s of the video)
   }

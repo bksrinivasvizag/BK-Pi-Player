@@ -22,6 +22,8 @@
 
   <header class="toolbar">
     <div class="brand" id="tbBrand"><img src="/icon.png" alt="" class="brand-logo" width="28" height="28"><span class="brand-name">BK (Pi) Player</span><span class="brand-pi" id="tbName" hidden title="This player’s name — change it in Settings › This Pi"></span></div>
+    <!-- the Pi's clock, with seconds (yellow), as on the audio page; right-click: 24-hour / 12-hour, check again, hide -->
+    <span class="tb-clock-box" id="tbClockBox"><span id="tbClock" class="tb-clock" title="The Pi’s time now — right-click for 12-hour or 24-hour">--:--:--</span><button id="clockSync" class="icon-btn small tb-sync" type="button" title="Check the Pi’s clock with internet time again" aria-label="Check the Pi’s clock with internet time again"><i data-icon="refresh"></i></button></span>
     <span class="tv-dot" id="tvDot" data-st="unknown" role="status" title="TV"><i></i><span id="tvDotText">TV</span></span>
     <button id="updateBtn" class="update-pill" hidden></button>
     <label class="theme-pick" title="Change the look of the player">
@@ -402,13 +404,17 @@
         <div id="ytChList" class="yt-ch-list"></div>
         <form class="set-row inline yt-ch-add" id="ytChForm"><input id="ytChUrl" type="text" inputmode="url" placeholder="Channel’s live page: youtube.com/@name/live" spellcheck="false" autocomplete="off" aria-label="Channel’s live page"><input id="ytChName" type="text" placeholder="Name (optional)" maxlength="80" spellcheck="false" autocomplete="off" aria-label="Name"><button id="ytChAdd" type="submit">Add</button></form>
 
-        <div class="yt-part">Video player <span class="sub">— downloads (MP4)</span></div>
+        <div class="yt-part">Video player <span class="sub">— on the TV and downloads (MP4)</span></div>
+        <label class="set-row">Streaming quality on the TV
+          <select id="ytStreamSet"><option value="1080">Up to 1080p (Full HD)</option><option value="720">Up to 720p — for a slower internet</option><option value="480">Up to 480p — for a slow internet</option></select>
+        </label>
+        <div class="set-note flush">YouTube videos played straight from YouTube: the queue’s and the TV’s YouTube link (one setting for both). Less quality uses less internet; a YouTube video playing now opens again in the new quality. Also in the menu of a YouTube video in the queue (right-click it, or ⋯).</div>
         <div class="pl-folder">
           <i data-icon="folder"></i>
           <div class="t"><div>Download folder on the Pi</div><div class="sub" id="ytFolderPath"></div></div>
           <button id="ytFolderChoose" type="button" title="A folder on the Pi, a pendrive or a NAS">Choose folder…</button>
         </div>
-        <label class="set-row">Quality
+        <label class="set-row">Download quality
           <select id="ytQualitySet"><option value="2160">2160p (4K)</option><option value="1440">1440p</option><option value="1080">1080p (Full HD)</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option><option value="best">The best available</option></select>
         </label>
 

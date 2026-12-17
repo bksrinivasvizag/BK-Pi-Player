@@ -241,7 +241,7 @@ function makeHandlers(ctx) {
       const queued = list.filter(r => r.mode !== 'save'), saveOnly = list.length - queued.length;
       const entries = queued.map(r => (r.mode === 'download'
         ? { kind: 'video', path: `yt:${r.id}`, name: r.title || 'YouTube video', yt: r.id, d: +r.duration || 0, wait: true }
-        : { kind: 'url', path: ytWatch(r.id), name: r.title || 'YouTube video', yt: r.id, d: +r.duration || 0 }));
+        : { kind: 'url', path: ytWatch(r.id), name: r.title || 'YouTube video', yt: r.id, d: +r.duration || 0, live: !!r.live }));
       const r = entries.length ? await V.add(entries, where === 'next' ? 'next' : 'end') : { ok: true, added: 0, ids: [] };
       for (const row of list) if (row.mode === 'download' || row.mode === 'save') Y.save(row.id, String(row.quality || defaultQ), row.title || '').catch(() => {});
       if (list.some(x => x.mode !== 'download') && tv.ytTool && !tv.ytTool.ready()) tv.ytTool.ensure().catch(() => {});
@@ -252,7 +252,7 @@ function makeHandlers(ctx) {
     ytJobs: () => ({ ok: true, items: Y.jobs.map(j => ({ ...j })), tool: Y.tool }),
     ytClearDone: () => { Y.clearDone(); return { ok: true }; },
     ytTool: async () => ({ ok: true, installed: fs.existsSync(Y.toolPath()), version: await Y.version().catch(() => ''), checked: cfg.get('ytChecked') || 0, auto: cfg.get('ytAuto') !== false,
-      folder: Y.saveFolder(), quality: String(cfg.get('ytDlQuality') || '1080') }),
+      folder: Y.saveFolder(), quality: String(cfg.get('ytDlQuality') || '1080'), stream: tv.opts().ytQuality }),     // stream: the quality on the TV (tvSet ytQuality)
     ytAuto: ({ on }) => { cfg.set({ ytAuto: !!on }); if (on) Y.autoUpdate(); return { ok: true, msg: on ? 'The YouTube tool will update itself every day' : 'Automatic updates of the YouTube tool are off' }; },
     ytUpdate: async () => { try { const v = await Y.update(); return { ok: true, version: v, msg: v ? `YouTube tool: version ${v}` : 'YouTube tool updated' }; } catch (e) { return { ok: false, error: e.message }; } },
     ytFolder: async ({ path: p }) => {
@@ -356,6 +356,15 @@ function makeHandlers(ctx) {
     settingsOrder: () => SETORDER.get(cfg),
     settingsOrderSet: ({ order }) => SETORDER.set(cfg, order),
     clock: () => SYS.clock(),
+    // the clock in the top bar: 24-hour or 12-hour (AM / PM) — one setting with the audio player (audio.clock12): through the
+    // audio player while it runs (its page changes too), straight in the settings while it is off
+    clock12: async ({ on } = {}) => {
+      let r;
+      if (ctx.audio && ctx.audio.running) r = await ctx.audio.handlers.clock12({ on: !!on });
+      else { cfg.set({ 'audio.clock12': !!on }); r = { ok: true, clock12: !!on, msg: on ? 'Times are shown in 12 hours (AM / PM)' : 'Times are shown in 24 hours' }; }
+      ctx.player.emit('change');          // (the pages' state carries it)
+      return r;
+    },
     timeSync: async () => { fresh(); const r = await SYS.syncTime(); if (r.ok) { V.toast(r.msg); tv.clockChanged(); } return r; },
     timeSet: async ({ now }) => { fresh(); const r = await SYS.setTime(now); if (r.ok) { V.toast(r.msg); tv.clockChanged(); V.emit('change'); } return r; },
 

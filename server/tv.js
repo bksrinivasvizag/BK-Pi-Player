@@ -45,7 +45,8 @@ const VID_TYPES = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/qui
 //   startShow: 'screen' (the default picture with the text and QR codes) · 'video' (the default video) · 'black'
 // startPath: the pictures folder on the start / default screen
 // yt*: the YouTube link that plays (ytLink, its title), the links played before (ytLinks: [{ link, title }]), the
-//   picture height at most (ytQuality: 1080 / 720 / 480 — less for a slow internet)
+//   picture height at most (ytQuality: 1080 / 720 / 480 — less for a slow internet; also the queue's YouTube videos:
+//   Settings › YouTube › Streaming quality on the TV is the same setting)
 // sound (videos and YouTube): 'tv' (the HDMI port the TV is on) · 'off' · a sound card's id (soundName: its name);
 //   volume 0…100, mute
 // slide*: the slideshow — each picture shows slideSecs seconds, by name or shuffled; slideMusic: the background
@@ -1458,6 +1459,8 @@ class Tv extends EventEmitter {
     // the start screen changed while it shows (or the TV turned): made again
     if (['startText', 'startQr', 'startPath', 'rotate', 'fit'].some(k => o[k] !== was[k])) this.screensChanged();
     await this.apply();
+    // one quality for the YouTube link and the queue's YouTube videos: the one the queue plays now opens again in it
+    const reopened = o.ytQuality !== was.ytQuality && this.queue && this.queue.reopenStream ? await this.queue.reopenStream().catch(() => false) : false;
     if (o.keepDays !== was.keepDays) await this.cleanup().catch(() => {});
     let msg = '';
     const what = o.mode === 'videos' ? 'videos (in a loop)' : o.mode === 'youtube' ? 'the YouTube link' : o.mode === 'slideshow' ? 'the slideshow' : 'pictures';
@@ -1467,7 +1470,7 @@ class Tv extends EventEmitter {
     else if (o.mode !== was.mode && o.enabled) msg = `TV screen: ${what}${this.err ? ` — ${this.err}` : ''}`;
     else if (newLink) msg = o.enabled && o.mode === 'youtube' ? 'TV: the YouTube link opens on the TV (a few seconds)' : 'YouTube link saved';
     else if (x.ytLink !== undefined && !o.ytLink) msg = 'YouTube link removed';
-    else if (o.ytQuality !== was.ytQuality) msg = `YouTube on the TV: up to ${o.ytQuality}p`;
+    else if (o.ytQuality !== was.ytQuality) msg = `YouTube on the TV: up to ${o.ytQuality}p${reopened ? ' — the video playing opens again in it' : ''}`;
     else if (o.mute !== was.mute) msg = o.mute ? 'TV sound muted' : `TV sound on${this.soundAuto ? ` — ${this.soundNote}` : ''}`;
     else if (o.sound !== was.sound) msg = `TV sound: ${soundName(o.sound, o.soundName)}${this.soundNote ? ` — ${this.soundNote}` : ''}`;
     else if (x.ytForget !== undefined) msg = 'Link removed from the list';

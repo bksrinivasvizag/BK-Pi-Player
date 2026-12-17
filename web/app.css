@@ -528,6 +528,20 @@ button:disabled { cursor: default; }
 .brand-name { overflow: hidden; text-overflow: ellipsis; }
 .theme-pick { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: calc(12px * var(--fs)); }
 .theme-pick select { min-height: 36px; }
+/* the Pi's clock in the top bar (as on the audio page): yellow, with seconds; ⟳ checks it with internet time */
+.tb-clock-box { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.tb-clock { padding: 3px 10px; border-radius: 8px; font: 700 calc(15px * var(--fs)) ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .5px; font-variant-numeric: tabular-nums;
+  color: #FFD43B; background: rgba(245, 196, 0, .14); box-shadow: 0 0 0 1px rgba(245, 196, 0, .4); text-shadow: 0 0 8px rgba(255, 212, 59, .35); white-space: nowrap; cursor: default; }
+.theme-serene .tb-clock { color: #8a6500; background: rgba(245, 196, 0, .22); text-shadow: none; }
+.tb-sync { color: #F5C400; width: 26px; height: 26px; }
+.tb-sync:hover { color: #FFD43B; }
+.tb-sync svg { width: 14px; height: 14px; }
+.tb-sync.busy svg { animation: tbspin .8s linear infinite; }
+@keyframes tbspin { to { transform: rotate(360deg); } }
+.theme-serene .tb-sync { color: #A87F00; }
+#app.hide-clock #tbClockBox { display: none !important; }
+@media (max-width: 720px) { .tb-sync { display: none; } .tb-clock { padding: 2px 6px; } }
+@media (max-width: 400px) { .tb-clock { font-size: calc(12.5px * var(--fs)); letter-spacing: 0; } }
 .tv-dot { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px; background: var(--chip); color: var(--chip-text); font-size: calc(12px * var(--fs)); font-weight: 600; white-space: nowrap; }
 .tv-dot i { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
 .tv-dot[data-st="ok"] i { background: #3ecf8e; box-shadow: 0 0 0 3px rgba(62, 207, 142, .25); }
