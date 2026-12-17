@@ -1,6 +1,6 @@
 # BK (Pi) Player
 
-## Download BK (Pi) Player 1.4.0
+## Download BK (Pi) Player 1.4.1
 
 On the Raspberry Pi, run this one command (it downloads and installs the newest version):
 
@@ -12,9 +12,9 @@ Or download the files yourself and copy them to the Pi:
 
 | File | What it is |
 |---|---|
-| [bk-pi-player-1.4.0.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.4.0/bk-pi-player-1.4.0.tar.gz) | the player |
-| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.4.0/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.4.0.tar.gz` |
-| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.4.0/SHA256SUMS) | checksums to check the download |
+| [bk-pi-player-1.4.1.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.4.1/bk-pi-player-1.4.1.tar.gz) | the player |
+| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.4.1/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.4.1.tar.gz` |
+| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.4.1/SHA256SUMS) | checksums to check the download |
 
 Step by step: [INSTALL.md](INSTALL.md). The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest).
 
@@ -151,6 +151,19 @@ open page and the phone remote see the same thing):
   sound the same every day wherever the volume slider was left. The slider turns amber while they play and is back at
   yours after them. The Pi also keeps the sound card's own volume at full (it checks before every song).
 
+**New in 1.4.1:**
+
+- **YouTube quality on the TV:** one setting for the video player's YouTube videos and the TV's YouTube link —
+  *Settings › YouTube › Video player › Streaming quality on the TV* (up to 1080p, 720p or 480p; less quality uses less
+  internet), also in the audio page's Settings › YouTube. Right-click a YouTube video in the queue (or ⋯, also on the
+  phone remote) to change it there: the video playing opens again in the new quality — an ordinary video at its place,
+  a live stream at the live point. The playing YouTube row shows the picture the TV gets now (e.g. *YouTube · 720p*).
+- **The Pi's clock on the video page:** the same yellow clock with seconds and ⟳ (check with internet time) as on the
+  audio page. Right-click: 24-hour / 12-hour (one setting for both pages), check again, hide (Settings › Show / hide
+  brings it back).
+- **Fixed:** the queue's ⋯ button (and right-click) showed the library's menu; the queue's own menu is back — Start
+  from…, Move to the top / bottom, Open on YouTube, Remove.
+
 **New in 1.4.0:**
 
 - **Audio Player + Video player** (Settings › What this Pi does, a fifth choice): both players run at once. The Home
@@ -208,7 +221,7 @@ See **[INSTALL.md](INSTALL.md)** for the step by step. On the Pi, once a release
 curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
-Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.4.0.tar.gz`.
+Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.4.1.tar.gz`.
 Options: `--port 8081`, `--uninstall`. The audio player is part of the app (no second install, no second port). The
 installer also sets up Bluetooth sound (BlueALSA, a pairing agent) — it stays off until turned on in Settings › Bluetooth.
 
