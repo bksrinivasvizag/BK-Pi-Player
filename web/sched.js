@@ -455,7 +455,7 @@ $('#setSchedAdd').onclick = async () => {
 $('#setTvSchedOpen').onclick = () => { closeModal($('#settingsModal')); openTvScheduler(); };
 
 // ================= THE TV SCHEDULER: the TV's own times (one list with the audio page) =================
-var TSCH = null, tsItem = null, tsUpWait = '';
+var TSCH = null, tsItem = null, tsUpWait = '', tsFromLoad = false;
 const TS_SHOWS = [['pictures', 'Pictures (by the date)'], ['videos', 'Videos (loop)'], ['youtube', 'YouTube link'], ['slideshow', 'Slideshow'],
   ['picture', 'One picture'], ['video', 'One video'], ['default', 'Default picture'], ['black', 'Black screen']];
 const TV_NORMAL = { pictures: 'the picture of the day', videos: 'the video of the day', youtube: 'the YouTube link', slideshow: 'the slideshow', queue: 'the queue' };
@@ -465,7 +465,8 @@ const loadTvSched = loader(async () => {
   TSCH = r; renderTvSched();
   const on = (r.items || []).filter(i => i.enabled !== false && !i.over).length;
   $('#setTvSchedSum').textContent = !(r.items || []).length ? 'No TV times yet' : `${items(r.items.length).replace('item', 'time')}${!r.on ? ' · all off' : on ? '' : ' · none on'}`;
-  if (typeof modeScreen === 'function' && modeScreen() && TV) renderTv();      // the card on the TV tab
+  // the card on the TV tab (tsFromLoad: drawing the tab must not ask for this list again — with the window open it went round without end)
+  if (typeof modeScreen === 'function' && modeScreen() && TV) { tsFromLoad = true; try { renderTv(); } finally { tsFromLoad = false; } }
 });
 // ---- the card under Screen settings on every TV tab (Pictures, Videos (loop), YouTube link, Slideshow) ----
 let tsCardKey = '';
@@ -547,7 +548,7 @@ setInterval(() => { if (typeof modeScreen === 'function' && modeScreen() && TV &
 function openTvScheduler() { showTsList(); openModal('#tvSchedModal'); loadTvSched(); loadTv(); }
 function showTsList() { $('#tsEditView').hidden = true; $('#tsListView').hidden = false; $('#tsTitle').textContent = 'TV Scheduler'; tsItem = null; }
 // TV changes (a file added, a time switched by the Pi): the window follows
-function tvSchedRedraw() { if ($('#tvSchedModal').hidden) return; if (tsItem) tsRenderMore(); else loadTvSched(); }
+function tvSchedRedraw() { if ($('#tvSchedModal').hidden) return; if (tsItem) tsRenderMore(); else if (!tsFromLoad) loadTvSched(); }
 function tsThumb(it) {
   const t = TV || {};
   const one = (list, name, fn) => { const f = (list || []).find(x => x.name === name); return f ? fn(f.name, f.mtime) : tvThumb('', 0); };

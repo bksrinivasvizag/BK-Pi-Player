@@ -6,6 +6,9 @@
 //   sound is left out) → ffmpeg (MP3 / WAV / FLAC, written as it goes: a power cut loses seconds, not the recording)
 // The user's rule: never from the card the player plays on (rec-inputs.js leaves it out; start() refuses it), and no
 // "what the player plays" source on the Pi.
+// While it records: a new file every … minutes when asked for (next(): nothing is lost between two files), a warning when
+// no sound comes in, and the drive's free room is watched (under 500 MB the recording is stopped and saved). What it did
+// is written in the Schedule log.
 // Markers ("Marker 01" …) go into the file when it is finished (rec-markers.js). A recording cut off by a power cut or a
 // crash is finished at the next start (recover): a small state file in the data folder says which file it was.
 const { EventEmitter } = require('events');
@@ -21,11 +24,14 @@ const FORMATS = {
 };
 const KBPS = [64, 96, 128, 192, 256, 320];
 const RATE = 48000;
-const MIN_FREE = 200 * 1024 * 1024;           // a recording does not start with less room than this on the disk
+const MIN_FREE = 500 * 1024 * 1024;           // a recording does not start with less room than this on the disk — and one that runs is stopped and saved
+const SPLITS = [0, 15, 30, 60, 120, 240];     // "New file": every … minutes (0: one file for the whole recording)
+const SILENCES = [0, 30, 60, 120, 300];       // "Warn when no sound comes in": after … seconds (0: never)
+const QUIET = 0.001;                          // (−60 dB: below it, nothing is heard)
 const AUDIO_EXT = /\.(mp3|wav|flac)$/i;
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const pad = (n) => String(n).padStart(2, '0');
-const DEFAULTS = { input: '', inputName: '', format: 'mp3', kbps: 192, mono: false, gain: 100, name: '', folder: '', askStop: true, markList: false };
+const DEFAULTS = { input: '', inputName: '', format: 'mp3', kbps: 192, mono: false, gain: 100, name: '', folder: '', askStop: true, markList: false, split: 0, silence: 60 };
 
 // what a file's name can't hold, out
 const fileSafe = (s, max = 120) => String(s || '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim().slice(0, max);
@@ -33,14 +39,33 @@ const fileSafe = (s, max = 120) => String(s || '').replace(/[\\/:*?"<>|\x00-\x1f
 function fileName(at = new Date(), start = '') {
   return `${fileSafe(start, 60) || 'Recording'} ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}-${pad(at.getMinutes())}-${pad(at.getSeconds())}`;
 }
-// a file name that isn't taken: "Name.mp3", "Name (2).mp3" …
+// (several recorders write at the same time: a name one of them is about to use counts as taken too)
+const reserved = new Set(), nameKey = (f) => path.normalize(f).toLowerCase();
+const taken = (f) => (reserved.has(nameKey(f)) ? Promise.resolve(true) : fsp.access(f).then(() => true, () => false));
+// a file name that isn't taken: "Name.mp3", "Name (2).mp3" … — nor its list of markers ("Name markers.csv" is the same
+// for every format: a recording of the same name must not write over another one's markers)
 async function freeFile(dir, base, ext) {
   for (let n = 1; n < 1000; n++) {
-    const f = path.join(dir, `${base}${n > 1 ? ` (${n})` : ''}.${ext}`);
-    try { await fsp.access(f); } catch { return f; }
+    const f = path.join(dir, `${base}${n > 1 ? ` (${n})` : ''}.${ext}`), keys = [nameKey(f), nameKey(markers.listFile(f))];
+    if (await taken(f) || await taken(markers.listFile(f))) continue;
+    if (keys.some(k => reserved.has(k))) continue;          // (another recorder took it while this one looked)
+    for (const k of keys) reserved.add(k);
+    const t = setTimeout(() => { for (const k of keys) reserved.delete(k); }, 30000); t.unref?.();
+    return f;
   }
   return path.join(dir, `${base} ${Date.now()}.${ext}`);
 }
+// the next time of the clock a new file begins: every hour is on the hour (0: never). A file is never shorter than a minute
+function nextFileAt(minutes, now = Date.now()) {
+  if (!(minutes > 0)) return 0;
+  const d = new Date(now), midnight = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), step = minutes * 60000;
+  let at = midnight + (Math.floor((now - midnight) / step) + 1) * step;
+  if (at - now < 60000) at += step;
+  return at;
+}
+const silenceWords = (s) => s < 60 ? `${s} seconds` : s === 60 ? 'a minute' : `${Math.round(s / 60)} minutes`;
+const mbWords = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1048576))} MB`;      // a file's size
+const freeWords = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : `${Math.max(0, Math.round(b / 1048576))} MB`;    // a drive's free room
 function ffArgs(o, file) {
   const f = FORMATS[o.format] || FORMATS.mp3;
   return ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 's16le', '-ar', String(o.rate), '-ac', '2', '-i', 'pipe:0',
@@ -49,6 +74,11 @@ function ffArgs(o, file) {
     '-y', file];
 }
 const arecordArgs = (dev, rate = RATE) => ['-D', dev, '-f', 'S16_LE', '-r', String(rate), '-c', '2', '-t', 'raw', '-q'];
+// a sound input's id is always a card and its device, as rec-inputs.js lists them: "plughw:CARD=Device,DEV=0". Nothing
+// else is kept or given to arecord — ALSA takes other names too (a "file" device writes to any file, or runs a command)
+const INPUT_ID = /^plughw:CARD=[A-Za-z0-9_-]+,DEV=\d+$/;
+// what waits in memory for ffmpeg, at most (about six minutes of sound): over it, the recording ends
+const MAX_WAITING = 64 * 1024 * 1024;
 
 function cleanSettings(x, musicDir) {
   const r = x && typeof x === 'object' ? x : {};
@@ -56,12 +86,14 @@ function cleanSettings(x, musicDir) {
   const pick = (a, b) => (r[a] !== undefined ? r[a] : r[b]);
   const gain = pick('gain');
   const folder = typeof r.folder === 'string' && path.isAbsolute(r.folder) ? path.resolve(r.folder) : '';
+  const input = String(pick('input', 'source') || '');
   return {
-    input: String(pick('input', 'source') || '').slice(0, 120), inputName: String(pick('inputName', 'sourceName') || '').slice(0, 120),
+    input: INPUT_ID.test(input) ? input : '', inputName: String(pick('inputName', 'sourceName') || '').slice(0, 120),
     format: FORMATS[r.format] ? r.format : 'mp3', kbps: KBPS.includes(+r.kbps) ? +r.kbps : 192, mono: !!r.mono,
     gain: gain !== undefined && Number.isFinite(+gain) ? Math.max(0, Math.min(200, Math.round(+gain))) : 100,
     name: String(pick('name', 'prefix') || '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').slice(0, 60), folder: folder && musicDir && path.resolve(folder) === path.resolve(musicDir, 'Recordings') ? '' : folder,
     askStop: pick('askStop', 'confirmStop') !== false, markList: !!r.markList,
+    split: SPLITS.includes(+r.split) ? +r.split : 0, silence: r.silence !== undefined && r.silence !== null && SILENCES.includes(+r.silence) ? +r.silence : 60,
   };
 }
 
@@ -106,7 +138,10 @@ class Recorder extends EventEmitter {
   // o: { cfg (the audio settings), dataDir, musicDir, log, toast(msg, error), outCard: () → the player's card or its device id
   //      ('' / 'default' = the System default), folderOk(p) → may recordings go there, now() (ms),
   //      spawn(cmd, args, opts) (tests: pretend arecord / ffmpeg), run(cmd, args) → text (arecord -l), readFile(file) → text,
-  //      freeSpace(dir) → bytes, ffmpeg / arecord (program names), idleMs (the meters' capture stops this long after the last look) }
+  //      freeSpace(dir) → bytes, ffmpeg / arecord (program names), idleMs (the meters' capture stops this long after the last look),
+  //      Recorders 1–3 (rec-rack.js): label (its name), stateName (its own state file), quietEnd (an end it did not ask for is
+  //      said by the rack, not here), inputTaken(id) → the name of another recorder that records from that input,
+  //      inputWanted(id) → the others stop listening to it for their meters }
   constructor(o = {}) {
     super();
     this.o = o;
@@ -125,8 +160,12 @@ class Recorder extends EventEmitter {
     this.starting = false;
   }
   toast(msg, error = false) { try { this.toastFn(msg, error); } catch {} }
+  // its name in what it says ("Recorder"; Recorders 1–3 have their own)
+  label() { const l = this.o.label; return String((typeof l === 'function' ? l() : l) || 'Recorder'); }
+  // what it did, into the Schedule log: "●  Recorder: saved …"
+  say(words) { try { if (this.o.hist) this.o.hist([`●  ${this.label()}: ${words}`]); } catch {} }
   changed() { this.emit('change'); }
-  stateFile() { return this.dataDir ? path.join(this.dataDir, 'recording.json') : ''; }
+  stateFile() { return this.dataDir ? path.join(this.dataDir, this.o.stateName || 'recording.json') : ''; }
 
   // ---------------- settings (Settings › Recording) ----------------
   settings() { return cleanSettings(this.cfg ? this.cfg.get('rec', {}) : {}, this.musicDir); }
@@ -143,6 +182,7 @@ class Recorder extends EventEmitter {
     this.cfg.set({ rec: s });
     if (this.job) {                                        // (the recording volume changes the recording at once)
       this.job.gain = s.gain;
+      if (s.split !== cur.split) this.job.splitAt = nextFileAt(s.split, this.now());      // (and so does "New file": the next one begins at its next time of the clock)
     }
     if (this.cap && !this.job && this.cap.dev !== s.input) this.stopCapture();          // (the meters follow the new input)
     this.changed();
@@ -164,6 +204,8 @@ class Recorder extends EventEmitter {
     return v.replace(/^alsa\//, '');
   }
   inputs() { return listInputs({ run: this.o.run, readFile: this.o.readFile, outCard: () => this.outCard() }); }
+  // another recorder that records from this input at this moment: its name ('' : none). ALSA opens an input once
+  takenBy(id) { try { return (this.o.inputTaken && id && this.o.inputTaken(id)) || ''; } catch { return ''; } }
 
   // ---------------- the sound coming in ----------------
   // dev: the ALSA device (plughw:CARD=…,DEV=0). Answers when arecord has started (or could not).
@@ -185,7 +227,7 @@ class Recorder extends EventEmitter {
       const why = cap.err.trim().split(/\r?\n/).pop() || `the sound input stopped (${code})`;
       this.capError = /No such|cannot find|Unknown PCM|audio open error/i.test(why) ? 'The sound input is not connected' : /busy/i.test(why) ? 'The sound input is busy (another program records from it)' : why;
       this.capFailAt = this.now();
-      if (this.job && this.job.cap === cap && !this.job.stopping) this.ended(this.job, `the sound input stopped — ${this.capError}`);
+      if (this.job && this.job.cap === cap && !this.job.stopping) this.ended(this.job, `the sound input stopped — ${this.capError}`, 'input');
     };
     p.on('close', end);
     p.on('error', (e) => { cap.err += String((e && e.message) || e); end(-1); });
@@ -221,9 +263,14 @@ class Recorder extends EventEmitter {
     }
     if (l >= 32767 || r >= 32767) clip = true;
     const t = this.now();
+    cap.last = t;
+    if (j && (j.paused || Math.max(l, r) / 32767 > QUIET)) j.heardAt = t;      // (the "no sound" warning: something was heard — or it is paused)
     this.peaks.push({ t, l: Math.min(1, l / 32767), r: Math.min(1, r / 32767), clip });
     while (this.peaks.length && t - this.peaks[0].t > 1000) this.peaks.shift();
     if (j && !j.paused && !j.stopping) {
+      // ffmpeg does not take the sound (its folder — a NAS, a pendrive — does not answer): what waits for it is kept in
+      // memory, and that has an end. The recording stops there, with what was written, instead of the whole player
+      if (j.ff.stdin && j.ff.stdin.writableLength > MAX_WAITING) { this.ended(j, 'the file could not be written (the folder does not answer)', 'file'); return; }
       j.bytes += n;
       try { j.ff.stdin.write(out); } catch {}
     }
@@ -235,7 +282,9 @@ class Recorder extends EventEmitter {
     if (!this.cap && !this.job) {
       const s = this.settings();
       if (this.capFailAt && now - this.capFailAt < 2000) return { ok: true, l: 0, r: 0, clip: false, live: false, error: this.capError || 'The sound input could not be opened' };   // (not a new try on every look)
-      if (s.input && cardOf(s.input) !== this.outCard()) this.startCapture(s.input);
+      const other = this.takenBy(s.input);
+      if (other) return { ok: true, l: 0, r: 0, clip: false, live: false, error: `“${other}” is recording from this input` };
+      if (s.input && INPUT_ID.test(s.input) && cardOf(s.input) !== this.outCard()) this.startCapture(s.input);      // (only a card's own input is ever opened)
       else return { ok: true, l: 0, r: 0, clip: false, live: false, error: s.input ? 'The player plays on that sound card — choose another input' : 'No sound input chosen' };
     }
     const recent = this.peaks.filter(p => now - p.t <= 150);
@@ -257,38 +306,93 @@ class Recorder extends EventEmitter {
       if (card && card === out.card) return { ok: false, error: `The player plays on “${out.label || card}” — the Recorder records from another sound card. Choose another input in Settings › Recording.` };
       const inp = inputs.find(d => d.id === s.input) || inputs.find(d => d.card === card);
       if (!inp) return { ok: false, error: all.some(d => d.card === card) ? 'That sound card plays the music — choose another input' : `The sound input “${s.inputName || card || s.input}” is not connected` };
+      const other = this.takenBy(inp.id);
+      if (other) return { ok: false, error: `“${other}” is recording from “${inp.label}” — one sound input goes to one recorder at a time` };
       const dir = this.folder(s);
       try { await Promise.race([fsp.mkdir(dir, { recursive: true }), new Promise((_r, no) => { const t = setTimeout(() => no(new Error('the folder does not answer')), 10000); t.unref?.(); })]); }
       catch (err) { return { ok: false, error: `Can’t use the folder “${dir}” (${(err && err.message) || err})` }; }
       const free = await this.freeSpace(dir);
       if (free !== null && free < MIN_FREE) return { ok: false, error: `Not enough room on the disk for a recording (${Math.round(free / 1048576)} MB free)` };
       const at = new Date(this.now());
-      const base = fileName(at, o.name !== undefined && fileSafe(o.name, 60) ? o.name : s.name);
-      const file = await freeFile(dir, base, FORMATS[s.format].ext);
+      const nameStart = o.name !== undefined && fileSafe(o.name, 60) ? o.name : s.name;
+      const file = await freeFile(dir, fileName(at, nameStart), FORMATS[s.format].ext);
+      if (this.o.inputWanted) { try { await this.o.inputWanted(inp.id); } catch {} }      // (another recorder's meter lets the input go)
       const cap = this.startCapture(inp.id);
       if (!cap) return { ok: false, error: this.capError || 'The sound input could not be opened' };
-      let ff;
-      try { ff = this.spawn(this.ffmpeg, ffArgs({ format: s.format, kbps: s.kbps, mono: s.mono, rate: RATE }, file), { stdio: ['pipe', 'ignore', 'pipe'] }); }
-      catch (err) { return { ok: false, error: `The recorder could not start (${(err && err.message) || err})` }; }
-      const job = { ff, cap, file, format: s.format, kbps: s.kbps, mono: s.mono, rate: RATE, gain: s.gain, bytes: 0, paused: false, stopping: false, err: '',
-        marks: [], listed: Promise.resolve(), markList: s.markList, startedAt: this.now(), input: inp, stopAt: null, sched: o.sched || null, done: null, ended: false };
-      job.done = new Promise((res) => {
-        const end = (code) => {
-          if (job.ended) return;
-          job.ended = true; res(code);
-          if (this.job === job && !job.stopping) this.ended(job, job.err.trim().split(/\r?\n/).pop() || `the file could not be written (${code})`);
-        };
-        ff.on('close', end); ff.on('error', (e) => { job.err += String((e && e.message) || e); end(-1); });
-      });
-      if (ff.stderr) ff.stderr.on('data', (d) => { if (job.err.length < 4000) job.err += d; });
-      if (ff.stdin && ff.stdin.on) ff.stdin.on('error', () => {});
+      const now = this.now();
+      // (part: which file of this recording; before: the sound in the files before it; splitAt: when the next file begins)
+      const job = { cap, file, format: s.format, kbps: s.kbps, mono: s.mono, rate: RATE, gain: s.gain, bytes: 0, paused: false, stopping: false, err: '',
+        marks: [], listed: Promise.resolve(), markList: s.markList, startedAt: now, input: inp, stopAt: null, sched: o.sched || null, done: null, ended: false,
+        nameStart, part: 1, before: 0, splitAt: nextFileAt(s.split, now), heardAt: now, quiet: false, freeAt: now };
+      const bad = this.openFile(job);
+      if (bad) return { ok: false, error: bad };
       this.job = job;
       this.writeState(job);
       this.log(`recorder: recording “${path.basename(file)}” from ${inp.label} (${FORMATS[s.format].name}${s.format === 'mp3' ? ` ${s.kbps} kbps` : ''}${s.mono ? ', mono' : ''})`);
+      if (!job.sched) this.say(`records — ${path.basename(file)}`);          // (a schedule's start is written by the schedule)
       this.changed();
       return { ok: true, file: path.basename(file), name: path.basename(file).replace(AUDIO_EXT, ''), format: s.format, input: inp.label };
     } finally { this.starting = false; }
   }
+  // ffmpeg for the job's file, with its end noticed → '' or why it could not start
+  openFile(job) {
+    let ff;
+    try { ff = this.spawn(this.ffmpeg, ffArgs({ format: job.format, kbps: job.kbps, mono: job.mono, rate: job.rate }, job.file), { stdio: ['pipe', 'ignore', 'pipe'] }); }
+    catch (err) { return `The recorder could not start (${(err && err.message) || err})`; }
+    job.ff = ff;
+    job.done = new Promise((res) => {
+      const end = (code) => {
+        if (job.ended) return;
+        job.ended = true; res(code);
+        if (this.job === job && !job.stopping) this.ended(job, job.err.trim().split(/\r?\n/).pop() || `the file could not be written (${code})`, 'file');
+      };
+      ff.on('close', end); ff.on('error', (e) => { job.err += String((e && e.message) || e); end(-1); });
+    });
+    if (ff.stderr) ff.stderr.on('data', (d) => { if (job.err.length < 4000) job.err += d; });
+    if (ff.stdin && ff.stdin.on) ff.stdin.on('error', () => {});
+    return '';
+  }
+  // the recording goes on in a new file ("a new file every hour"): the new file is opened first, then the sound goes to
+  // it from one piece to the next — nothing is lost between the two — and the file so far is finished behind it.
+  // → { ok, file: the new one, saved: the finished one's result }
+  async next() {
+    const old = this.job;
+    if (!old || old.stopping || old.splitting) return { ok: false, error: 'Nothing is being recorded' };
+    old.splitting = true;
+    try {
+      const now = this.now();
+      old.splitAt = nextFileAt(this.settings().split, now);                      // (a file that can't be opened is not tried again every half second)
+      const file = await freeFile(path.dirname(old.file), fileName(new Date(now), old.nameStart), FORMATS[old.format].ext);
+      const job = { ...old, file, bytes: 0, err: '', marks: [], listed: Promise.resolve(), done: null, ended: false, stopping: false, splitting: false,
+        part: old.part + 1, before: old.before + old.bytes, splitAt: old.splitAt };
+      const bad = this.openFile(job) || await this.opened(job);                // (meanwhile the sound still goes to the file it has)
+      if (bad) return { ok: false, error: bad };
+      if (this.job !== old || old.stopping) { this.drop(job); return { ok: false, error: 'The recording has ended' }; }
+      job.before = old.before + old.bytes;
+      this.job = job;                                    // from the next piece of sound on: the new file
+      this.writeState(job);
+      this.changed();
+      const saved = await this.closeFile(old);
+      if (saved.ok) this.lastSaved = { ...saved, at: this.now() };
+      this.log(`recorder: ${saved.ok ? `saved “${saved.file}” (${Math.round(saved.secs)} s)` : `“${saved.file}” not saved — ${saved.error}`} — it goes on in “${path.basename(file)}”`);
+      this.say(saved.ok ? `saved ${saved.file} (${fmtSecs(saved.secs)}, ${mbWords(saved.size)}) — it goes on in ${path.basename(file)}` : `⚠ ${saved.file} could not be saved (${saved.error}) — it goes on in ${path.basename(file)}`);
+      this.changed();
+      return { ok: true, file: path.basename(file), saved };
+    } finally { old.splitting = false; }
+  }
+  // the new file is there (ffmpeg made it) → '' — or ffmpeg stopped at once (the folder can't be written): why.
+  // (not there after three seconds, ffmpeg still running: a slow drive — it is used)
+  async opened(job) {
+    for (let i = 0; i < 60 && !job.ended; i++) {
+      if (await fsp.access(job.file).then(() => true, () => false)) break;
+      await new Promise(r => { const t = setTimeout(r, 50); t.unref?.(); });
+    }
+    if (!job.ended) return '';
+    fsp.unlink(job.file).catch(() => {});
+    return job.err.trim().split(/\r?\n/).pop() || 'the file could not be opened';
+  }
+  // a file that was opened and is not needed after all
+  drop(job) { job.stopping = true; try { job.ff.kill(); } catch {} job.done.then(() => fsp.unlink(job.file).catch(() => {})); }
   async freeSpace(dir) {
     if (this.o.freeSpace) { try { return await this.o.freeSpace(dir); } catch { return null; } }
     // (the folder may not be there yet: the nearest folder above it that is)
@@ -363,6 +467,20 @@ class Recorder extends EventEmitter {
   }
   async finish(j, why) {
     if (j.cap && !(this.lastPoll && this.now() - this.lastPoll < this.idleMs)) this.stopCapture();     // (the meters keep it while someone looks)
+    const r = await this.closeFile(j);
+    if (r.ok) this.lastSaved = { ...r, at: this.now() };
+    j.result = r;
+    this.clearState();
+    if (this.job === j) this.job = null;
+    const secs = j.bytes / (j.rate * 4);
+    this.log(`recorder: ${r.ok ? `saved “${r.file}” (${Math.round(secs)} s${r.markers ? `, ${r.markers} marker${r.markers === 1 ? '' : 's'}` : ''})` : `not saved — ${r.error}`}${why ? ` — ${why}` : ''}`);
+    this.say(r.ok ? `saved ${r.file} (${fmtSecs(r.secs)}, ${mbWords(r.size)})` : `⚠ the recording could not be saved: ${r.error}`);
+    this.emit('ended', { sched: j.sched, result: r, why, kind: j.endKind || '', free: j.endFree });      // (kind: 'input' | 'file' | 'full' — it ended without being asked to)
+    this.changed();
+    return r;
+  }
+  // a file is closed and its markers are put in: its result (what stop() answers)
+  async closeFile(j) {
     try { j.ff.stdin.end(); } catch {}
     const code = await Promise.race([j.done, new Promise(r => { const t = setTimeout(r, 20000); t.unref?.(); })]);
     if (!j.ended) { try { j.ff.kill(); } catch {} }
@@ -384,19 +502,15 @@ class Recorder extends EventEmitter {
       }
       r = { ok: true, file: path.basename(j.file), name: path.basename(j.file).replace(AUDIO_EXT, ''), size, secs, format: j.format, markers: j.marks.length, markersIn,
         markerList: j.marks.length && (markersIn === 'list' || j.markList) ? path.basename(markers.listFile(j.file)) : '' };
-      this.lastSaved = { ...r, at: this.now() };
     }
-    j.result = r;
-    this.clearState();
-    if (this.job === j) this.job = null;
-    this.log(`recorder: ${r.ok ? `saved “${r.file}” (${Math.round(secs)} s${r.markers ? `, ${r.markers} marker${r.markers === 1 ? '' : 's'}` : ''})` : `not saved — ${r.error}`}${why ? ` — ${why}` : ''}`);
-    this.emit('ended', { sched: j.sched, result: r, why });
-    this.changed();
     return r;
   }
   // it stopped by itself (the sound card was unplugged, the disk is full): what was recorded is saved
-  ended(j, why) {
+  ended(j, why, kind = 'file') {
     if (j.stopping) return;
+    j.endKind = kind;
+    if (this.o.quietEnd) { this.stop(why).catch(() => {}); return; }       // (Recorders 1–3: the rack says it, and tries again)
+    this.say(`⚠ the recording stopped: ${why}`);
     this.stop(why).then((r) => this.toast(r && r.ok ? `The recording stopped: ${why} — saved: ${r.file}` : `The recording stopped: ${why}`, true)).catch(() => {});
   }
   // the timers' work: "Stop at…" and a schedule's end; the meters' input closes when nobody looks
@@ -408,9 +522,46 @@ class Recorder extends EventEmitter {
       } else if (j.sched && j.sched.endAt && now >= j.sched.endAt) {
         const name = j.sched.name;
         this.stop(`the end of the recording schedule “${name}”`).then((r) => { if (r && r.ok) this.toast(`Scheduled recording “${name}” — stopped and saved`); });
-      }
+      } else this.care(j, now);
     }
     if (!this.job && this.cap && now - this.lastPoll > this.idleMs) this.stopCapture();
+  }
+  // while it records: the warning when no sound comes in, a new file at its time of the clock, the drive's free room
+  care(j, now) {
+    const s = this.settings();
+    if (j.paused) j.heardAt = now;
+    const quiet = s.silence > 0 && now - j.heardAt > s.silence * 1000;
+    if (quiet !== j.quiet) {
+      j.quiet = quiet;
+      if (quiet) {
+        const w = `it records, but no sound has come in for ${silenceWords(s.silence)}`;
+        this.toast(`${this.label()}: ${w} — look at the cable, the mixer or the microphone`, true);
+        this.log(`recorder: ${w}`); this.say('⚠ ' + w);
+      } else this.say('the sound is back');
+      this.changed();
+    }
+    const end = this.stopTime(j);
+    if (j.splitAt && now >= j.splitAt && !j.paused && !j.splitting && !(end && end - now < 5000)) {
+      this.next().then((r) => {
+        if (r && !r.ok && this.job && !this.job.stopping && r.error !== 'The recording has ended') {
+          this.toast(`${this.label()}: the next file could not be opened — it goes on in the same file (${r.error})`, true);
+          this.say(`⚠ a new file could not be opened — it goes on in the same file (${r.error})`);
+        }
+      }).catch(() => {});
+    }
+    if (now - j.freeAt >= 10000 && !j.freeBusy) {
+      j.freeAt = now; j.freeBusy = true;
+      this.freeSpace(path.dirname(j.file)).then((free) => {
+        const cur = this.job;                              // (the same recording, perhaps in its next file by now)
+        if (cur) cur.freeBusy = false;
+        j.freeBusy = false;
+        if (!cur || cur.stopping || cur.startedAt !== j.startedAt || free === null || free >= MIN_FREE) return;
+        this.say(`⚠ stopped and saved: its drive is almost full (${freeWords(free)} free)`);
+        cur.endKind = 'full'; cur.endFree = free;
+        if (this.o.quietEnd) { this.stop('its drive is almost full').catch(() => {}); return; }
+        this.stop('its drive is almost full').then(() => this.toast(`The recording was stopped and saved: only ${freeWords(free)} is free on that drive`, true)).catch(() => {});
+      }).catch(() => { j.freeBusy = false; });
+    }
   }
   run() {
     if (this.timer) return;
@@ -430,7 +581,9 @@ class Recorder extends EventEmitter {
     if (!j) return null;
     const at = this.stopTime(j);
     const last = j.marks[j.marks.length - 1];
+    const s = this.settings();
     return {
+      part: j.part, allSecs: (j.before + j.bytes) / (j.rate * 4), split: s.split, nextFileAt: j.splitAt || 0, quiet: !!j.quiet, silence: s.silence,
       on: true, paused: j.paused, stopping: j.stopping, secs: j.bytes / (j.rate * 4), secsAt: this.now(),
       file: path.basename(j.file), name: path.basename(j.file).replace(AUDIO_EXT, ''), format: j.format, kbps: j.kbps, mono: j.mono,
       bytes: Math.round(this.sizeNow(j)), marks: j.marks.length, lastMark: last ? { n: last.n, name: last.name, secs: last.secs } : null,
@@ -447,7 +600,8 @@ class Recorder extends EventEmitter {
     if (!j) return null;
     const v = String(id || ''), rf = this.o.readFile || readText;
     const c = /CARD=/.test(v) ? cardOf(v) : (v === '' || v === 'default' || v === 'auto') ? defaultCard(rf('/proc/asound/cards'), rf('/etc/asound.conf')) : '';
-    return c && c === j.input.card ? `The Recorder is recording from “${j.input.label}” — stop the recording first, or let the player play on another sound card` : null;
+    const who = this.label() === 'Recorder' ? 'The Recorder' : `“${this.label()}”`;
+    return c && c === j.input.card ? `${who} is recording from “${j.input.label}” — stop the recording first, or let the player play on another sound card` : null;
   }
   // the recordings in the folder, newest first
   async files(max = 20) {
@@ -520,4 +674,4 @@ class Recorder extends EventEmitter {
 }
 const fmtSecs = (s) => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return `${h ? `${h}:${pad(m)}` : m}:${pad(s % 60)}`; };
 
-module.exports = { Recorder, FORMATS, KBPS, RATE, MIN_FREE, DEFAULTS, fileName, fileSafe, freeFile, ffArgs, arecordArgs, cleanSettings, repairWav, fmtSecs };
+module.exports = { Recorder, FORMATS, KBPS, RATE, MIN_FREE, DEFAULTS, INPUT_ID, MAX_WAITING, SPLITS, SILENCES, fileName, fileSafe, freeFile, nextFileAt, silenceWords, mbWords, freeWords, ffArgs, arecordArgs, cleanSettings, repairWav, fmtSecs };

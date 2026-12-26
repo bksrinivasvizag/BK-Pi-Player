@@ -174,7 +174,7 @@ test('the Scheduler: fade out before the time, the overlap warning, recording sc
   assert.match(html, /<input type="checkbox" id="sePreOn">[\s\S]{0,200}<input type="number" id="sePreSecs" min="1" max="300"/);
   assert.match(js, /fadeBefore: \(it\.card === 'main' \|\| !it\.card \|\| \(DEV && it\.card === DEV\.out\)\) && \$\('#sePreOn'\)\.checked \? sePreSecs\(\) : 0/);
   assert.match(js, /\$\{preTag\(it\.fadeBefore, it\.card\)\}/);
-  assert.match(js, /\$\{s\.main \? preTag\(s\.pre, 'main'\) : ''\}/);
+  assert.match(js, /\$\{s\.main && !s\.finish \? preTag\(s\.pre, 'main'\) : ''\}/);      // (not on a time set to END then: its fade-out is not a setting)
   assert.match(js, /t\.sched\.pre > 0 \? ` · \$\{icon\('fade'\)\} the music fades out \$\{t\.sched\.pre\} s before`/);
   assert.match(css, /\.sched-pre \{[^}]*color: #ffc247;/);
   // the overlap warning: the Pi answers confirm + the list; "Save anyway" sends it again with force

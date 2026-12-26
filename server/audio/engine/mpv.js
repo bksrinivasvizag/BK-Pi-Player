@@ -51,8 +51,16 @@ class MpvEngine extends EventEmitter {
   }
 
   // ---------- process + socket ----------
-  async start() {
+  // (asked twice at once — the restart after mpv stopped, and a song to open meanwhile: one mpv is started, not two)
+  start() {
+    if (!this.starting) this.starting = this.startOne().finally(() => { this.starting = null; });
+    return this.starting;
+  }
+  async startOne() {
     this.quitting = false;
+    // (never two: an mpv left over from before would go on playing by itself, with nothing to stop it)
+    const old = this.proc;
+    if (old && old.exitCode === null) { this.proc = null; this.conn = null; try { old.kill('SIGKILL'); } catch {} }
     try { if (process.platform !== 'win32') fs.unlinkSync(this.sock); } catch {}
     const args = ['--no-config', '--idle=yes', '--no-video', '--vid=no', '--no-terminal', '--keep-open=no',
       '--audio-display=no', `--input-ipc-server=${this.sock}`, '--volume=0', '--volume-max=100',
@@ -106,7 +114,8 @@ class MpvEngine extends EventEmitter {
     if (this.quitting) return;
     this.log(`[mpv ${this.name}] stopped (code ${code}) — starting again`);
     if (wasLoaded) this.emit('error', 'The sound engine stopped');
-    setTimeout(() => { if (!this.quitting) this.start().then(() => this.emit('restarted')).catch((e) => this.log(`[mpv ${this.name}] ${e.message}`)); }, 1000);
+    // (a song asked for meanwhile has started mpv already — load(): it is not started a second time over that one)
+    setTimeout(() => { if (!this.quitting) (this.proc ? Promise.resolve(this.starting) : this.start()).then(() => this.emit('restarted')).catch((e) => this.log(`[mpv ${this.name}] ${e.message}`)); }, 1000);
   }
   async quit() {
     this.quitting = true;
@@ -217,8 +226,11 @@ class MpvEngine extends EventEmitter {
       const ua = (src.headers && (src.headers['User-Agent'] || src.headers['user-agent'])) || this.defaultUA;
       if (ua) await this.send(['set_property', 'user-agent', ua]).catch(() => {});
     } else if (this.defaultUA) await this.send(['set_property', 'user-agent', this.defaultUA]).catch(() => {});
-    const done = new Promise((resolve, reject) => { this.loadWait = { resolve, reject, startAt }; });
-    await this.send(['loadfile', src.url || src.file, 'replace']);
+    const w = { startAt }, done = new Promise((resolve, reject) => { w.resolve = resolve; w.reject = reject; });
+    this.loadWait = w;
+    done.catch(() => {});       // (heard below; when loadfile itself fails first, nobody waits for it — not an "unhandled" one later)
+    try { await this.send(['loadfile', src.url || src.file, 'replace']); }
+    catch (e) { if (this.loadWait === w) this.loadWait = null; throw e; }
     return done;
   }
   // the state changes at once (pages see it right away); mpv's own "pause" notice then matches and is not repeated

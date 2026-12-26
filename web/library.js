@@ -386,28 +386,46 @@ async function addLibraryFolder(path) {
 // "Upload" button, or drop files on the page: they go into a folder on the Pi (chosen in the folder picker; it must be in
 // the library, the Pi's videos folder, a pendrive or a NAS). Only videos and pictures are accepted.
 let upXhr = null, upStop = false;
-function uploadOne(dir, file, onProgress) {
+// url: where it is sent — left out: into the folder dir (the TV tabs, tv.js, send theirs to /api/tvupload)
+function uploadOne(dir, file, onProgress, url) {
   return new Promise((resolve) => {
     const x = new XMLHttpRequest(); upXhr = x;
-    x.open('POST', `/api/upload?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(file.name)}`);
+    x.open('POST', url || `/api/upload?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(file.name)}`);
     x.setRequestHeader('X-Key', KEY);
+    if (LOCK.token) x.setRequestHeader('x-bk-unlock', LOCK.token);     // (the operator lock: what goes to the TV screen is a Setting — core.js)
     x.setRequestHeader('Content-Type', 'application/octet-stream');
     x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
     x.onload = () => {
-      if (x.status === 403) { keyGone(); resolve({ ok: false, error: 'wrong key' }); return; }
+      if (x.status === 403) {
+        let lj = null; try { lj = JSON.parse(x.responseText); } catch {}
+        // locked (not a wrong key): the one who sent it asks for the PIN and sends it again (tv.js)
+        if (lj && lj.locked) { lockKeepToken(''); LOCK.on = true; showLock(); resolve({ ok: false, locked: true, error: lj.error || 'Locked — enter the PIN' }); return; }
+        keyGone(); resolve({ ok: false, error: 'wrong key' }); return;
+      }
       let j; try { j = JSON.parse(x.responseText); } catch { j = { ok: false, error: `The Pi answered with an error (${x.status})` }; }
       resolve(j && typeof j === 'object' ? j : { ok: false });
     };
-    x.onerror = () => resolve({ ok: false, error: 'the connection to the Pi was lost' });
+    x.onerror = () => resolve({ ok: false, error: 'the connection to the Pi was lost', offline: true });
     x.onabort = () => resolve({ ok: false, error: 'stopped', stopped: true });
     x.send(file);
   });
 }
-const MEDIA_RE = /\.(mp4|m4v|mov|mkv|webm|avi|wmv|mpg|mpeg|ts|m2ts|flv|3gp|jpe?g|png|webp|bmp|gif|tiff?|heic)$/i;
+// One lot at a time: files dropped while others are still going wait for their turn (there is one box and one ✕ — two
+// lots at once shared them: ✕ stopped only the newer lot, and the box closed when the first lot ended).
+// → a function to call when the lot is over. ✕ also stops the lots that wait.
+let upLast = Promise.resolve(), upLots = 0;
+function upTurn() {
+  let over; const before = upLast; upLast = new Promise((r) => { over = r; });
+  if (!upLots++) upStop = false;
+  return before.then(() => () => { upLots--; upXhr = null; $('#upBox').hidden = true; over(); });
+}
+// the files the Pi takes: its own lists (server/media.js — VIDEO_EXT and IMAGE_EXT), by the name's ending
+const MEDIA_RE = /\.(mp4|m4v|mov|mkv|webm|avi|wmv|flv|mpg|mpeg|ts|mts|m2ts|vob|3gp|ogv|jpe?g|png|webp|bmp|gif|avif|tiff?)$/i;
+const UP_MAX = 4 * 1024 ** 3;        // one file: 4 GB at most (the Pi's limit)
 // → the uploaded files' places on the Pi
 async function uploadFiles(files, { dir, keepDir = true } = {}) {
   files = [...files].filter(f => f && f.name);
-  const skipped = files.filter(f => !MEDIA_RE.test(f.name) && !/^(video|image)\//.test(f.type));
+  const skipped = files.filter(f => !MEDIA_RE.test(f.name));
   files = files.filter(f => !skipped.includes(f));
   if (!files.length) { toast(skipped.length ? 'Only videos and pictures can be uploaded (for folders: drop the files inside them)' : 'No files to upload', true); return []; }
   if (!dir) {
@@ -419,25 +437,27 @@ async function uploadFiles(files, { dir, keepDir = true } = {}) {
   const box = $('#upBox'), total = files.reduce((n, f) => n + f.size, 0) || 1;
   let sent = 0;
   const done = [], failed = [];
-  upStop = false;
-  box.hidden = false;
-  for (const [i, f] of files.entries()) {
-    if (upStop) break;
-    $('#upTitle').textContent = `Uploading ${i + 1} of ${files.length} to ${folderName(dir)}`;
-    $('#upFile').textContent = f.name;
-    const show = (frac) => {
-      const p = Math.round(((sent + frac * f.size) / total) * 100);
-      $('#upPct').textContent = p + '%'; $('#upBar').style.width = p + '%';
-      $('#upBarWrap').setAttribute('aria-valuenow', String(p));
-    };
-    show(0);
-    const r = await uploadOne(dir, f, show);
-    sent += f.size;
-    if (r.ok) done.push(r.path || dir.replace(/\/+$/, '') + '/' + f.name);
-    else if (!r.stopped) failed.push(`${f.name}: ${r.error || 'failed'}`);
-    if (keyIsGone) break;
-  }
-  upXhr = null; box.hidden = true;
+  const upDone = await upTurn();
+  try {
+    box.hidden = false;
+    for (const [i, f] of files.entries()) {
+      if (upStop) break;
+      if (f.size > UP_MAX) { sent += f.size; failed.push(`${f.name}: too big (4 GB at most)`); continue; }      // (said before it is sent)
+      $('#upTitle').textContent = `Uploading ${i + 1} of ${files.length} to ${folderName(dir)}`;
+      $('#upFile').textContent = f.name;
+      const show = (frac) => {
+        const p = Math.round(((sent + frac * f.size) / total) * 100);
+        $('#upPct').textContent = p + '%'; $('#upBar').style.width = p + '%';
+        $('#upBarWrap').setAttribute('aria-valuenow', String(p));
+      };
+      show(0);
+      const r = await uploadOne(dir, f, show);
+      sent += f.size;
+      if (r.ok) done.push(r.path || dir.replace(/\/+$/, '') + '/' + f.name);
+      else if (!r.stopped) failed.push(`${f.name}: ${r.error || 'failed'}`);
+      if (keyIsGone) break;
+    }
+  } finally { upDone(); }                   // (whatever happened: the next lot gets its turn)
   const where = folderName(dir);
   if (done.length) toast(`Uploaded ${items(done.length)} to ${where}` + (failed.length ? ` — ${failed.length} failed (${failed[0]})` : '') + (skipped.length ? ` · ${skipped.length} skipped` : ''), failed.length > 0);
   else if (failed.length) toast(`Couldn’t upload: ${failed[0]}`, true);

@@ -244,6 +244,7 @@ class Tv extends EventEmitter {
     this.screen.on?.('exit', (why) => this.screenStopped(why));
     this.screen.on?.('ended', (why) => this.ytEnded(why));
     this.screen.on?.('finished', () => this.emit('finished'));      // the queue's video played to its end
+    this.screen.on?.('failed', (why) => this.queueBroke(why));      // … or stopped with an error after it had opened
     this.queue = opts.queue || null;                                // the video player: current() → what the queue plays now
     this.modeOk = opts.modeOk || (() => true);                      // the profile: may this mode be used?
     this.screenOk = opts.screenOk || (() => true);                  // the profile: may the screen be on at all?
@@ -1014,6 +1015,12 @@ class Tv extends EventEmitter {
     if (!this.cur.youtube || !this.cur.shown) return;
     this.ytFailed(this.cur.ytLink || this.opts().ytLink, /end/i.test(why) ? 'The YouTube video stopped' : `The YouTube video stopped (${ytWhy(why)})`, 15000);
   }
+  // the queue's item stopped with an error after it had opened (a stream that broke off, a file that went away):
+  // the queue is told — it says so and goes on with its next item
+  queueBroke(why) {
+    if (!this.cur.queue || !this.cur.file || !this.cur.shown) return;
+    this.emit('failed', this.cur.seq, /^https?:\/\//i.test(this.cur.file) ? ytWhy(why) : why);
+  }
   // played: its title is kept with the link (the links played before, to choose again)
   rememberLink(link, title) {
     const o = this.opts();
@@ -1187,8 +1194,9 @@ class Tv extends EventEmitter {
           let file, sig = '';
           if (want.queue && want.file) {
             // the queue's item: a new one (or the same again: seq) opens at its start point, with its own speed
+            // (not its file's name: a download that reached its save folder while it plays is not opened again)
             file = want.file;
-            sig = `q|${want.seq}|${file}`;
+            sig = `q|${want.seq}`;
           } else if (want.youtube) {
             file = want.url;
             sig = `yt|${want.url}|${o.ytQuality}|${o.sound !== 'off'}`;
@@ -1205,7 +1213,7 @@ class Tv extends EventEmitter {
           if (sig !== this.shownSig) {
             if (want.queue && want.file) {
               this.cur = { ...want, shown: false, opening: true }; this.emit('change');
-              const url = /^https?:///i.test(file);
+              const url = /^https?:\/\//i.test(file);
               await this.screen.show(file, { queue: true, start: want.start, speed: want.speed, paused: want.paused, loop: want.loop ? 'file' : false,
                 ...(url ? { format: ytFormat(o.ytQuality, o.sound !== 'off') } : {}) });
               this.emit('opened', want.seq);
@@ -1226,13 +1234,21 @@ class Tv extends EventEmitter {
             this.shownSig = sig;
           } else if (want.youtube && this.cur.youtube && this.cur.name) want.name = this.cur.name;
           this.cur = { ...want, shown: true }; this.err = ''; this.fails = 0; this.retryAt = 0;
-          // the start screen is on the TV now: its minute starts
-          if (want.what === 'start' && !this.startShownAt) { this.startShownAt = Date.now(); this.armStart(o.startSecs * 1000); }
+          // the start screen is on the TV now: its minute starts (not when something was chosen while it opened: it is over)
+          if (want.what === 'start' && !this.startShownAt && this.starting()) { this.startShownAt = Date.now(); this.armStart(o.startSecs * 1000); }
         } catch (e) {
           // the YouTube link did not play: the screen stays open — the default screen says why (again in a minute)
           if (want.youtube && /^YouTube:/.test(e.message) && this.screen.running()) {
             this.shownSig = null; this.cur = { ...want, shown: false };
             this.ytFailed(want.ytLink || o.ytLink, ytWhy(e.message));
+            if (JSON.stringify(this.brief()) !== before) this.emit('change');
+            return;
+          }
+          // the queue's item did not open (a file that is gone or damaged, a link that does not play): the screen stays
+          // open too — the queue is told, it says so and goes on with its next item
+          if (want.queue && want.file && /^(YouTube:|The picture could not be opened)/.test(e.message) && this.screen.running()) {
+            this.shownSig = null; this.cur = { ...want, shown: false };
+            this.emit('failed', want.seq, /^YouTube:/.test(e.message) ? ytWhy(e.message) : (/\((.*)\)$/.exec(e.message) || [])[1] || e.message);
             if (JSON.stringify(this.brief()) !== before) this.emit('change');
             return;
           }
@@ -1269,11 +1285,12 @@ class Tv extends EventEmitter {
   // holdUntil: a choice by hand lasts until … ('midnight' or HH:MM); sv: the TV Scheduler's version (pages read it again)
   brief() {
     const o = this.opts();
-    if (!o.enabled) return { on: false, what: 'off', name: '', held: false, shown: false, error: '', v: this.picsV, mode: o.mode, sv: this.schedV || 0 };
+    if (!o.enabled) return { on: false, what: 'off', name: '', held: false, shown: false, error: '', v: this.picsV, mode: o.mode, sv: this.schedV || 0, volume: o.volume };
     const now = this.now(), eo = this.live(o, now);
     const note = (this.cur.info && this.cur.info.note) || this.cur.note || '';
-    // the sound of videos and YouTube: mute (chosen), auto (off by itself: the player uses that card), why none
-    const sound = eo.mode === 'pictures' ? {} : { mute: o.mute, sound: o.sound !== 'off', autoMuted: !!this.soundAuto, ...(this.soundNote ? { soundNote: this.soundNote } : {}) };
+    // the sound of videos and YouTube: mute and volume (chosen), auto (off by itself: the player uses that card), why none
+    // (the volume also with pictures and with the TV screen off: the pages' slider follows a change made elsewhere)
+    const sound = eo.mode === 'pictures' ? { volume: o.volume } : { mute: o.mute, volume: o.volume, sound: o.sound !== 'off', autoMuted: !!this.soundAuto, ...(this.soundNote ? { soundNote: this.soundNote } : {}) };
     const s = eo.sched, raw = s ? null : this.schedNow(now), skip = raw ? this.schedSkipped(now) : null;
     const next = this.schedNext(now), h = this.cur.held ? this.hold(now) : null;
     const cu = next ? this.untilText(this.holdEnd(now)) : 'midnight';        // a choice by hand now lasts until …

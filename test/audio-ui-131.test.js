@@ -38,7 +38,7 @@ test('song lengths in the Songs list: an option that is off until it is ticked',
   assert.match(watch, /q\('durWant', \{ paths \}, true\)/);
   assert.match(js, /src\.addEventListener\('dur', /, 'a length read later comes as an event');
   assert.match(css, /#app\.hide-resDur \.res \.dur,/);
-  assert.match(read('server/audio/http.js'), /'durWant'\]\);/, 'a read-only request (no state push)');
+  assert.match(read('server/audio/http.js'), /const READ_ONLY = new Set\(\[[^\]]*'durWant'[^\]]*\]\);/, 'a read-only request (no state push)');
 });
 
 test('Find a setting: the box above the sections, every word list points at a control that exists, every section has its words', () => {

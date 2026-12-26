@@ -31,7 +31,8 @@ class StopAt {
   when(c, now = Date.now()) {
     if (!c.daily) return +c.at || 0;
     const t = dayTime(c.time, 0, now);
-    return t > (this.done[c.id] || 0) && now < t + 1500 ? t : dayTime(c.time, 1, now);
+    // (looked at a little late — the Pi was busy at that moment: for 10 s it is still today's)
+    return t > (this.done[c.id] || 0) && now < t + 10000 ? t : dayTime(c.time, 1, now);
   }
   // the one that comes next: { c, at } | null
   next(now = Date.now()) {
@@ -64,7 +65,9 @@ class StopAt {
     this.list = this.list.filter(x => x.id === c.id || !(x.time === c.time && !!x.daily === c.daily));
     const k = this.list.findIndex(x => x.id === c.id);
     if (k >= 0) this.list[k] = c; else this.list.push(c);
-    delete this.done[c.id];
+    // (every day, set just after today's time: it counts from tomorrow — it does not stop the music the moment it is set)
+    const today = dayTime(c.time, 0, now);
+    if (c.daily && today <= now) this.done[c.id] = today; else delete this.done[c.id];
     this.changed();
     this.P.toast(`The music stops at ${this.P.hmShow(c.time)}${c.daily ? ' every day' : this.dayWord(c.at, now)}`);
     return { ok: true, id: c.id, msg: this.P.lastToast };
@@ -86,6 +89,7 @@ class StopAt {
   // every half second: a time whose fade is due — the music fades out and stops (in a wait between songs: the next
   // song does not start). A once-only time that passed more than a minute ago (the player was off) is dropped.
   tick(now = Date.now()) {
+    if (!this.P.clockRight()) return null;       // (the Pi's clock is not right yet — no internet time: no time is due)
     if (this.pending) return this.act(this.pending, now);
     if (!this.list.length) return null;
     let due = null, changed = false;
@@ -107,6 +111,24 @@ class StopAt {
   act(due, now) {
     const P = this.P, time = P.hmShow(due.c.time), why = `Stop at a time${due.c.daily ? ', every day' : ''}`;
     this.pending = null;
+    // (the default folder was about to play — it could not be read yet: it does not start by itself later)
+    const filling = !!P.fillWait; P.fillStop();
+    // a schedule is on: scheduled songs still play — its songs play on (or start after the fade that is on its way); only
+    // the music it interrupted does not come back after them
+    if (P.schedStopMusic()) {
+      P.plog(`■ Stopped at ${time} (${why}) — the scheduled songs play on; the music does not come back after them`);
+      P.toast(`Stop at ${time}: the music stays stopped after the scheduled songs`);
+      P.changed();
+      return 'sched';
+    }
+    // the music is fading out for a song's set time already: that fade goes on (stopping it would lose the start) — the
+    // music stops with it, and what is due at that moment still plays
+    if (P.playing && P.fading && P.fadeThen && P.fadeThen.starts) {
+      P.plog(`■ Stopped at ${time} (${why}) — the music stops; the song whose set time has come still plays`);
+      P.toast(`Stop at ${time}: the music stops — what is due at that moment still plays`);
+      P.changed();
+      return 'due';
+    }
     if (P.playing) {
       P.cancelFade(); P.sleepStopping = true;
       P.plog(`■ Stopped at ${time} (${why}) — the music fades out`);
@@ -116,9 +138,14 @@ class StopAt {
       return 'fade';
     }
     if (P.gapUntil > Date.now()) {
-      P.clearGap();
-      P.plog(`■ Stopped at ${time} (${why}) — the next song did not start`);
-      P.toast(`Stop at ${time}: the next song does not start`);
+      const w = P.gapWall; P.clearGap();
+      if (w && w.playAt) {             // (silence before a set time: that song still plays at its time)
+        P.plog(`■ Stopped at ${time} (${why}) — it was silent already; “${w.name}” still plays at its set time, ${P.atLabel(w.playAt)}`);
+        P.toast(`Stop at ${time}: “${w.name}” still plays at ${P.atLabel(w.playAt)} (its set time)`);
+      } else {
+        P.plog(`■ Stopped at ${time} (${why}) — the next song did not start`);
+        P.toast(`Stop at ${time}: the next song does not start`);
+      }
       P.changed();
       return 'gap';
     }
@@ -129,6 +156,12 @@ class StopAt {
       P.toast(`Stop at ${time}: the next song does not start`);
       P.changed();
       return 'stopped';
+    }
+    if (filling) {
+      P.plog(`■ Stopped at ${time} (${why}) — the default folder did not start`);
+      P.toast(`Stop at ${time}: the default folder does not start`);
+      P.changed();
+      return 'fill';
     }
     return 'idle';
   }

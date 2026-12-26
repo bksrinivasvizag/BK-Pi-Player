@@ -133,3 +133,27 @@ test('only songs from files: not YouTube, live streams, videos or folder entries
   assert.ok(P.main.state.position < 5, `Loop one: from its first sound again (${P.main.state.position})`);
   await env.app.stop();
 });
+
+test('a check that was cut off (the limit, an ffmpeg that failed) is not kept as an answer: it is made again', async () => {
+  const { EventEmitter } = require('events');
+  // like ffmpeg: it says something, then closes with a code (null: it was ended by a signal)
+  const child = (text, code) => { const p = new EventEmitter(); p.stderr = new EventEmitter(); p.stdout = new EventEmitter(); p.kill = () => {};
+    setImmediate(() => { p.stderr.emit('data', text); setImmediate(() => p.emit('close', code)); }); return p; };
+  const head = '  Duration: 00:03:20.00, start: 0.000000\n[silencedetect @ 0x1] silence_start: 0\n[silencedetect @ 0x1] silence_end: 1.5 | silence_duration: 1.5\n';
+  // the end is cut off just after a pause began: it looks like silence up to the end of the song
+  const cut = '  Duration: 00:03:20.00, start: 0.000000\n[silencedetect @ 0x1] silence_start: 12\n';
+  assert.equal(await analyse('/m/a.mp3', (args) => (args.includes('-sseof') ? child(cut, null) : child(head, 0))), null, 'ended by the limit');
+  assert.equal(await analyse('/m/a.mp3', (args) => (args.includes('-sseof') ? child(cut, 1) : child(head, 0))), null, 'ffmpeg failed');
+  assert.equal(await analyse('/m/a.mp3', () => child(head, null)), null, 'the beginning was cut off');
+  // nothing is remembered: the next time it is measured again, and that answer is kept
+  const dir = tmpDir('bksil'), file = path.join(dir, 'a.mp3'); fs.writeFileSync(file, 'x');
+  let bad = true;
+  const s = new Silence({ dataDir: dir, run: (args) => (args.includes('-sseof') ? child(bad ? cut : head, bad ? null : 0) : child(head, 0)) });
+  assert.equal(await s.get(file), null);
+  bad = false;
+  const r = await s.get(file);
+  assert.ok(r && r.a === 1.5, JSON.stringify(r));
+  await s.get(file);
+  assert.equal(s.jobs, 2, 'measured twice in all: the good answer is kept');
+  await s.close();
+});

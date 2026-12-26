@@ -162,8 +162,8 @@ test('shuffle plays every item once before repeating', async () => {
 });
 
 test('YouTube: stream rows play the link; download rows wait, then take their place', async () => {
-  const jobs = [];
-  const env = await makeApp({ youtube: { runTool: async () => ({ code: 0, out: '', err: '' }), ensure: async () => '/x/yt-dlp' } });
+  // (the pretend download never ends by itself: one that ends without a file fails, and its row leaves the queue)
+  const env = await makeApp({ youtube: { runTool: () => new Promise(() => {}), ensure: async () => '/x/yt-dlp' } });
   const r = await env.H.ytAdd({ rows: [
     { id: 'AAAAAAAAAAA', title: 'Stream me', duration: 90, mode: 'stream' },
     { id: 'BBBBBBBBBBB', title: 'Save me', duration: 60, mode: 'download' }], where: 'end' });

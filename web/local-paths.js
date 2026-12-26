@@ -10,12 +10,9 @@
     audioDownloads: 'YouTube audio downloads', videoDownloads: 'YouTube video downloads',
   };
   async function request(name, body) {
-    const response = await fetch('/api/q/' + name, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': KEY },
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) throw Error('Could not connect. Open the player with its current remote key.');
-    const result = await response.json();
+    // (the page's own request, core.js: with the operator lock on, saving the paths asks for the PIN)
+    const result = await q(name, body, true);
+    if (result.error === 'offline' || result.error === 'wrong key') throw Error('Could not connect. Open the player with its current remote key.');
     if (!result.ok) throw Error(result.error || 'Could not save paths.');
     return result;
   }

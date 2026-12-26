@@ -84,6 +84,9 @@ const ICONS = {
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   bluetooth: '<path d="M7 7l10 10-5 5V2l5 5L7 17"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18h2"/>',
+  // the operator lock's padlock (as on the audio player's page)
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>',
 };
 const svg = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
 const icon = (name) => `<i data-icon="${name}">${svg(name)}</i>`;
@@ -163,7 +166,8 @@ document.addEventListener('error', (e) => { if (e.target && e.target.tagName ===
 // pictures need it in the address). It is never put anywhere else.
 const KEY_LS = 'bkvp-pi-key';
 let KEY = '';
-try { KEY = new URLSearchParams(location.search).get('k') || localStorage.getItem(KEY_LS) || ''; } catch { KEY = new URLSearchParams(location.search).get('k') || ''; }
+// ('bkap-pi-key': the name the phone remote and the audio player's pages keep it under — the same key)
+try { KEY = new URLSearchParams(location.search).get('k') || localStorage.getItem(KEY_LS) || localStorage.getItem('bkap-pi-key') || ''; } catch { KEY = new URLSearchParams(location.search).get('k') || ''; }
 function rememberKey(k) {
   KEY = String(k || '');
   try { localStorage.setItem(KEY_LS, KEY); } catch {}
@@ -181,16 +185,23 @@ function keyGone() {
 }
 // a request: POST /api/q/NAME with a JSON body → { ok, msg?, error?, ... }
 // opt: true = say nothing; { quiet, okMsg } — okMsg is shown when the Pi answers ok without a message of its own
+// (with the operator lock on, what changes Settings or the Scheduler is refused with 403 { locked: true }: the PIN is
+// asked, and the same request is sent again with the page's unlock token — opt.noPin: only say it is locked)
 async function q(name, params = {}, opt = {}) {
   if (typeof opt === 'boolean') opt = { quiet: opt };
   let r;
   try {
-    r = await fetch('/api/q/' + name, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-Key': KEY }, body: JSON.stringify(params || {}) });
+    r = await fetch('/api/q/' + name, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-Key': KEY, ...lockHeaders() }, body: JSON.stringify(params || {}) });
   } catch {
     if (!opt.quiet) toast('Not connected to the Pi — try again in a moment', true);
     return { ok: false, error: 'offline' };
   }
-  if (r.status === 403) { keyGone(); return { ok: false, error: 'wrong key' }; }
+  if (r.status === 403) {
+    let lj = null; try { lj = await r.json(); } catch {}
+    if (lj && lj.locked) return lockedAnswer(name, params, opt, lj);
+    keyGone(); return { ok: false, error: 'wrong key' };
+  }
+  lockLeft(r);
   let j;
   try { j = await r.json(); } catch { j = { ok: false, error: `The Pi answered with an error (${r.status})` }; }
   if (!j || typeof j !== 'object') j = { ok: false, error: 'No answer from the Pi' };
@@ -202,6 +213,103 @@ async function q(name, params = {}, opt = {}) {
   return j;
 }
 const cmd = (name, arg) => q('cmd', arg === undefined ? { name } : { name, arg }, true);
+
+// ================= THE OPERATOR LOCK (the audio player's: its page, Settings › Operator lock) =================
+// While it is on, the Pi refuses what changes Settings or the Scheduler here too, until the PIN was typed. The PIN is
+// checked on the Pi; the right PIN gives this page an unlock token, sent with every request (header x-bk-unlock). It lasts
+// two minutes after its last use — kept alive while Settings or a Scheduler window is open (lockKeep). The padlock in the
+// top bar locks at once. Kept for this tab only (sessionStorage), under the audio page's name: one unlock serves both pages.
+// The lock is turned on and off, and its PIN changed, on the audio player's page only.
+const LOCK_SS = 'bkap-pi-unlock', LOCK_MS = 120000;
+const LOCK = { on: false, token: '', until: 0 };
+try { LOCK.token = sessionStorage.getItem(LOCK_SS) || ''; LOCK.until = LOCK.token ? Date.now() + LOCK_MS : 0; } catch {}
+const lockHeaders = () => (LOCK.token ? { 'x-bk-unlock': LOCK.token } : {});
+const lockIsOpen = () => !LOCK.on || (!!LOCK.token && Date.now() < LOCK.until);
+// the Pi says with each answer how long this page's token is still good (a request that changes Settings or the Scheduler,
+// and lockKeep while they are open, renew it; nothing else does) — the padlock follows it
+function lockLeft(r) {
+  const left = r && r.headers ? r.headers.get('x-bk-unlock-left') : null;
+  if (left === null || !LOCK.token) return;
+  const was = lockIsOpen();
+  LOCK.until = Date.now() + Math.max(0, +left || 0);
+  if (was !== lockIsOpen()) showLock();
+}
+function lockKeepToken(token) {
+  LOCK.token = String(token || ''); LOCK.until = LOCK.token ? Date.now() + LOCK_MS : 0;
+  try { if (LOCK.token) sessionStorage.setItem(LOCK_SS, LOCK.token); else sessionStorage.removeItem(LOCK_SS); } catch {}
+}
+// a locked request: the PIN is asked, then it is sent again (once)
+async function lockedAnswer(name, params, opt, j) {
+  const err = j.error || 'Locked — enter the PIN';
+  lockKeepToken('');
+  LOCK.on = true; showLock();
+  if (opt.pinned || opt.noPin) { if (!opt.quiet) toast(err, true); return { ok: false, locked: true, error: err }; }
+  if (!(await askPin('change'))) return { ok: false, locked: true, cancelled: true, error: err };
+  return q(name, params, { ...opt, pinned: true });
+}
+// the PIN, asked in the page's question window → true: the right PIN was typed (or the lock was turned off meanwhile)
+let pinAsk = null;          // the question while it is open (two locked requests at once: one question)
+function askPin(what = 'change') {
+  if (pinAsk) return pinAsk;
+  const words = what === 'open' ? 'Changes in Settings and the Scheduler are locked. Type the PIN to open them.' : 'Changing this is locked. Type the PIN to go on.';
+  pinAsk = (async () => {
+    try {
+      let note = '';
+      for (;;) {
+        const pin = await askBox({ title: 'Operator lock', message: note ? `${note} ${words}` : words, ok: 'Unlock', pin: true });
+        if (pin === null) return false;                    // (closed without the PIN)
+        if (!pin.trim()) continue;
+        const r = await q('lockUnlock', { pin: pin.trim() }, { quiet: true, noPin: true });
+        if (r && r.ok) { LOCK.on = !!r.token; lockKeepToken(r.token); showLock(); return true; }
+        if (keyIsGone) return false;
+        note = r && r.error === 'offline' ? 'Not connected to the Pi — try again in a moment.' : r && r.error ? `${r.error}.` : 'Wrong PIN.';
+      }
+    } finally { pinAsk = null; }
+  })();
+  return pinAsk;
+}
+// the padlock, pressed while open: this page is locked again at once
+async function lockNow() {
+  if (LOCK.token) await q('lockNow', {}, { quiet: true, noPin: true });
+  lockKeepToken('');
+  showLock(); toast('Locked — changes in Settings and the Scheduler ask for the PIN');
+}
+// the padlock in the top bar (only while the lock is on), and the line in Settings › What this Pi does
+function showLock() {
+  const b = $('#lockBtn'), on = LOCK.on, open = lockIsOpen();
+  if (b) {
+    b.hidden = !on;
+    if (on) {
+      setIcon(b, open ? 'unlock' : 'lock');
+      b.title = open ? 'Operator lock: open now — click to lock' : 'Operator lock: changes in Settings and the Scheduler ask for the PIN — click to unlock';
+      b.setAttribute('aria-label', b.title); b.classList.toggle('lock-open', open);
+    }
+  }
+  const n = $('#opLockNote');
+  if (n) { n.hidden = !ST.lock; $('#opLockNow').textContent = on ? 'on' : 'off'; }      // (no audio player on this Pi: no lock, no line)
+}
+async function lockRead() {
+  const r = await q('lockState', {}, true);
+  if (r && r.ok) { LOCK.on = !!r.on; if (r.open && LOCK.token) LOCK.until = Date.now() + (r.left || LOCK_MS); else if (!r.open && LOCK.token) lockKeepToken(''); }
+  showLock();
+}
+$('#lockBtn').onclick = () => {
+  if (lockIsOpen()) { lockNow(); return; }
+  askPin('open').then(ok => { if (ok) toast('Unlocked — changes in Settings and the Scheduler go on without the PIN until two minutes after you close them'); });
+};
+// while Settings or a Scheduler window is open — or files for the TV screen are on their way to the Pi — the token stays
+// alive (it ends two minutes after they close)
+function lockInUse() {
+  if (['#settingsModal', '#schedModal', '#tvSchedModal'].some(id => { const m = $(id); return m && !m.hidden; })) return true;
+  return typeof upLots !== 'undefined' && upLots > 0;        // (uploads going on: library.js)
+}
+setInterval(() => {
+  if (!LOCK.on || !LOCK.token || !connected || !lockInUse()) return;
+  q('lockKeep', {}, { quiet: true, noPin: true }).then((r) => { if (r && r.ok && r.open === false) { lockKeepToken(''); showLock(); } });
+}, 60000);
+// the padlock follows the time: open → locked two minutes after the last use
+setInterval(() => { if (LOCK.on && !!$('#lockBtn').classList.contains('lock-open') !== lockIsOpen()) showLock(); }, 5000);
+
 // runs fn; if it is asked again while running, it runs once more afterwards (a list that changed twice is read twice, never at once)
 function loader(fn) {
   let running = false, again = false;
@@ -457,6 +565,9 @@ function onState(s) {
   ST = { ...s, q: s.q || {}, tv: s.tv || null }; stAt = performance.now();
   if (profSig(ST) !== profSeen) { profSeen = profSig(ST); profileChanged(); }
   if (ST.name !== prev.name && typeof showName === 'function') showName();
+  // the operator lock was turned on / off (on the audio player's page), or the profile got / lost it: the padlock follows
+  if (!!(ST.lock && ST.lock.on) !== LOCK.on || !ST.lock !== !prev.lock) { LOCK.on = !!(ST.lock && ST.lock.on); if (!LOCK.on) lockKeepToken(''); showLock(); }
+  keyBar();
   if (ST.q.qv !== seen.qv && feat('video')) loadQueue();
   if (ST.lv !== seen.lv && feat('video')) loadLibrary();
   else if (ST.q.hv !== undefined && ST.q.hv !== seen.hv && feat('video')) loadColls();

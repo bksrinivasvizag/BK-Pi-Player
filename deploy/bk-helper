@@ -8,7 +8,7 @@
 #   nas-add ID smb|nfs HOST SHARE /mnt/bk-nas/NAME USER|guest    (password on stdin)
 #   nas-remove ID /mnt/bk-nas/NAME
 #   nas-retry ID /mnt/bk-nas/NAME
-#   update /var/lib/bk-video-player/updates/bk-pi-player-X.Y.Z.tar.gz X.Y.Z
+#   update X.Y.Z                   fetch that release from the downloads address, check it and install it (a newer one only)
 #   net-set UUID auto                                   the Pi's address from the router (DHCP)
 #   net-set UUID manual ADDR/PREFIX GATEWAY DNS[,DNS]   a fixed (static) address
 #       (a NetworkManager cable / Wi-Fi connection; changed 3 s later, so the page gets its answer first;
@@ -64,7 +64,10 @@ RE_NASMP='^/mnt/bk-nas/[a-z0-9-]{1,48}$'
 RE_USBMP='^/media/bk/[A-Za-z0-9_. -]{1,64}$'
 RE_DEV='^/dev/(sd[a-z]+[0-9]*|mmcblk[1-9]p?[0-9]*|nvme[0-9]+n[0-9]+(p[0-9]+)?)$'
 RE_VER='^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}$'
-RE_UPD="^${UPDATES}/(bk-pi-player|bk-video-player-pi)-[0-9A-Za-z.-]+\\.tar\\.gz\$"     # (the old file name: a release made before the rename)
+RE_PKG='^(bk-pi-player|bk-video-player-pi)-[0-9A-Za-z.-]+\.tar\.gz$'     # the release file (the old name: a release made before the rename)
+RE_SUM='^[0-9a-f]{64}$'
+RE_REPO='^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'
+UPD_REPO='bksrinivasvizag/BK-Pi-Player-Releases'      # the public downloads repository
 RE_UUID='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 RE_IP4='^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'
 has_bad()  { case "$1" in *\\*|*\"*|*\'*|*\`*|*\$*|*\;*|*\|*|*\&*|*\<*|*\>*|*\**|*\?*) return 0 ;; esac; [[ "$1" =~ [[:cntrl:]] ]]; }
@@ -216,15 +219,16 @@ nas_add() {
   fi
   umount "$tmp"; rmdir "$tmp"; rm -f "$err"
   local mu au; mu=$(unit_of "$where" mount); au=$(unit_of "$where" automount)
+  local what_u="${what//%/%%}"      # in a unit file "%" starts a specifier: a share named "50%" is written "50%%"
   mkdir -p "$where"
   cat > "/etc/systemd/system/$mu" <<EOF
 [Unit]
-Description=BK (Pi) Player NAS $what
+Description=BK (Pi) Player NAS $what_u
 After=network-online.target
 Wants=network-online.target
 
 [Mount]
-What=$what
+What=$what_u
 Where=$where
 Type=$fstype
 Options=$opts
@@ -232,7 +236,7 @@ TimeoutSec=30
 EOF
   cat > "/etc/systemd/system/$au" <<EOF
 [Unit]
-Description=BK (Pi) Player NAS $what (connects when needed)
+Description=BK (Pi) Player NAS $what_u (connects when needed)
 
 [Automount]
 Where=$where
@@ -268,11 +272,44 @@ nas_retry() {
 }
 
 # ---------------- updates ----------------
+# The release is fetched HERE, as root, from the fixed downloads address — the player (it runs as its own user) only
+# names the version. A file it hands over is not trusted: whatever can write the player's folder could otherwise have
+# its own package installed as root. Another downloads repository can be named only in /etc/default/bk-video-player
+# (BKP_UPDATE_REPO=owner/name), a file only root writes. Only a newer version is installed this way.
+update_repo() {
+  local r; r=$(sed -n 's/^BKP_UPDATE_REPO=//p' /etc/default/bk-video-player 2>/dev/null | head -n1)
+  if [[ "$r" =~ $RE_REPO ]]; then echo "$r"; else echo "$UPD_REPO"; fi
+}
+UPD_TMP=""
 update() {
-  local file="$1" ver="$2"
+  # "update X.Y.Z" — a player older than this helper still says "update FILE X.Y.Z": its file is not used
+  local ver="${!#}"
   [[ "$ver" =~ $RE_VER ]] || die "bad version"
-  [[ "$file" =~ $RE_UPD ]] || die "bad file"
-  [ -f "$file" ] || die "the download is missing"
+  local cur; cur=$(basename "$(readlink -f "$APP/current" 2>/dev/null)" 2>/dev/null)
+  if [[ "$cur" =~ $RE_VER ]]; then
+    # that version is in place already (the player did not come up with it): only start the player again
+    if [ "$cur" = "$ver" ]; then
+      systemd-run --no-block --collect --quiet --on-active=2 systemctl restart bk-video-player.service
+      return 0
+    fi
+    [ "$(printf '%s\n%s\n' "$cur" "$ver" | sort -V | tail -n1)" = "$ver" ] || die "version $ver is not newer than the one installed ($cur)"
+  fi
+  local repo base="" tag want="" name="" file
+  repo=$(update_repo)
+  UPD_TMP=$(mktemp -d /var/tmp/bk-update.XXXXXX) || die "no room for the download"
+  trap 'rm -rf "$UPD_TMP"' EXIT
+  for tag in "v$ver" "pi-v$ver"; do
+    if curl -fsL --proto '=https' --proto-redir '=https' --max-time 60 -o "$UPD_TMP/SHA256SUMS" "https://github.com/$repo/releases/download/$tag/SHA256SUMS"; then
+      base="https://github.com/$repo/releases/download/$tag"; break
+    fi
+  done
+  [ -n "$base" ] || die "the release $ver could not be fetched (is the Pi online?)"
+  # the release file and its checksum, from the release's own list
+  read -r want name < <(tr -d '\r' < "$UPD_TMP/SHA256SUMS" | awk '{ n = $2; sub(/^\*/, "", n); if (n ~ /^(bk-pi-player|bk-video-player-pi)-[0-9A-Za-z.-]+\.tar\.gz$/) { print tolower($1), n; exit } }')
+  { [[ "$want" =~ $RE_SUM ]] && [[ "$name" =~ $RE_PKG ]]; } || die "the release does not list a checksum for the download — not installed"
+  file="$UPD_TMP/$name"
+  curl -fsL --proto '=https' --proto-redir '=https' --max-time 1800 -o "$file" "$base/$name" || die "the download failed — not installed"
+  [ "$(sha256sum "$file" | cut -d' ' -f1)" = "$want" ] || die "the download was damaged (checksum mismatch) — not installed"
   local dir="$APP/versions/$ver"
   rm -rf "$dir.new"; mkdir -p "$dir.new"
   tar -xzf "$file" -C "$dir.new" --strip-components=1 --no-same-owner || { rm -rf "$dir.new"; die "the download could not be unpacked"; }
@@ -289,7 +326,7 @@ update() {
   ln -sfn "versions/$ver" "$APP/current.new" && mv -T "$APP/current.new" "$APP/current"
   # keep the three newest versions (an older one can be put back by hand)
   ls -1dt "$APP"/versions/*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf
-  rm -f "$file"
+  rm -rf "$UPD_TMP"; rm -f "$UPDATES"/*.tar.gz 2>/dev/null      # (and what an older player downloaded itself)
   systemd-run --no-block --collect --quiet --on-active=2 systemctl restart bk-video-player.service
   return 0
 }
@@ -756,7 +793,7 @@ case "$cmd" in
   nas-add)    [ $# -eq 6 ] || die "usage"; nas_add "$@" ;;
   nas-remove) [ $# -eq 2 ] || die "usage"; nas_remove "$@" ;;
   nas-retry)  [ $# -eq 2 ] || die "usage"; nas_retry "$@" ;;
-  update)     [ $# -eq 2 ] || die "usage"; update "$@" ;;
+  update)     { [ $# -eq 1 ] || [ $# -eq 2 ]; } || die "usage"; update "$@" ;;
   net-set)    { [ $# -eq 2 ] && [ "$2" = auto ]; } || { [ $# -eq 5 ] && [ "$2" = manual ]; } || die "usage"; net_set "$@" ;;
   net-keep)   [ $# -eq 0 ] || die "usage"; net_keep ;;
   net-apply)  [ $# -eq 0 ] || die "usage"; net_apply ;;

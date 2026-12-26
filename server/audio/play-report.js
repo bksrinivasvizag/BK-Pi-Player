@@ -81,9 +81,11 @@ function cell(v) {
 // (the mark at the start tells Excel the file is UTF-8, so names in any language read right)
 const csv = (table) => '\ufeff' + table.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
 
+// a length of time for Excel: h:mm:ss ("3:48" as the log writes it is read by Excel as 3 hours 48 minutes)
+const span = (s) => (s ? hms(toSecs(s)) : '');
 function detailCsv(rows) {
   return csv([['Date', 'Day', 'Written at', 'Event', 'Song', 'From', 'Schedule / folder', 'Started', 'Ended', 'Played', 'Played (seconds)', 'Song length', 'How it ended / note'],
-    ...rows.map(r => [r.date, r.day, r.at, r.event, r.song, r.source, r.of, r.from, r.to, r.played, r.secs, r.length, r.note])]);
+    ...rows.map(r => [r.date, r.day, r.at, r.event, r.song, r.source, r.of, r.from, r.to, span(r.played), r.secs, span(r.length), r.note])]);
 }
 function totalsCsv(rows, month) {
   const t = songTotals(rows), all = t.reduce((n, s) => n + s.secs, 0), plays = t.reduce((n, s) => n + s.times, 0);

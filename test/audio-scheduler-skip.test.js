@@ -107,7 +107,7 @@ test('every song skipped: nothing plays and it says so; the time still counts as
   assert.deepEqual(data.schedules[0].fired, ['2026-11-26 19:00']);
 });
 
-test('skips are kept when the schedule is saved again, not shown in the schedule list, and old ones are dropped', () => {
+test('skips are kept when the schedule is saved again, the schedule list carries them (for the calendar), and old ones are dropped', () => {
   setClock(18, 30);
   const { sc, data } = rig([{}]);
   sc.skip('s1', '2026-11-26', '19:00'); sc.skipSong('s1', '2026-11-26', '19:00', A, true);
@@ -119,7 +119,13 @@ test('skips are kept when the schedule is saved again, not shown in the schedule
   assert.ok(r.ok);
   assert.ok(data.schedules[0].skips.includes('2026-11-26 19:00') && data.schedules[0].songSkips['2026-11-26 19:00']);
   const l = sc.list().items[0];
-  assert.equal(l.skips, undefined); assert.equal(l.songSkips, undefined);
+  assert.deepEqual(l.skips, ['2026-11-26 19:00']); assert.equal(l.songSkips, undefined);
+  // all its times on a day: the words say which day
+  assert.match(sc.skip('s1', '2026-11-28', '19:00', true).msg, /at 19:00 skipped$/);
+  assert.ok(sc.upsert({ id: 's1', name: 'Traffic', songs: [{ path: A }], times: ['19:00', '20:00'], repeat: 'daily', skips: ['2026-11-29 19:00'] }).ok);
+  assert.deepEqual(sc.list().items[0].skips, ['2026-11-26 19:00', '2026-11-28 19:00'], 'a page can’t write them with Save');
+  assert.match(sc.skip('s1', '2026-11-26', '19:00', true).msg, /skipped today$/);
+  assert.match(sc.skip('s1', '2026-11-27', '19:00', true).msg, /skipped on 2026-11-27$/);
 });
 
 test('run now (to try it): written as "tried by hand"; a schedule on another card says so', async () => {

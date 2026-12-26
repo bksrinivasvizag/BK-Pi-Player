@@ -4,6 +4,7 @@
 // ---- Settings › TV screen: a picture by the date on the Pi's HDMI port ----
 let TV = null, tvSeen = '', tvUpDate = '', tvTextDraft = null, tvKeepOwn = false;
 let tvSecsOwn = false, tvVidDaySel = 0, tvUpKind = '', tvYtDraft = null, tvSlideOwn = false;
+let tvDateSel = '';       // the date chosen for "Add a picture for this date…": kept while the tab is drawn again
 const KEEP_PRESETS = [0, 7, 30, 90, 365];
 const START_PRESETS = [30, 60, 120, 300];
 const SLIDE_PRESETS = [3, 5, 8, 10, 15, 20, 30, 60];
@@ -46,7 +47,7 @@ function renderTv() {
   const t = TV; if (!t) return;
   // typing in a box while the TV changes: the box keeps the typing place
   const a0 = document.activeElement;
-  const typing = a0 && ['tvStartText', 'tvYtLink', 'tvStartSecsOwn', 'tvKeepDays', 'tvKeepDaysV', 'tvSlideSecsOwn'].includes(a0.id) ? { id: a0.id, value: a0.value, s: a0.selectionStart, e: a0.selectionEnd } : null;
+  const typing = a0 && ['tvStartText', 'tvYtLink', 'tvStartSecsOwn', 'tvKeepDays', 'tvKeepDaysV', 'tvSlideSecsOwn', 'tvDate'].includes(a0.id) ? { id: a0.id, value: a0.value, s: a0.selectionStart, e: a0.selectionEnd } : null;
   if (!$('#settingsModal').hidden) {
     drawTvStart(t, $('#tvStartBox'));                               // Settings › Start screen
     tvStartSection(t.enabled);
@@ -345,7 +346,7 @@ function mediaSettingsHtml(t, vids) {
     <div class="set-row tv-def">Default picture: ${def ? `<b>${esc(def.name)}</b>` : '<span class="sub">none yet — days without their own picture show a black screen</span>'}</div>
     <div class="set-row inline tv-add"><button type="button" id="tvAddDef" title="The picture for days without their own picture">Set the default picture…</button></div>
     <div class="set-row inline tv-add">
-      <input type="date" id="tvDate" class="bk-time" value="${esc(tvUpDate && /^\d{4}-/.test(tvUpDate) ? tvUpDate : t.today)}">
+      <input type="date" id="tvDate" class="bk-time" value="${esc(tvDateSel || (tvUpDate && /^\d{4}-/.test(tvUpDate) ? tvUpDate : t.today))}">
       <button type="button" id="tvAddDay" title="Choose a picture on this computer for the date on the left">Add a picture for this date…</button></div>
     ${tvKeepRowHtml(t, false)}
     <div class="set-note">Names like <b>27-11-2026.jpg</b>, 27-11-26.jpg or 2026-11-27.jpg (JPG, PNG, WebP, BMP or GIF). A new picture for a day replaces that day’s picture. The default picture is <b>image.jpg</b> (or the one you choose). <b>+ Add pictures</b> on the page takes several at once, already named by date.</div>`;
@@ -491,22 +492,47 @@ function drawTvStart(t, box) {
     </div>` : `<div class="tv-start-btns"><button id="tvStartShow"${t.enabled ? '' : ' disabled title="The TV screen is off"'}>Show it on the TV now</button></div>`}`;
 }
 // kind 'video': into the videos folder (date: 'day:N' — that day of every month · 'default' · 'custom' · '' named by day)
+// Sent like the Library's uploads (library.js): the box shows how far it is, ✕ stops it, one lot at a time — and a file
+// the Pi would refuse for its size is said before it is sent (the Pi's limits: a video 2 GB, music 300 MB, a picture 60 MB).
+const TV_UP_MAX = { video: [2 * 1024 ** 3, '2 GB'], music: [300 * 1024 ** 2, '300 MB'], picture: [60 * 1024 ** 2, '60 MB'] };
 async function tvUpload(files, date, kind = '') {
   let added = 0, last = null;
   // for a TV Scheduler time (its one picture / video): kept on the Pi, not shown now — chosen in the editor (sched.js)
   const forTs = typeof tsUpWait !== 'undefined' && !!tsUpWait; if (forTs) tsUpWait = '';
+  // the operator lock: what goes to the TV screen is a Setting — the PIN is asked first, not after the file was sent
+  if (!lockIsOpen() && !(await askPin('change'))) return;
   const word = kind === 'video' ? 'video' : kind === 'music' ? 'music file' : 'picture';
-  if (files.length > 1 || files[0].size > 2e6) toast(`Sending ${files.length === 1 ? `the ${word}` : `${files.length} ${word}s`} to the Pi…${kind === 'video' ? ' (a big video takes a while)' : ''}`);
-  for (const f of files) {
-    let r;
-    try {
-      // a custom picture / video goes on the TV at once (until midnight)
-      const res = await fetch(`/api/tvupload?name=${encodeURIComponent(f.name)}&date=${encodeURIComponent(date || '')}${date === 'custom' && !forTs ? '&show=1' : ''}${kind ? `&kind=${kind}` : ''}`, { method: 'POST', headers: { 'X-Key': KEY }, body: f });
-      if (res.status === 403) { keyGone(); return; }
-      r = await res.json();
-    } catch { r = { ok: false, error: 'Not connected to the Pi — try again in a moment' }; }
-    if (r.ok) { added++; last = r; } else toast(files.length > 1 ? `${f.name}: ${r.error || 'not added'}` : r.error || 'Not added', true);
-  }
+  const [max, maxText] = TV_UP_MAX[kind === 'video' || kind === 'music' ? kind : 'picture'];
+  const total = files.reduce((n, f) => n + f.size, 0) || 1;
+  let sent = 0;
+  const upDone = await upTurn();
+  try {
+    $('#upBox').hidden = false;
+    for (const [i, f] of files.entries()) {
+      if (upStop || keyIsGone) break;
+      let r;
+      if (f.size > max) r = { ok: false, error: `That ${word} is too big (${maxText} at most)` };
+      else {
+        $('#upTitle').textContent = files.length > 1 ? `Sending ${word} ${i + 1} of ${files.length} to the Pi` : `Sending the ${word} to the Pi`;
+        $('#upFile').textContent = f.name;
+        const show = (frac) => {
+          const p = Math.round(((sent + frac * f.size) / total) * 100);
+          $('#upPct').textContent = p + '%'; $('#upBar').style.width = p + '%';
+          $('#upBarWrap').setAttribute('aria-valuenow', String(p));
+        };
+        show(0);
+        // a custom picture / video goes on the TV at once (until midnight)
+        const url = `/api/tvupload?name=${encodeURIComponent(f.name)}&date=${encodeURIComponent(date || '')}${date === 'custom' && !forTs ? '&show=1' : ''}${kind ? `&kind=${kind}` : ''}`;
+        r = await uploadOne('', f, show, url);
+        if (r.locked && await askPin('change')) r = await uploadOne('', f, show, url);      // (locked after all — the two minutes were over: once more)
+        if (r.offline) r.error = 'Not connected to the Pi — try again in a moment';
+      }
+      sent += f.size;
+      if (r.ok) { added++; last = r; } else if (!r.stopped && !keyIsGone) toast(files.length > 1 ? `${f.name}: ${r.error || 'not added'}` : r.error || 'Not added', true);
+    }
+  } finally { upDone(); }
+  if (keyIsGone) return;
+  if (upStop && !added) toast('Upload stopped');
   if (added === 1 && last) toast(last.msg);
   else if (added > 1) toast(`Added ${added} of ${files.length} ${word}s`);
   if (forTs && last && typeof tsItem !== 'undefined' && tsItem) tsItem.file = last.name;
@@ -532,6 +558,7 @@ tvListen('change', (e) => {
   else if (id === 'tvVol') tvSet({ volume: +e.target.value });
   else if (id === 'tvYtQuality') tvSet({ ytQuality: +e.target.value });
   else if (id === 'tvVidDay') tvVidDaySel = +e.target.value;
+  else if (id === 'tvDate') tvDateSel = e.target.value;
   else if (id === 'tvSlideSecs') {
     if (e.target.value === 'custom') { tvSlideOwn = true; renderTv(); setTimeout(() => $('#tvSlideSecsOwn')?.select(), 30); }
     else { tvSlideOwn = false; tvSet({ slideSecs: +e.target.value }); }
@@ -560,6 +587,7 @@ tvListen('keydown', (e) => {
 tvListen('input', (e) => {
   if (e.target.id === 'tvVol') { document.querySelectorAll('#tvVolN').forEach((s) => { s.textContent = `${e.target.value}%`; }); return; }
   if (e.target.id === 'tvYtLink') { tvYtDraft = e.target.value; return; }
+  if (e.target.id === 'tvDate') { tvDateSel = e.target.value; return; }
   if (e.target.id !== 'tvStartText') return;
   tvTextDraft = e.target.value;
   const b = $('#tvStartSave'); if (b) b.classList.toggle('primary', tvTextDraft !== (TV && TV.startText || ''));
@@ -694,8 +722,20 @@ tvListen('click', async (e) => {
   }
 });
 // the TV screen changed (from another page, Companion, midnight, a TV plugged in): the open Settings follow
+let tvVolTimer = 0;
 function tvState() {
-  const s = JSON.stringify(ST.tv ? { ...ST.tv, left: undefined, clockWait: !!ST.clockWait } : null);     // (not every second of the start screen)
+  // the volume comes with every step of a slider being dragged (here, on another page, on the phone): the Screen panel shows it at
+  // once, and the TV is read again only when it has stopped moving — not once a step
+  const v = ST.tv ? ST.tv.volume : undefined;
+  if (TV && Number.isFinite(v) && v !== TV.volume) {
+    TV.volume = v;
+    if (!(document.activeElement && document.activeElement.id === 'tvVol')) {          // (not the one being dragged)
+      document.querySelectorAll('#tvVol').forEach((el) => { el.value = v; });
+      document.querySelectorAll('#tvVolN').forEach((el) => { el.textContent = `${v}%`; });
+    }
+    clearTimeout(tvVolTimer); tvVolTimer = setTimeout(loadTv, 800);
+  }
+  const s = JSON.stringify(ST.tv ? { ...ST.tv, left: undefined, volume: undefined, clockWait: !!ST.clockWait } : null);     // (not every second of the start screen)
   if (s === tvSeen) return;
   tvSeen = s;
   loadTv();

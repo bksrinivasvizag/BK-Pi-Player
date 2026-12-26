@@ -76,7 +76,7 @@ function hidePart(k) {
 }
 // ================= THE PI'S CLOCK IN THE TOP BAR (as on the audio page) =================
 // The Pi's own time, in its time zone, with seconds: asked from the Pi, then counted on here (asked again every 5 minutes,
-// when the page shows again, and after ⟳). Right-click: 24-hour / 12-hour (one setting with the audio player), check
+// when the page shows again, and after ⟳). Click or right-click: 24-hour / 12-hour (one setting with the audio player), check
 // again with internet time, hide (Settings › Show / hide › Top bar brings it back).
 let tbClockOff = null, tbClockTz = '', tbClockAsked = 0, tbClockFmt = null, tbClockFmtTz = '';
 async function loadPiClock() {
@@ -118,7 +118,8 @@ async function setPiClock12(on) {
   const r = await q('clock12', { on: !!on });
   if (r && r.ok === false) { ST.clock12 = was; paintPiClock(); }          // (the Pi did not take it: back as it was)
 }
-$('#tbClockBox').addEventListener('contextmenu', (e) => {
+// the clock's menu: a right-click, and a click or a tap on the time (a phone or a tablet has no right-click)
+function piClockMenu(e) {
   e.preventDefault();
   const h = (piClockParts() || { h: new Date().getHours() }).h;
   showMenu($('#tbClock'), [
@@ -128,7 +129,9 @@ $('#tbClockBox').addEventListener('contextmenu', (e) => {
     { label: 'Check again (internet time)', icon: 'refresh', action: () => $('#clockSync').click() },
     { label: 'Hide the clock', icon: 'x', action: () => hidePart('clock') },
   ], 'Clock');
-});
+}
+$('#tbClockBox').addEventListener('contextmenu', piClockMenu);
+$('#tbClock').addEventListener('click', piClockMenu);
 // ⟳: the Pi checks its clock with internet time, and this page reads it again
 $('#clockSync').onclick = async () => {
   const b = $('#clockSync'); if (b.classList.contains('busy')) return;

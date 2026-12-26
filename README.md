@@ -1,6 +1,6 @@
 # BK (Pi) Player
 
-## Download BK (Pi) Player 1.4.1
+## Download BK (Pi) Player 1.5.0
 
 On the Raspberry Pi, run this one command (it downloads and installs the newest version):
 
@@ -12,9 +12,9 @@ Or download the files yourself and copy them to the Pi:
 
 | File | What it is |
 |---|---|
-| [bk-pi-player-1.4.1.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.4.1/bk-pi-player-1.4.1.tar.gz) | the player |
-| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.4.1/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.4.1.tar.gz` |
-| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.4.1/SHA256SUMS) | checksums to check the download |
+| [bk-pi-player-1.5.0.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.5.0/bk-pi-player-1.5.0.tar.gz) | the player |
+| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.5.0/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.5.0.tar.gz` |
+| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.5.0/SHA256SUMS) | checksums to check the download |
 
 Step by step: [INSTALL.md](INSTALL.md). The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest).
 
@@ -151,6 +151,49 @@ open page and the phone remote see the same thing):
   sound the same every day wherever the volume slider was left. The slider turns amber while they play and is back at
   yours after them. The Pi also keeps the sound card's own volume at full (it checks before every song).
 
+**New in 1.5.0** (mostly from the BK Audio Player for Windows, December 2026 — every new choice is off, or on its old value,
+until you choose it):
+
+- **Scheduler:** a time can be the time the songs **end** ("Ends at"; the Pi works out when they start). A schedule can also
+  **wait for the playing song to end** — for as long as it takes, or 5 to 60 minutes at most.
+- **Schedule calendar** (Scheduler › Calendar): every schedule, recording time and song with a set time, by week or month.
+  Double-click an empty place for a new schedule there, or a block to change it; right-click a block to skip that time.
+- **End at a specific time…** (right-click a song in the queue): the song starts in time to end then.
+- **Silence before a song with a set time:** drag a song below a song with a set time (or that one up) and it stays there. The
+  queue plays up to the song with the set time, then it is silent until its time; the songs below it play after it. A row shows
+  the silence and how long it is; *Fill with songs* on it goes back to the usual way (the songs play on, and it cuts in at its
+  time). Play, Next or *Play now* in the silence starts it at once. Without a drag nothing changes. Not with Shuffle.
+- **Default folder** (Settings › Playback): when the queue ends, songs of a folder play on, so there is no silence.
+- **Recorders 1, 2 and 3** (REC in the top bar): each with its own sound input, name, format, folder and times; they and the
+  Recorder can record at once, each from its own sound input. Only Recorder 1 is there at first (Settings › Recording).
+- **Recorder:** a new file every 15 minutes to 4 hours, a warning when no sound comes in. It now needs 500 MB of free space
+  (it was 200 MB).
+- **The song playing now as text** (Settings › Extra features): a web page or a text file, for OBS.
+- **Print a log, or save it as a PDF** (Scheduler › History), with your own name and logo.
+- **Views** (Settings › Show / hide): keep which parts of the page show under a name — in that browser.
+- **Waveform on the time bar** and **level meters** (Settings › Show / hide › Player).
+- **ⓘ beside the options:** point at it, click or tap it to read what an option does.
+- **Operator lock on the video page too:** it covers the same settings there and on the phone remote, and asks for the PIN.
+- **A reminder to change the remote key** shows on every page while the player still has the key it came with.
+- **The settings backup holds everything:** also the video player's queue, playlists and schedules, and what this Pi does.
+- **Updates are safer:** the Pi's root helper downloads the update itself, from this project's release page only, and checks it.
+- **Fixed in the Scheduler:** one schedule's end time no longer removes the schedule waiting behind it (on either sound card);
+  a song replaced on a NAS or pendrive is copied to the Pi again; a deleted or switched-off schedule no longer starts.
+- **Fixed in the queue:** a song with a set time removed while the music fades out for it no longer leaves the player silent; after a
+  schedule with "then the next song" on a stopped player, Play no longer starts a song with a set time early, and no song is
+  skipped when you remove one while the schedule plays;
+  "Clear at end" keeps songs still waiting for their set time; "Play next" during a folder's songs goes
+  after them; removing the scheduled song that plays brings the interrupted song back.
+- **Fixed for scheduled songs you fade out or pause:** the music they interrupted no longer starts by itself at the schedule's
+  end time or after a restart. Press Play and it comes back after them, as before.
+- **Fixed on the TV:** a YouTube playlist whose first video can't be played opens with the first one that can; Play pressed
+  while the start screen opens ends it; pause, seek and speed in the queue no longer change another tab's video.
+- **Fixed in the video queue and its Scheduler:** "then the next in the queue" passes over a video still being downloaded;
+  a schedule follows a download that moves to its save folder.
+- **Fixed on the pages:** after a click in Settings or the Recorder on the audio page, Space, M, Delete and the other keys no
+  longer reach the player; on the phone remote, Back works from about a second after a screen opens (it was 3).
+- **The settings file is private:** only the player's own user on the Pi can read it (`bk-player link` uses `sudo` for that).
+
 **New in 1.4.1:**
 
 - **YouTube quality on the TV:** one setting for the video player's YouTube videos and the TV's YouTube link —
@@ -159,7 +202,7 @@ open page and the phone remote see the same thing):
   phone remote) to change it there: the video playing opens again in the new quality — an ordinary video at its place,
   a live stream at the live point. The playing YouTube row shows the picture the TV gets now (e.g. *YouTube · 720p*).
 - **The Pi's clock on the video page:** the same yellow clock with seconds and ⟳ (check with internet time) as on the
-  audio page. Right-click: 24-hour / 12-hour (one setting for both pages), check again, hide (Settings › Show / hide
+  audio page. Click or right-click: 24-hour / 12-hour (one setting for both pages), check again, hide (Settings › Show / hide
   brings it back).
 - **Fixed:** the queue's ⋯ button (and right-click) showed the library's menu; the queue's own menu is back — Start
   from…, Move to the top / bottom, Open on YouTube, Remove.
@@ -221,7 +264,7 @@ See **[INSTALL.md](INSTALL.md)** for the step by step. On the Pi, once a release
 curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
-Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.4.1.tar.gz`.
+Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.5.0.tar.gz`.
 Options: `--port 8081`, `--uninstall`. The audio player is part of the app (no second install, no second port). The
 installer also sets up Bluetooth sound (BlueALSA, a pairing agent) — it stays off until turned on in Settings › Bluetooth.
 

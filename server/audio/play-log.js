@@ -43,6 +43,12 @@ class PlayLog {
     }).catch(() => {});
     return this.chain;
   }
+  // the lines written so far have reached the file (the player closes: its last lines — the song that was playing, what
+  // the recorders saved — are not lost with it). Waited for `ms` at most: a card that does not answer holds nothing up.
+  done(ms = 2000) {
+    let t;
+    return Promise.race([this.chain, new Promise((res) => { t = setTimeout(res, ms); })]).finally(() => clearTimeout(t));
+  }
   // the last day header in a file (read from its end)
   async lastDayIn(f) {
     try {

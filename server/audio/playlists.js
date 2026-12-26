@@ -6,8 +6,9 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
-const { fileURLToPath } = require('url');
-const { safeName, YT_WATCH: YT_VIDEO, YT_LIVE_PAGE, isWin } = require('./util');
+const { fileURLToPath, pathToFileURL } = require('url');
+const { isUtf8 } = require('buffer');
+const { safeName, YT_WATCH: YT_VIDEO, YT_LIVE_PAGE, isWin, withTimeout } = require('./util');
 const fq = require('./folder-queue');
 // a playlist is written so that a power cut leaves the old file or the new one, never half of one: to a .tmp file,
 // flushed, then put in place (as the desktop app)
@@ -42,11 +43,16 @@ const m3uDecode = (buf) => {
   try { return new TextDecoder('windows-1252').decode(buf); } catch { return Buffer.from(buf).toString('latin1'); }
 };
 
+// a song's line in the file: one line. On the Pi a file's name may hold a line break (Linux allows it) — written as it
+// is, it would add lines of its own to the playlist. Such a song goes in as a file:// address (the break is %0A there),
+// which parseM3U reads back to the same path; a link or a folder entry never holds one, and is cut there
+const pathLine = (p) => (!/[\r\n]/.test(p) ? p : YT_WATCH.test(p) || fq.isFolderLine(p) || !path.isAbsolute(p) ? String(p).split(/[\r\n]/)[0] : pathToFileURL(p).href);
+
 function m3uEntries(items) {
   return items.map(it => {
     const p = itemPath(it);
     const title = (typeof it === 'object' && it.name) || (fq.isFolderLine(p) ? path.basename((fq.parse(p) || {}).folder || '') || 'Folder' : YT_WATCH.test(p) ? 'YouTube' : path.basename(p, path.extname(p)));
-    return `#EXTINF:-1,${String(title).replace(/[\r\n]+/g, ' ')}\n${timingLine(it)}${p}`;
+    return `#EXTINF:-1,${String(title).replace(/[\r\n]+/g, ' ')}\n${timingLine(it)}${pathLine(p)}`;
   }).join('\n');
 }
 const m3uText = (name, items) => '#EXTM3U\n#PLAYLIST:' + String(name).replace(/[\r\n]+/g, ' ') + '\n' + m3uEntries(items) + '\n';
@@ -55,7 +61,15 @@ function parseM3U(text, base) {
   const out = [];
   let title = '', timing = null;
   for (let l of String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
-    if (l.startsWith('#BKTIMING:')) { timing = {}; for (const [k, v] of l.slice(10).split(',').map(x => x.split('='))) timing[String(k).trim()] = +v; continue; }
+    if (l.startsWith('#BKTIMING:')) {
+      timing = {};
+      for (const [k, v] of l.slice(10).split(',').map(x => x.split('='))) {
+        const key = String(k).trim();
+        // (pu / wu are times of day, HHMM: 'HH:MM' — as a number 0000 would be 0, and midnight would read as "no time")
+        timing[key] = (key === 'pu' || key === 'wu') && /^\d{1,4}$/.test(String(v).trim()) ? String(v).trim().padStart(4, '0').replace(/^(\d\d)(\d\d)$/, '$1:$2') : +v;
+      }
+      continue;
+    }
     if (l.startsWith('#')) { const m = /^#EXTINF:[^,]*,(.*)$/.exec(l); if (m) title = m[1].trim(); continue; }
     const tm = timing; timing = null;
     const keep = tm ? { timing: tm } : {};
@@ -71,12 +85,27 @@ function parseM3U(text, base) {
 
 class Playlists {
   // resolve(entries[{path,title}]) → { tracks, missing } is given by the player (library, YouTube, disk)
-  constructor(dataDir, cfg, resolve) {
+  // storage (storage.js, optional): asked whether a folder's NAS share is really connected
+  constructor(dataDir, cfg, resolve, storage = null) {
     this.appDir = path.join(dataDir, 'playlists');
     this.cfg = cfg;
     this.resolve = resolve;
+    this.storage = storage;
   }
-  userFolder() { const f = this.cfg.get('playlistFolder'); return f && fs.existsSync(f) ? f : null; }
+  // the folder the playlists are kept in: null — none chosen (they are kept inside the app). A folder that is chosen
+  // but can't be reached now (the NAS is off, the pendrive is out) is an error, not the in-app store: a playlist saved
+  // there meanwhile would be missing from the folder afterwards. It is looked for off the main thread and with a time
+  // limit, so a NAS that hangs holds nothing else up.
+  async userFolder() {
+    const f = this.cfg.get('playlistFolder');
+    if (!f) return null;
+    const there = await withTimeout((async () => {
+      if (this.storage && this.storage.mountedFor && !(await this.storage.mountedFor(f))) return false;
+      return (await fsp.stat(f)).isDirectory();
+    })().catch(() => false), 8000, false);
+    if (!there) throw Object.assign(new Error(`The playlist folder is not connected (${f}) — connect it, or choose another folder for the playlists`), { offline: true });
+    return f;
+  }
   async m3uFileFor(folder, name) {
     for (const ext of ['.m3u8', '.m3u']) {
       const f = path.join(folder, safeName(name) + ext);
@@ -86,7 +115,7 @@ class Playlists {
     return null;
   }
   async list() {
-    const folder = this.userFolder(), list = [];
+    const folder = await this.userFolder(), list = [];
     if (folder) {
       for (const f of await fsp.readdir(folder).catch(() => [])) {
         if (!isM3U(f)) continue;
@@ -109,7 +138,7 @@ class Playlists {
   async save(name, items) {
     name = String(name || '').trim();
     if (!name) throw new Error('Type a name for the playlist');
-    const folder = this.userFolder();
+    const folder = await this.userFolder();
     if (folder) { await writeFileSafe(path.join(folder, safeName(name) + '.m3u8'), m3uText(name, items)); return; }
     await fsp.mkdir(this.appDir, { recursive: true });
     const names = {}, timing = {};
@@ -123,15 +152,18 @@ class Playlists {
     if (!name) throw new Error('the playlist has no name');
     const seen = new Set();
     const newOnes = (have) => items.filter(it => { const k = pathKey(itemPath(it)); if (have.has(k) || seen.has(k)) return false; seen.add(k); return true; });
-    const folder = this.userFolder();
+    const folder = await this.userFolder();
     let created = false, add;
     if (folder) {
       const f = await this.m3uFileFor(folder, name);
       if (!f) { created = true; add = newOnes(new Set()); await writeFileSafe(path.join(folder, safeName(name) + '.m3u8'), m3uText(name, add)); }
       else {
-        const text = m3uDecode(await fsp.readFile(f)).replace(/^\uFEFF/, '');
+        const buf = await fsp.readFile(f), text = m3uDecode(buf).replace(/^\uFEFF/, '');
         add = newOnes(new Set(parseM3U(text, path.dirname(f)).map(e => pathKey(e.path))));
-        if (add.length) await fsp.appendFile(f, (text && !text.endsWith('\n') ? '\n' : '') + m3uEntries(add) + '\n', 'utf8');
+        const more = (text && !text.endsWith('\n') ? '\n' : '') + m3uEntries(add) + '\n';
+        // (a file another program saved in the Windows code page is written again whole, as UTF-8: with UTF-8 names
+        // added to it as it is, the file would read right in neither)
+        if (add.length) { if (isUtf8(buf)) await fsp.appendFile(f, more, 'utf8'); else await writeFileSafe(f, text + more); }
       }
     } else {
       const file = path.join(this.appDir, safeName(name) + '.json');
@@ -153,7 +185,7 @@ class Playlists {
     return { name, added: add.length, already: items.length - add.length, created };
   }
   async entries(name) {
-    const folder = this.userFolder();
+    const folder = await this.userFolder();
     if (folder) {
       const f = await this.m3uFileFor(folder, name);
       if (!f) return null;
@@ -169,7 +201,7 @@ class Playlists {
     return this.resolve(e);
   }
   async remove(name) {
-    const folder = this.userFolder();
+    const folder = await this.userFolder();
     if (folder) { const f = await this.m3uFileFor(folder, name); if (f) await fsp.unlink(f).catch(() => {}); }
     else await fsp.unlink(path.join(this.appDir, safeName(name) + '.json')).catch(() => {});
   }
@@ -194,7 +226,7 @@ class Playlists {
         const n = d.name || f.slice(0, -5);
         const target = path.join(folder, safeName(n) + '.m3u8');
         const items = (d.paths || []).map((p, k) => (d.timing && d.timing[k] ? { path: p, ...(d.names && d.names[p] ? { name: d.names[p] } : {}), ...d.timing[k] } : p));
-        if (!fs.existsSync(target)) { await fsp.writeFile(target, m3uText(n, items), 'utf8'); copied++; }
+        if (!(await fsp.access(target).then(() => true, () => false))) { await fsp.writeFile(target, m3uText(n, items), 'utf8'); copied++; }
       } catch {}
     }
     this.cfg.set({ playlistFolder: folder });

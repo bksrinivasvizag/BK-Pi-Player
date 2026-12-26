@@ -387,6 +387,8 @@ async function loadSystem() {
   const r = await q('system', {}, true);
   if (!r.ok) { if (!SYS) $('#piBox').innerHTML = `<div class="sub">Couldn’t read the Pi’s details.</div>`; return; }
   SYS = r;
+  // the Pi's own addresses: the links and the QR code of Settings › Phone and tablet are made from them
+  if (Array.isArray(r.urls) && String(r.urls) !== String(SET.remote?.urls)) { SET.remote = { ...(SET.remote || {}), urls: r.urls }; showRemote(); }
   renderSystem();
 }
 function upTime(s) {
@@ -510,6 +512,23 @@ function clockBar() {
 $('#clockBar').addEventListener('click', (e) => {
   if (e.target.closest('.cb-later')) { clockLater = true; clockBar(); return; }
   const b = e.target.closest('.cb-set'); if (b) setPiTime(b);
+});
+// ---- the first remote key: every new player starts with the same one, so anyone on the network could use this player ----
+// (the Pi says so with each state — keyFirst — until the key is changed; ✕ hides the strip for this visit only: nothing is
+// kept, it is back the next time the page is loaded). The strip sits under the top bar on every screen, Home too.
+const KEY_SECTION = 'Phone, tablet and Companion';          // (Settings: where the remote key is changed)
+let keyBarOff = false;
+function keyBar() {
+  const bar = $('#keyBar'), show = !!ST.keyFirst && !keyBarOff;
+  if (bar.hidden !== !show) bar.hidden = !show;
+  if (show && !bar.firstChild) {
+    bar.innerHTML = `<span><b>This player still has the remote key every new player starts with</b> — anyone on this network can use it. Change it in Settings › ${esc(KEY_SECTION)}.</span>
+      <button type="button" class="kb-go">Change the remote key…</button><button type="button" class="kb-x" title="Hide this until the page is opened again" aria-label="Hide this">${icon('x')}</button>`;
+  }
+}
+$('#keyBar').addEventListener('click', (e) => {
+  if (e.target.closest('.kb-x')) { keyBarOff = true; keyBar(); return; }
+  if (e.target.closest('.kb-go')) openSettings(KEY_SECTION);
 });
 $('#piTimeSet').onclick = () => setPiTime($('#piTimeSet'));
 $('#piTimeSync').onclick = async () => {
@@ -694,10 +713,11 @@ function netKeepCheck() {
 }
 
 // ---- Settings › Network › Wi-Fi: on / off (with the country), search, join (also a hidden network), forget ----
-let WIFI = null, WSCAN = null, wifiJoin = null, wifiBusy = '', wifiUpping = '', wifiSavedOpen = true;
+let WIFI = null, WSCAN = null, wifiJoin = null, wifiBusy = '', wifiUpping = '', wifiSavedOpen = true, wifiFormFor = null;
 const loadWifi = loader(async () => { const r = await q('wifi', {}, true); if (r.ok) { WIFI = r; renderWifi(); } window.loadHotspot?.(); });   // (the Phone hotspot card, web/hotspot.js, follows the Wi-Fi card)
 // Wi-Fi changes by itself for a while (just turned on: it joins a saved network): read it again a few times
-function wifiFollow() { for (const ms of [4000, 10000, 20000]) setTimeout(() => { if (!$('#settingsModal').hidden && !wifiBusy) loadWifi(); }, ms); }
+// (not while a network is being joined: its form — the password being typed — would be drawn again)
+function wifiFollow() { for (const ms of [4000, 10000, 20000]) setTimeout(() => { if (!$('#settingsModal').hidden && !wifiBusy && !wifiJoin) loadWifi(); }, ms); }
 const wifiSec = (s) => (!s ? 'open' : /WPA3|SAE/.test(s) && !/WPA2|WPA1|WPA /.test(s + ' ') ? 'sae' : 'wpa');
 const wifiBars = (sig) => `<span class="wifi-bars" title="Signal ${sig}%">${[25, 50, 75].map((t, i) => `<i class="b${i}${sig >= t ? ' on' : ''}"></i>`).join('')}<i class="b3${sig >= 90 ? ' on' : ''}"></i></span>`;
 const countryOpts = (list, sel) => list.map(c => `<option value="${c.code}"${c.code === sel ? ' selected' : ''}>${esc(c.name)} (${c.code})</option>`).join('');
@@ -737,6 +757,10 @@ function renderWifi() {
       <div class="sub">${s.active ? '<span class="se-where pi">connected</span>' : 'saved — joins by itself when in reach'}</div></div>
       ${s.active ? '' : `<button data-wup="${i}" class="primary"${wifiBusy ? ' disabled' : ''}>${wifiUpping === s.uuid ? 'Connecting…' : 'Connect'}</button>`}
       <button data-wforget="${i}" class="danger"${wifiUpping === s.uuid ? ' disabled' : ''}>Forget</button></div>`).join('');
+  // the join form drawn again (Wi-Fi was read again, a search ended, Connect pressed): what is typed in it stays, and the typing place
+  const a0 = document.activeElement;
+  const typed = join && join === wifiFormFor ? { ssid: $('#wifiSsid')?.value, pass: $('#wifiPass')?.value, show: !!$('#wifiShowPass')?.checked,
+    at: a0 && ['wifiSsid', 'wifiPass'].includes(a0.id) ? a0.id : '', s: a0 && a0.selectionStart, e: a0 && a0.selectionEnd } : null;
   box.innerHTML = `<div class="net-card">${head(true)}
     <div class="net-card-b">
       <div class="net-card-t">${cur ? `<div class="net-addr wifi-now">${wifiBars(cur.signal)} ${esc(cur.ssid)}</div><div class="net-sub">connected · signal ${cur.signal}%</div>`
@@ -752,7 +776,14 @@ function renderWifi() {
     ${join && !join.hidden ? joinForm : ''}
     ${saved ? `<details class="bk-list"${wifiSavedOpen ? ' open' : ''}><summary>Saved Wi-Fi networks (${w.saved.length})</summary>${saved}</details>` : ''}</div>`;
   const det = box.querySelector('details'); if (det) det.addEventListener('toggle', () => { wifiSavedOpen = det.open; });
-  if (join) setTimeout(() => (($('#wifiSsid') && !$('#wifiSsid').value) ? $('#wifiSsid') : $('#wifiPass'))?.focus(), 30);
+  wifiFormFor = join;
+  if (typed) {
+    if (typed.ssid !== undefined && $('#wifiSsid')) $('#wifiSsid').value = typed.ssid;
+    if (typed.pass !== undefined && $('#wifiPass')) { $('#wifiPass').value = typed.pass; if (typed.show) { $('#wifiShowPass').checked = true; $('#wifiPass').type = 'text'; } }
+  }
+  const a = typed && typed.at && document.getElementById(typed.at);
+  if (a) { a.focus(); try { a.setSelectionRange(typed.s, typed.e); } catch {} }
+  else if (join) setTimeout(() => (($('#wifiSsid') && !$('#wifiSsid').value) ? $('#wifiSsid') : $('#wifiPass'))?.focus(), 30);
 }
 $('#wifiBox').addEventListener('change', (e) => {
   if (e.target.id === 'wifiShowPass') $('#wifiPass').type = e.target.checked ? 'text' : 'password';
@@ -827,7 +858,8 @@ function renderRegion() {
     <div class="set-note">The time zone decides the day and the time on the Pi: the TV's picture of the day, the schedules and the backups go by it. The country sets the Wi-Fi radio rules (Wi-Fi stays off until it is set).</div>`;
 }
 $('#regionBox').addEventListener('change', async (e) => {
-  if (e.target.id === 'regTz') { const r = await q('regionSet', { timezone: e.target.value }); if (r.ok) { loadSystem(); } loadRegion(); }
+  // (the clock in the top bar, display.js, goes by the Pi's time zone: read again, or it shows the old zone for up to 5 minutes)
+  if (e.target.id === 'regTz') { const r = await q('regionSet', { timezone: e.target.value }); if (r.ok) { loadSystem(); if (typeof loadPiClock === 'function') loadPiClock(); } loadRegion(); }
   else if (e.target.id === 'regCountry' && e.target.value) { await q('regionSet', { country: e.target.value }); loadRegion(); loadWifi(); }
 });
 

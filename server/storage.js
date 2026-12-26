@@ -126,14 +126,15 @@ class Storage extends EventEmitter {
   allowedRoots(extra = []) { return [this.musicDir, this.mediaRoot, this.nasRoot, ...extra].map(p => path.resolve(p)); }
 
   // ---------- the helper (sudo) ----------
-  runHelper(args, input) {
+  // ms: how long it may take (adding a NAS: the sign-in, two tries to connect and a first look — up to two minutes)
+  runHelper(args, input, ms = 90000) {
     return new Promise((resolve) => {
       if (!this.linux) return resolve({ code: 1, out: '', err: 'This works on the Raspberry Pi only' });
       let p;
       try { p = spawn('sudo', ['-n', this.helper, ...args], { stdio: ['pipe', 'pipe', 'pipe'] }); }
       catch (e) { return resolve({ code: 1, out: '', err: e.message }); }
       let out = '', err = '';
-      const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 90000);
+      const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, ms);
       p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { if (err.length < 4000) err += d; });
       p.on('error', (e) => { clearTimeout(t); resolve({ code: 1, out, err: e.message }); });
       p.on('close', (code) => { clearTimeout(t); resolve({ code, out, err }); });
@@ -175,7 +176,7 @@ class Storage extends EventEmitter {
     for (let k = 2; list.some(n => n.name === name); k++) name = slug(o.name || c.share) + '-' + k;
     const id = 'n' + Date.now().toString(36);
     const where = path.join(this.nasRoot, name);
-    const r = await this.runHelper(['nas-add', id, c.type, c.host, c.share, where, c.guest ? 'guest' : c.user], c.password + '\n');
+    const r = await this.runHelper(['nas-add', id, c.type, c.host, c.share, where, c.guest ? 'guest' : c.user], c.password + '\n', 150000);
     if (r.code !== 0) return { ok: false, error: this.helperError(r, 'Could not connect to the NAS') };
     const entry = { id, name, type: c.type, host: c.host, share: c.share, path: where, user: c.user, guest: c.guest };
     this.cfg.set({ nas: [...list, entry] });

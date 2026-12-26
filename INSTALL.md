@@ -22,7 +22,7 @@ Without internet access to GitHub, copy the two release files (`install.sh` and 
 the Pi (`scp`) and run:
 
 ```bash
-sudo bash install.sh --from ./bk-pi-player-1.4.1.tar.gz
+sudo bash install.sh --from ./bk-pi-player-1.5.0.tar.gz
 ```
 
 Options: `--port 8081` (any free port except Bitfocus Companion's 8000), `--uninstall` (your videos, pictures, NAS files and
@@ -67,7 +67,10 @@ Choose an adapter that can make a hotspot (the list greys out the ones that cann
 ## Updating, moving, problems
 
 - **Update:** the Pi updates itself — a few minutes after it starts, then every day, it looks for a newer release and installs it (the player restarts for a moment). Switch it off with Settings › This Pi › Update automatically; then use Check for updates, or run the install command again.
-- **Moving to a new Pi:** install, then copy `/var/lib/bk-video-player` and `/srv/pi-video` from the old one.
+- **Moving to a new Pi:** install, stop the player (`sudo systemctl stop bk-video-player`), then copy
+  `/var/lib/bk-video-player`, `/srv/pi-video` and `/srv/pi-audio` from the old one, with `sudo` (only the player's own user
+  can read the settings: the remote key is in them). Then `sudo chown bkplayer: /var/lib/bk-video-player/config.json*` and
+  `sudo systemctl start bk-video-player`.
 - **On the Pi:** `bk-player status`, `bk-player logs` (what the player is doing), `bk-player link`, `bk-player restart`.
 - **The TV stays black:** `bk-player logs` shows mpv's words. Typical: no TV connected or switched off (the player looks
   again every 10 seconds); a desktop is running on the Pi (use Raspberry Pi OS **Lite**); the installer was not run (the

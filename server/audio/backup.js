@@ -1,6 +1,8 @@
 // Backup to the NAS (Settings › Backup). The Pi keeps everything on its SD card, and SD cards fail.
 //
-// Player backup: settings, schedules, playlists, favourites… (config.json + the app's playlists) as one JSON
+// Player backup: every setting of this Pi — the audio player's and the video player's queues, playlists, schedules and
+// options, the TV screen, the library folders, what this Pi does … (config.json + the app's playlists + the other small
+// settings files of the data folder) as one JSON
 // file, plus a copy of the Scheduled songs folder and of the TV screen's pictures. Every day at a set time and/or a few minutes after a change;
 // the newest N are kept. Restore from the NAS or from a file on this computer.
 //
@@ -17,6 +19,7 @@ const fsp = fs.promises;
 const os = require('os');
 const path = require('path');
 const { isInside, withTimeout } = require('./util');
+const { SHARED, PREFIX } = require('../audio-cfg');
 
 const APP = 'BK Audio Player for Raspberry Pi';
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -26,7 +29,19 @@ const hostName = () => os.hostname().replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40
 const DEFAULTS = { folder: '', daily: true, time: '03:00', afterChange: true, keep: 14, imageAuto: 'off', imageDay: 0, imageTime: '03:30', imageKeep: 2 };
 // these stay as they are on this Pi when a backup is put back (the NAS connections need their passwords on
 // this Pi; the backup settings themselves are what made the restore possible)
-const KEEP_ON_RESTORE = ['nas', 'backup', 'backupLast', 'backupImageLast'];
+const KEEP_ON_RESTORE = ['nas', 'backup', 'backupLast', 'backupImageLast', 'backupChangeLast'];
+// …and of the other settings (the video player's side of config.json): the phone hotspot (it is set on the Pi itself, by
+// the helper), what the last automatic update did here, and the YouTube downloads still waiting on this Pi (their files
+// are here)
+const KEEP_MAIN = ['hotspot', 'updateAutoLast', 'ytJobs', 'ytPending', 'ytNasTodo'];
+// "What this Pi does" (the profile, its display modes) and its PIN: while it is locked with a PIN on this Pi, a restore
+// leaves it as it is — a backup must not be a way around that PIN
+const MODE_KEYS = ['profile', 'displayModes', 'modeLock'];
+// other small settings files of the data folder that go into the backup (paths inside it; only these names are ever
+// written by a restore): the logo at the top of a printed log
+const SETTINGS_FILES = ['audio/print-logo'];
+const FILE_MAX = 2 * 1024 * 1024;
+const hasPin = (l) => !!(l && l.salt && l.hash);
 
 class Backup {
   // opts: cfg, dataDir, musicDir, storage, system, player, log, now (tests), statusFile (tests)
@@ -35,10 +50,13 @@ class Backup {
     this.log = opts.log || (() => {});
     this.paths = opts.paths || {};
     this.tvDir = opts.tvDir || path.join(opts.musicDir, 'TV');      // (BK (Pi) Player: the TV's folders are shared, in the video folder)
+    this.mainDir = opts.mainDir || path.dirname(opts.dataDir);      // the data folder itself (the audio player's own is <data>/audio)
+    this.saveAll = opts.saveAll || null;                            // app.js: the video player's queue saved first
     this.now = opts.now || (() => new Date());
     this.statusFile = opts.statusFile || '/run/bk-image/status';
     this.busy = null;               // 'backup' while a player backup runs
     this.changeTimer = null; this.timer = null; this.retryAt = 0;
+    this.imageRetryAt = 0; this.imageSaid = 0;      // the SD card image by itself: when it is tried again, and the day its failure was said
   }
   opts() { return { ...DEFAULTS, ...this.cfg.get('backup', {}) }; }
   folder() {
@@ -82,6 +100,7 @@ class Backup {
     return {
       ok: true, ...this.opts(), folder, hostDir: this.hostDir(), host: hostName(), nasShares: this.storage.nas().map(n => ({ name: n.name, path: n.path })),
       last: this.cfg.get('backupLast', null), lastImage: this.cfg.get('backupImageLast', null), busy: this.busy,
+      holds: this.cfg.rest ? 'all' : 'audio',          // 'all': a backup holds every setting of this Pi
       image, backups: await this.list(), images: await this.listImages(),
     };
   }
@@ -91,13 +110,28 @@ class Backup {
   }
 
   // ---------- player backup ----------
-  snapshot() {
+  // config: the audio player's settings and the shared ones (as ever) · main: every other key of the settings file (the
+  // video player's queue, playlists and schedules, the library folders, what this Pi does …) · playlists: the audio
+  // player's playlists kept in the app · files: the other small settings files of the data folder.
+  // download: the file that goes to a computer (Export) — without the two PINs (the operator lock's, and the one of
+  // "What this Pi does"): as a salt and a hash they stay on the Pi and in the copies on the NAS, and do not travel in a
+  // file anyone with the remote key can ask for
+  snapshot({ download = false } = {}) {
     this.player.saveNow?.();
+    try { this.saveAll?.(); } catch {}
     const config = JSON.parse(JSON.stringify(this.cfg.data));
+    // (a plain settings object — a test's — has no other keys)
+    const main = this.cfg.rest ? JSON.parse(JSON.stringify(this.cfg.rest)) : null;
+    if (main && main.hotspot && typeof main.hotspot === 'object') delete main.hotspot.pass;      // (a Wi-Fi password is not carried in a file)
+    if (download) { delete config.operatorLock; if (main) delete main.modeLock; }
     const playlists = {};
     const dir = path.join(this.dataDir, 'playlists');
     try { for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.json'))) playlists[f] = fs.readFileSync(path.join(dir, f), 'utf8'); } catch {}
-    return { app: APP, version: this.player.version, host: hostName(), made: this.now().toISOString(), config, playlists };
+    const files = {};
+    for (const name of SETTINGS_FILES) {
+      try { const b = fs.readFileSync(path.join(this.mainDir, name)); if (b.length && b.length <= FILE_MAX) files[name] = b.toString('base64'); } catch {}
+    }
+    return { app: APP, version: this.player.version, host: hostName(), made: this.now().toISOString(), format: 2, config, ...(main ? { main } : {}), playlists, files };
   }
   async backupNow(reason = 'by hand') {
     if (this.busy) return { ok: false, error: 'A backup is already running' };
@@ -111,6 +145,13 @@ class Backup {
       const file = path.join(dir, 'settings', name);
       await fsp.writeFile(file + '.part', JSON.stringify(snap, null, 1));
       await fsp.rename(file + '.part', file);
+      // after a change: one such backup a day — a later one takes the place of the day's earlier one. (A day of many
+      // changes would otherwise fill "the newest N" by itself, and the backups of the days before would all be deleted.)
+      if (reason === 'after a change') {
+        const before = this.cfg.get('backupChangeLast', '');
+        if (before && before !== name && before.slice(0, 20) === name.slice(0, 20) && /^bk-backup-[\d_-]+\.json$/.test(before)) await fsp.unlink(path.join(dir, 'settings', before)).catch(() => {});
+        this.cfg.set({ backupChangeLast: name });
+      }
       const songs = await this.mirror(this.paths.scheduled || path.join(this.musicDir, 'Scheduled'), path.join(dir, 'Scheduled'));
       const pictures = await this.mirror(this.paths.pictures || path.join(this.tvDir, 'Image'), path.join(dir, 'TV'))
         + await this.mirror(this.paths.loops || path.join(this.tvDir, 'Videos', 'Loops'), path.join(dir, 'TV', 'Videos'))
@@ -173,12 +214,37 @@ class Backup {
     if (!data || data.app !== APP || !data.config || typeof data.config !== 'object') return { ok: false, error: 'That is not a BK Audio Player (Pi) backup' };
     const cur = this.cfg.data, next = { ...data.config };
     for (const k of KEEP_ON_RESTORE) { if (cur[k] === undefined) delete next[k]; else next[k] = cur[k]; }
+    // a backup without the operator lock's PIN (a file exported to a computer, or made while the lock was off): this
+    // Pi's own lock stays as it is — a restore never switches it off
+    const lk = next.operatorLock;
+    if (!(lk && lk.salt && lk.hash)) { if (cur.operatorLock === undefined) delete next.operatorLock; else next.operatorLock = cur.operatorLock; }
     next.remote = { ...(cur.remote || {}), ...(data.config.remote && data.config.remote.key ? { key: data.config.remote.key } : {}) };
+    // every other setting (the video player's side of the settings file), from a backup that holds them — one made by an
+    // older version does not: those stay as they are on this Pi (main: null)
+    let main = null, modeKept = false;
+    if (data.main && typeof data.main === 'object' && !Array.isArray(data.main) && this.cfg.rest) {
+      const mine = this.cfg.rest; main = {};
+      for (const [k, v] of Object.entries(data.main)) if (!k.startsWith(PREFIX) && !SHARED.includes(k)) main[k] = v;      // (the audio player's and the shared keys come in "config" only)
+      const keep = (k) => { if (mine[k] === undefined) delete main[k]; else main[k] = mine[k]; };
+      KEEP_MAIN.forEach(keep);
+      // the PIN of "What this Pi does": locked on this Pi — it all stays; a backup without a PIN — this Pi's own stays
+      if (hasPin(mine.modeLock)) { MODE_KEYS.forEach(keep); modeKept = true; }
+      else if (!hasPin(main.modeLock)) keep('modeLock');
+    }
     // the app's playlists
     const pdir = path.join(this.dataDir, 'playlists');
     await fsp.mkdir(pdir, { recursive: true });
     for (const [name, text] of Object.entries(data.playlists || {})) {
       if (/^[^/\\]+\.json$/.test(name) && typeof text === 'string') await fsp.writeFile(path.join(pdir, name), text);
+    }
+    // the other small settings files (only the names this player keeps; a file is written whole, then put in place)
+    for (const name of SETTINGS_FILES) {
+      const text = data.files && typeof data.files === 'object' ? data.files[name] : null;
+      if (typeof text !== 'string' || !text || text.length > FILE_MAX * 1.4) continue;
+      const f = path.join(this.mainDir, name);
+      await fsp.mkdir(path.dirname(f), { recursive: true });
+      await fsp.writeFile(f + '.part', Buffer.from(text, 'base64'));
+      await fsp.rename(f + '.part', f);
     }
     // the Scheduled songs and the TV pictures, from that Pi's copy on the NAS (only the ones missing here)
     const back = async (sub, field, tvTarget) => {
@@ -197,7 +263,7 @@ class Backup {
     const pictures = await back('TV', 'pictures', 'Image') + await back(path.join('TV', 'Videos'), 'loops', path.join('Videos', 'Loops'))
       + await back(path.join('TV', 'Slideshow'), 'slides', 'Slideshow')
       + await back(path.join('TV', 'Slideshow', 'Music'), 'music', path.join('Slideshow', 'Music'));
-    return { ok: true, next, songs, pictures, key: next.remote.key };
+    return { ok: true, next, main, all: !!main, modeKept, songs, pictures, key: next.remote.key };
   }
 
   // ---------- full SD card image (the root helper makes it) ----------
@@ -273,12 +339,18 @@ class Backup {
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
       const isDay = o.imageAuto === 'weekly' ? now.getDay() === o.imageDay : now.getDate() === 1;
       const started = this.cfg.get('backupImageStarted', 0);
-      if (isDay && now >= today && now - today < 6 * 3600000 && started < today.getTime()) {
+      if (isDay && now >= today && now - today < 6 * 3600000 && started < today.getTime() && Date.now() >= this.imageRetryAt) {
         const r = await this.startImage();
-        if (!r.ok) { this.log(`image: ${r.error}`); this.cfg.set({ backupImageStarted: now.getTime() }); }
+        // it could not start (the NAS is off, or asleep): again half an hour later, for as long as its time lasts (six
+        // hours) — said once on the pages, not every half hour
+        if (!r.ok) {
+          this.log(`image: ${r.error}`);
+          this.imageRetryAt = Date.now() + 30 * 60000;
+          if (this.imageSaid !== today.getTime()) { this.imageSaid = today.getTime(); this.player.toast(`The SD card image could not be started: ${r.error} — it is tried again every half hour, for up to six hours`, true); }
+        }
       }
     }
   }
 }
 
-module.exports = { Backup, APP, hostName };
+module.exports = { Backup, APP, hostName, SETTINGS_FILES };

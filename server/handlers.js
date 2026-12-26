@@ -243,7 +243,7 @@ function makeHandlers(ctx) {
         ? { kind: 'video', path: `yt:${r.id}`, name: r.title || 'YouTube video', yt: r.id, d: +r.duration || 0, wait: true }
         : { kind: 'url', path: ytWatch(r.id), name: r.title || 'YouTube video', yt: r.id, d: +r.duration || 0, live: !!r.live }));
       const r = entries.length ? await V.add(entries, where === 'next' ? 'next' : 'end') : { ok: true, added: 0, ids: [] };
-      for (const row of list) if (row.mode === 'download' || row.mode === 'save') Y.save(row.id, String(row.quality || defaultQ), row.title || '').catch(() => {});
+      for (const row of list) if (row.mode === 'download' || row.mode === 'save') Y.save(row.id, String(row.quality || defaultQ), row.title || '', 'download', !!row.live).catch(() => {});
       if (list.some(x => x.mode !== 'download') && tv.ytTool && !tv.ytTool.ready()) tv.ytTool.ensure().catch(() => {});
       const dl = list.filter(x => x.mode === 'download').length, vw = (n) => (n === 1 ? '1 video' : n + ' videos');
       V.toast(queued.length ? `Added ${vw(queued.length)} to the queue${dl ? ` — ${dl} downloading` : ''}${saveOnly ? ` · saving ${vw(saveOnly)} on the Pi` : ''}` : `Saving ${vw(saveOnly)} on the Pi (Library › YouTube videos)`);
@@ -341,7 +341,8 @@ function makeHandlers(ctx) {
     },
 
     // ---------------- this Pi ----------------
-    system: async () => ({ ok: true, ...(await SYS.info()), playerName: cfg.get('playerName') || '', name: playerName() }),
+    // urls: the links for phones (the Pi's network addresses, with the remote key) — Settings › Phone and tablet
+    system: async () => ({ ok: true, ...(await SYS.info()), playerName: cfg.get('playerName') || '', name: playerName(), urls: SYS.urls(ctx.getKey()) }),
     // this Pi's own name (Settings › This Pi › Name): at the top of the pages and in the browser tab, to tell players apart; empty: the network name
     playerName: ({ name }) => {
       const n = String(name || '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -495,6 +496,15 @@ function makeHandlers(ctx) {
     V.toast('What this Pi does is not locked any more');
     return { ...profileReply(), msg: V.lastToast };
   };
+  // ---------------- the operator lock (set on the audio page: Settings › Operator lock) ----------------
+  // The same lock, PIN and token as the audio page's: while it is on, the Settings and the Scheduler of this API ask for
+  // the PIN too (app.js: lockGate). The video page unlocks here; the lock itself is switched on / off on the audio page.
+  const opLock = () => (ctx.lock ? ctx.lock() : null);
+  const noLock = { ok: true, on: false, open: true };
+  H.lockState = (_p, meta = {}) => { const l = opLock(); return l ? l.state(meta.token) : noLock; };
+  H.lockUnlock = ({ pin } = {}) => { const l = opLock(); return l ? l.unlock(pin) : noLock; };
+  H.lockNow = (_p, meta = {}) => { const l = opLock(); return l ? l.lockNow(meta.token) : noLock; };
+  H.lockKeep = (_p, meta = {}) => { const l = opLock(); return l ? l.keep(meta.token) : noLock; };
   H.profileSet = async ({ profile, pin } = {}) => {
     fresh();
     const pe = pinCheck(pin); if (pe) return { ok: false, error: pe, needPin: true, locked: true };

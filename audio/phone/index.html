@@ -28,6 +28,11 @@
     <div><b>The Pi doesn’t know today’s date</b> (no internet). This phone: <b id="clockNow"></b></div>
     <div class="clock-btns"><button id="clockSet" class="btn small primary">Set the Pi’s clock to this</button><button id="clockLater" class="btn small">Later</button></div>
   </div>
+  <!-- the remote key is still the one every new player starts with: said until it is changed (✕: not again on this visit) -->
+  <div id="keyBanner" class="banner key" hidden>
+    <span><b>This player still has the remote key every new player starts with</b> — anyone on this network can use it.</span>
+    <a id="keyBannerGo" class="key-go" href="/">Change it…</a><button id="keyBannerX" class="key-x" title="Hide this until the remote is opened again" aria-label="Hide this">✕</button>
+  </div>
 
   <main class="layout">
     <!-- NOW PLAYING (its own box beside the sections on a tablet) -->

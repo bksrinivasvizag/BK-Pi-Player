@@ -3,7 +3,6 @@ const os = require('os');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
-const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { withTimeout } = require('./util');
 
@@ -92,6 +91,9 @@ class System {
     this.update = { checked: 0, latest: '', available: false, notes: '', asset: null, sums: null };
     this.helperGiven = !!opts.run;     // (tests: a stand-in for the helper)
     this.busy = () => false;           // is something playing now (app.js): an update that restarts the player waits for it
+    this.dhcpTimer = null;      // the watch for the router's answer after "automatic" (watchAuto) — its own timer, not the update's
+    this.uptime = opts.uptime || (() => os.uptime());      // seconds since the Pi was switched on (tests give their own)
+    this.beforeExit = null;     // app.js: what is saved before the player restarts itself (restartPlayer)
     this.autoOpts = null; this.autoTimer = null; this.autoAt = 0; this.autoFirst = false; this.autoTries = 0; this.autoRunning = false; this.autoError = ''; this.autoStarted = 0;
     this.mpvVersion = '';
     this.netPending = null;      // { uuid, method, address, at } while a network change can still go back by itself
@@ -211,14 +213,14 @@ class System {
   // given one (with its gateway), the Pi keeps the change by itself — the TV screen shows the new address
   // (onAddress); with no answer from the router it goes back to the old settings after 3 minutes as before.
   watchAuto() {
-    clearTimeout(this.autoTimer);
+    clearTimeout(this.dhcpTimer);
     const step = async () => {
       const p = this.netPending;
       if (!p || p.method !== 'auto' || Date.now() - p.at > NET_UNDO_MS - 10000) return;
       if (await this.autoKeepCheck().catch(() => false)) return;
-      this.autoTimer = setTimeout(step, 3000); this.autoTimer.unref?.();
+      this.dhcpTimer = setTimeout(step, 3000); this.dhcpTimer.unref?.();
     };
-    this.autoTimer = setTimeout(step, 8000); this.autoTimer.unref?.();
+    this.dhcpTimer = setTimeout(step, 8000); this.dhcpTimer.unref?.();
   }
   async autoKeepCheck() {
     const p = this.netPending;
@@ -244,7 +246,9 @@ class System {
     this.netPending = null;
     return { ok: true, kept: true, msg: p.method === 'manual' ? `The Pi keeps its fixed address ${p.address}` : 'The Pi gets its address from the router (automatic)' };
   }
-  repo() { return process.env.BKP_UPDATE_REPO || this.cfg.get('updateRepo') || 'bksrinivasvizag/BK-Pi-Player-Releases'; }
+  // (another repository only by BKP_UPDATE_REPO in /etc/default/bk-video-player, a file only root writes: the helper
+  // reads the same line — a name kept in the player's own settings would let anything that can write them choose it)
+  repo() { return process.env.BKP_UPDATE_REPO || 'bksrinivasvizag/BK-Pi-Player-Releases'; }
   // the links for phones and pages: the Pi's network addresses (IP) only — many phones can't open name.local
   urls(key) {
     return lanNets().map(n => `http://${n.ip}:${this.port}/?k=${key}`);
@@ -280,26 +284,18 @@ class System {
     const u = this.update;
     if (!u.available) return { ok: true, msg: `Version ${this.version} is the newest` };
     if (!u.sums) throw new Error('The release has no SHA256SUMS file — not installed');
-    const sums = await (await this.fetch(u.sums.browser_download_url, { headers: { 'User-Agent': 'bk-pi-player' } })).text();
-    const line = sums.split(/\r?\n/).find(l => l.trim().split(/\s+/).pop() === u.asset.name);
-    const want = line && line.trim().split(/\s+/)[0].toLowerCase();
-    if (!want) throw new Error('The release does not list a checksum for the download — not installed');
-    const res = await this.fetch(u.asset.browser_download_url, { headers: { 'User-Agent': 'bk-pi-player' } });
-    if (!res.ok) throw new Error(`Download failed (${res.status})`);
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (crypto.createHash('sha256').update(buf).digest('hex') !== want) throw new Error('The download was damaged (checksum mismatch) — not installed');
-    const dir = path.join(this.dataDir, 'updates'); await fsp.mkdir(dir, { recursive: true });
-    const file = path.join(dir, u.asset.name);
-    await fsp.writeFile(file, buf);
-    const r = await this.runHelper(['update', file, u.latest]);
-    if (r.code !== 0) throw new Error(String(r.err || '').trim().split('\n').pop() || 'Installing the update failed');
+    // The helper (root) fetches the release itself from the downloads address, checks it against the release's own
+    // checksum list and installs it. The player only names the version: a file made here is never handed to root.
+    const r = await this.runHelper(['update', u.latest]);
+    if (r.code !== 0) throw new Error(String(r.err || '').trim().split('\n').pop().replace(/^bk-helper: /, '') || 'Installing the update failed');
     return { ok: true, msg: `Installing version ${u.latest} — the player restarts in a moment` };
   }
 
   // ---- Settings › This Pi › Update automatically (on by default) ----
   // A few minutes after the player starts (the Pi has just booted) and then every day, the newest release is looked for and,
   // when it is newer, installed — the same checksum-checked install as the button, the old version stays for going back.
-  // The first look after boot installs at once; later ones wait while something is playing (this.busy) and try again.
+  // The first look after the Pi was switched on installs at once; later ones — and the first look of a player that was
+  // only restarted on a Pi that has been on for a while — wait while something is playing (this.busy) and try again.
   autoOn() { return this.cfg.get('updateAuto', true) !== false; }
   // → false where there is nothing to install into (a PC, no helper). o: the times above (tests)
   autoStart(o = {}) {
@@ -332,7 +328,7 @@ class System {
     const within = async (p, ms) => { const r = await withTimeout(p, ms, AUTO); if (r === AUTO) throw new Error('timed out'); return r; };
     try {
       const u = await within(this.checkUpdate(), 60000);
-      const first = this.autoFirst && Date.now() - this.autoStarted < o.bootMs;
+      const first = this.autoFirst && Date.now() - this.autoStarted < o.bootMs && this.uptime() * 1000 < o.bootMs;
       this.autoFirst = false; this.autoError = ''; this.autoTries = 0;
       if (u.available) {
         const last = this.cfg.get('updateAutoLast', null);
@@ -600,7 +596,15 @@ class System {
     return r.code === 0 ? { ok: true, msg: `Country: ${code} (for Wi-Fi)` } : { ok: false, error: this.helperError(r, 'Could not set the country') };
   }
   // the service manager starts the player again by itself
-  restartPlayer(beforeExit) { setTimeout(async () => { try { await beforeExit?.(); } catch {} this.exit(0); }, 300); return { ok: true, msg: 'The player is restarting…' }; }
+  // (beforeExit: the caller's own last step; this.beforeExit: saved first — settings, the place in the queue, a running recording)
+  restartPlayer(beforeExit) {
+    setTimeout(async () => {
+      try { if (this.beforeExit) await withTimeout(Promise.resolve().then(() => this.beforeExit()), 8000, null); } catch {}
+      try { await beforeExit?.(); } catch {}
+      this.exit(0);
+    }, 300);
+    return { ok: true, msg: 'The player is restarting…' };
+  }
   async power(what, beforeExit) {
     if (!this.linux) return { ok: false, error: 'This works on the Raspberry Pi only' };
     try { await beforeExit?.(); } catch {}

@@ -25,8 +25,9 @@ function makeHandlers(ctx) {
     const tm = P.plTiming(t);
     return tm ? { ...(base || { path: t.path }), ...tm } : base || t.path;
   });
-  // the queue as a playlist: scheduled songs only visit the queue, and a folder's songs come from the folder entry
-  const plQueue = () => P.S.queue.filter(t => !t.sched && !t.ff);
+  // the queue as a playlist: scheduled songs and the default folder's song only visit the queue, and a folder's songs
+  // come from the folder entry
+  const plQueue = () => P.S.queue.filter(t => !t.sched && !t.ff && !t.fill);
   const entries = (ids) => (Array.isArray(ids) ? ids : []).map(id => P.S.queue[P.entryIndex(id)]).filter(Boolean);
   // folders a page may look into, save into or upload into
   const allowed = (p) => {
@@ -35,13 +36,30 @@ function makeHandlers(ctx) {
     return roots.some(r => isInside(p, r));
   };
 
+  let plOffSaid = 0;          // when "the playlist folder is not connected" was last said
+
+  // the player restarts by itself (Restart player, a backup put back): as when the service is stopped (audio-mount.js
+  // stop()), the Recorder and Recorders 1–3 save what they record, and the now-playing text file gets its "nothing plays"
+  // words — an OBS text source must not go on showing the last song. All at the same time and for 8 seconds at most, so
+  // that slow endings do not add up; the app does the same before a restart (server/app.js) — closing twice is harmless
+  const closeAll = async () => {
+    const part = (f) => Promise.resolve().then(f).catch(() => {});
+    await require('./util').withTimeout(Promise.all([part(() => ctx.recorder && ctx.recorder.close()), part(() => ctx.rack && ctx.rack.close()),
+      part(() => ctx.nowText && ctx.nowText.close())]), 8000, null);
+    await P.close();
+    // (the logs' last lines — the song that was playing, what the recorders saved — reach their files before the exit)
+    if (ctx.logs) await Promise.all([ctx.logs.play, ctx.logs.sched].map(l => (l && l.done ? l.done() : null)));
+  };
   // a backup put back: its settings become the settings file, and the player restarts with them
   async function restoreAndRestart(data, host) {
     const r = await ctx.backup.restore(data, { host });
     if (!r.ok) return r;
-    P.toast('Backup restored — the player restarts with it in a moment');
-    SYS.restartPlayer(async () => { await P.close(); cfg.replaceAndFreeze(r.next); });
-    return { ok: true, key: r.key, songs: r.songs, msg: 'Backup restored — the player restarts with it; this page reconnects by itself' };
+    // (all: the backup held every setting; an older version's holds the audio player's only — the video player's stay)
+    const what = `Backup restored${r.all ? '' : ' (the audio player’s settings — this backup was made by an older version, the video player’s settings stay as they are)'}`
+      + (r.modeKept ? ' (“What this Pi does” is locked with a PIN: it stays as it is)' : '');
+    P.toast(`${what} — the player restarts with it in a moment`);
+    SYS.restartPlayer(async () => { await closeAll(); cfg.replaceAndFreeze(r.next, r.main); });
+    return { ok: true, key: r.key, songs: r.songs, all: r.all, modeKept: r.modeKept, msg: `${what} — the player restarts with it; this page reconnects by itself` };
   }
 
   // TV screen choices from a simple command: the message goes to every open page
@@ -49,7 +67,7 @@ function makeHandlers(ctx) {
   function runCommand(cmd, arg) {
     const f = {
       toggle: () => P.togglePlay(), playpause: () => P.togglePlay(), play: () => P.play(), pause: () => P.pause(),
-      next: () => P.next(false), prev: () => P.prev(), stop: () => P.stop(), fade: () => P.fadeOut(),
+      next: () => P.next(false), prev: () => P.prev(), stop: () => P.stop(), fade: () => P.fadeButton(),      // (fadeButton: during a part's own fade it stops there — timing.js)
       volUp: () => P.changeVolume(5), volDown: () => P.changeVolume(-5), volup: () => P.changeVolume(5), voldown: () => P.changeVolume(-5),
       mute: () => P.setMuted(!P.S.muted), shuffle: () => P.setShuffle(!P.S.shuffle), loop: () => P.cycleLoop(), stopeach: () => P.setStopEach(!P.S.stopEach, true),
       volume: () => { if (isFinite(arg)) P.setVolume(arg); },
@@ -140,6 +158,15 @@ function makeHandlers(ctx) {
       if (r.ok) P.toast(r.msg);
       return r;
     },
+    // “End at a specific time…” (one song): time 'HH:MM' ('' cancels) · preview: only when it would start — nothing is saved
+    setEndAt: async ({ id, time, preview } = {}) => {
+      const t = entries([id])[0];
+      if (!t) return gone();
+      if (!preview) fresh();
+      const r = await P.setEndAt(t, time === undefined || time === null ? '' : String(time), !!preview);
+      if (r.ok && r.msg && !preview) P.toast(r.msg);
+      return r;
+    },
     // the entries' own timing (the dialogs Play only part… / Wait after this song…): cut (seconds ≥ 5 · -1 the whole song ·
     // 0 clears), stop (bool), the wait — one kind: wait (seconds · 0 clears every kind), waitUntil ('HH:MM' · '' clears),
     // waitNext (true: until the next song's set time · false clears); what is left out stays as it is
@@ -162,9 +189,11 @@ function makeHandlers(ctx) {
     },
     // "Play now" in a wait (the same as the Play button during it)
     waitNow: () => (P.waitNow() ? { ok: true } : { ok: false, error: 'Nothing is waiting' }),
+    // “Fill with songs”: no silence before an entry with a set time (songs were put behind it) — they play until its time again
+    atFill: ({ id } = {}) => { const i = P.entryIndex(id); return i < 0 ? gone() : P.atFill(P.S.queue[i]); },
     // a folder (inside the library or another place the pages may use) as ONE folder entry in the queue (as: 'folder', its songs
     // are picked each time it plays) or all its songs at once (as: 'songs')
-    queueFolder: async ({ path: p, at, as } = {}) => {
+    queueFolder: async ({ path: p, at, as, onRow } = {}) => {
       if (!allowed(p)) return { ok: false, error: 'Choose a folder on the Pi, a pendrive or a NAS' };
       let st = null; try { st = await fsp.stat(p); } catch {}
       if (!st || !st.isDirectory()) return { ok: false, error: 'That folder was not found' };
@@ -175,9 +204,9 @@ function makeHandlers(ctx) {
         const key = path.relative(f.path, p).split(path.sep).join('/');
         const paths = L.folderSongs(f, key, true).map(t => t.path);
         if (!paths.length) return { ok: false, error: 'No songs in that folder' };
-        return H.add({ paths, how: 'end', at });
+        return H.add({ paths, how: 'end', at, onRow });
       }
-      const r = P.addFolderEntry(p, at === undefined || at === null ? undefined : +at);
+      const r = P.addFolderEntry(p, at === undefined || at === null ? undefined : +at, !!onRow);
       return r.ok ? said(r.msg) : r;
     },
     // the Timeline: what plays when, for the next hours (rows: kind song | folder | wait | sched | at | skip | stop | back | end …)
@@ -221,14 +250,15 @@ function makeHandlers(ctx) {
     clearQueue: () => { fresh(); P.clearQueue(); return said('Queue cleared'); },
     undo: () => (P.undo() ? { ok: true, msg: 'Queue restored' } : { ok: false, error: 'Nothing to undo' }),
     queueTool: ({ tool }) => { fresh(); if (P.queueTool(String(tool)) === false) return { ok: false, error: 'unknown tool' }; return said(); },
-    add: async ({ paths, how, at }) => {
+    // (at: the place in the queue · onRow: dropped beside a row, not on the empty place below the queue — see addToQueue)
+    add: async ({ paths, how, at, onRow }) => {
       const list = await P.tracksFor(paths);
       if (!list.length) return { ok: false, error: 'Song not found' };
       fresh();
       if (how === 'replace') { P.replaceAndPlay(list); P.ytFetchMissing(); return said(); }
       if (how === 'play') P.queueAndPlay(list, P.S.current >= 0 ? P.S.current + 1 : P.S.queue.length);
       else if (how === 'next') P.queueNext(list);
-      else P.addToQueue(list, at === undefined || at === null ? undefined : +at);
+      else P.addToQueue(list, at === undefined || at === null ? undefined : +at, !!onRow);
       P.ytFetchMissing();
       return said(how === 'play' ? `Playing “${list[0].name || 'YouTube video'}”` : '');
     },
@@ -249,6 +279,12 @@ function makeHandlers(ctx) {
       P.durations.wantLater(list.filter(p => !(p in known)));
       return { ok: true, known };
     },
+    // the shape of the song that is on, for the time bar (waves.js). Nothing of it is there until a page that shows the
+    // waveform asks (Settings › Show / hide › Player — off at first)
+    wave: (p) => (ctx.waves || (ctx.waves = require('./waves').makeWaves(ctx))).ask(p),
+    // the level meters: how loud the music is, left and right (levels.js). The same: nothing of them is there, and mpv's
+    // chain is as it always was, until a page that shows them asks (Show / hide › Player — off at first)
+    levels: (p) => (ctx.levels || (ctx.levels = require('./levels').makeLevels(ctx))).ask(p),
     browse: ({ root, key = '' }) => { const b = L.browse(root, key); if (!b) return { ok: false, error: 'Folder not found' }; return { ok: true, ...b, songs: b.songs.map(t => P.rTrack(t)) }; },
     search: ({ q, limit }) => { const r = L.search(q, Math.min(+limit || 200, 500)); return { ok: true, total: r.total, items: r.items.map(t => P.rTrack(t)) }; },
     coll: ({ which }) => ({ ok: true, items: P.collTracks(which).slice(0, 500).map(t => P.rTrack(t, { extra: P.collExtra(which, t) })) }),
@@ -302,7 +338,16 @@ function makeHandlers(ctx) {
     },
 
     // ---------------- playlists ----------------
-    playlists: async () => ({ ok: true, items: await PL.list(), folder: PL.userFolder(), appFolder: PL.appDir }),
+    playlists: async () => {
+      try { return { ok: true, folder: await PL.userFolder(), items: await PL.list(), appFolder: PL.appDir }; }
+      catch (e) {
+        // the playlist folder (a NAS, a pendrive) is not connected: its playlists can't be listed — said on the pages (once a
+        // minute at most), and the folder is still named so that another can be chosen
+        if (!e || !e.offline) throw e;
+        if (Date.now() - plOffSaid > 60000) { plOffSaid = Date.now(); P.toast(e.message, true); }
+        return { ok: true, items: [], folder: cfg.get('playlistFolder') || null, appFolder: PL.appDir, offline: true, note: e.message };
+      }
+    },
     playlistLoad: async ({ name, replace }) => {
       const r = await PL.load(String(name));
       if (r.notFound) return { ok: false, error: 'That playlist was not found' };
@@ -448,9 +493,9 @@ function makeHandlers(ctx) {
         : `Each new YouTube download will be ${mode === 'copy' ? 'copied' : 'moved'} to ${folderName(folder)}`);
       return said();
     },
-    ytNasNow: () => {
+    ytNasNow: async () => {
       fresh();
-      const r = Y.nasExisting();
+      const r = await Y.nasExisting();
       if (r.error) return { ok: false, error: r.error };
       if (!r.count) return { ok: true, msg: 'There are no songs in the YouTube save folder' };
       const msg = `${r.mode === 'copy' ? 'Copying' : 'Moving'} ${r.count === 1 ? '1 song' : r.count + ' songs'} to ${folderName(r.folder)}…`;
@@ -460,6 +505,8 @@ function makeHandlers(ctx) {
 
     // ---------------- scheduler (songs at set times) ----------------
     schedules: () => ctx.scheduler.list(),
+    // “Ends at” in the editor: how long these songs play, and when they would start → { ok, secs, unknown, starts, songs }
+    schedulePreview: ({ item } = {}) => ctx.scheduler.preview(item || {}),
     // item; force: save it even when it overlaps another (with the overlap warning on: { ok:false, confirm:true, overlap })
     scheduleSave: ({ item, force } = {}) => {
       if (!force && cfg.get('schedOverlapWarn', false)) {
@@ -579,7 +626,11 @@ function makeHandlers(ctx) {
     },
     // ---------------- Settings › Backup (to the NAS) ----------------
     backup: () => ctx.backup.info(),
-    backupSet: (x) => { const r = ctx.backup.set(x || {}); if (r.ok) P.changed(); return r; },
+    backupSet: (x) => {
+      // (a folder given here is checked like backupFolder's: on the NAS only; '' = the usual folder on the first NAS)
+      if (x && x.folder !== undefined && x.folder !== '' && (!allowed(x.folder) || !ST.isRemote(x.folder))) return { ok: false, error: 'Choose a folder on the NAS' };
+      const r = ctx.backup.set(x && x.folder ? { ...x, folder: path.resolve(x.folder) } : x || {}); if (r.ok) P.changed(); return r;
+    },
     backupFolder: ({ path: p }) => {
       if (!allowed(p) || !ST.isRemote(p)) return { ok: false, error: 'Choose a folder on the NAS' };
       ctx.backup.set({ folder: path.resolve(p) }); P.toast(`Backups go to ${folderName(p)} on the NAS`);
@@ -682,7 +733,7 @@ function makeHandlers(ctx) {
       return { ok: true, key: k, urls: SYS.urls(k), msg: 'New remote key saved — old links and QR codes no longer work' };
     },
     qr: async ({ text }) => ({ ok: true, svg: await require('qrcode').toString(String(text || '').slice(0, 400), { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#000000', light: '#ffffff' } }) }),
-    restartPlayer: () => SYS.restartPlayer(() => P.close()),
+    restartPlayer: () => SYS.restartPlayer(closeAll),
     reboot: () => SYS.power('reboot', () => { P.saveNow(); cfg.saveNow(); }),
     shutdown: () => SYS.power('poweroff', () => { P.rememberPosition(); P.saveNow(); cfg.saveNow(); }),
 
@@ -743,6 +794,14 @@ function makeHandlers(ctx) {
         P.ver.queue++; P.ver.settings++; P.changed();
       }
       return { ok: true, defaults: FQ.defaults() };
+    },
+    // Settings › When the queue ends, play on from a default folder (player.js: setFill) — on / folder / order; what is
+    // left out stays as it is. The folder must be one the player may read
+    fillFolder: ({ on, folder, order } = {}) => {
+      if (folder && !allowed(folder)) return { ok: false, error: 'Choose a folder on the Pi, a pendrive or a NAS' };
+      const r = P.setFill({ on, folder, order });
+      if (r.ok) P.toast(r.msg);
+      return r;
     },
 
     // ---------------- 1.3.0: stop at a time, the announcement button, the Play log as a table, the operator lock ----------------

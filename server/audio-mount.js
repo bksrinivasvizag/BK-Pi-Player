@@ -132,8 +132,8 @@ class AudioMount extends EventEmitter {
     // the operator lock: a PIN for Settings and the Scheduler (lock.js; http.js asks it before each request)
     const { OperatorLock } = require('./audio/lock');
     const lock = new OperatorLock({ cfg, ...(ao.lockNow ? { now: ao.lockNow } : {}) });
-    const playlists = new Playlists(dataDir, cfg, (entries) => player.resolveEntries(entries));
-    const backup = new Backup({ cfg, paths: o.paths, dataDir, musicDir, tvDir: o.tvDir, storage, system, player, log, now: ao.backupNow, statusFile: ao.imageStatusFile });
+    const playlists = new Playlists(dataDir, cfg, (entries) => player.resolveEntries(entries), storage);
+    const backup = new Backup({ cfg, paths: o.paths, dataDir, mainDir: o.dataDir, saveAll: o.saveAll, musicDir, tvDir: o.tvDir, storage, system, player, log, now: ao.backupNow, statusFile: ao.imageStatusFile });
     const { PendriveOffer } = require('./pendrive');
     const pendrive = new PendriveOffer({ cfg, library, storage, isMedia: require('./audio/media').isMedia, words: ['song', 'songs'], save: () => player.saveSoon(),
       toast: (m) => player.toast(m), changed: () => player.changed() });
@@ -156,7 +156,7 @@ class AudioMount extends EventEmitter {
 
     const ctx = {
       player, library, playlists, youtube, storage, system, cfg, port: o.port, engine: engineKind, scheduler, backup, tv, bt, pendrive,
-      folderQueue, logs, getKey: o.getKey, setKey: o.setKey, lock, silence,
+      folderQueue, logs, getKey: o.getKey, setKey: o.setKey, lock, silence, dataDir,
     };
     const { handlers, runCommand } = makeHandlers(ctx);
     const allowed = (p) => typeof p === 'string' && path.isAbsolute(p) && storage.allowedRoots(library.folders.map(f => f.path)).some(r => isInside(p, r));
@@ -164,21 +164,42 @@ class AudioMount extends EventEmitter {
     // (Settings › Recording; recording schedules). It refuses the player's card, and the player refuses to move onto the card
     // it records from (cardBusy). Its state is the pages' status.rec.
     const { makeRecorder, recHandlers, REC_LOCKED } = require('./audio/rec-handlers');
+    const outCard = () => player.sinkNow.out || player.findDevice(player.S.outputDeviceId, player.S.outputDeviceName) || 'default';
+    const recClockOk = ao.schedClockOk || (() => tv.clockOk === true);
     const recorder = ao.recorder || makeRecorder({ cfg, dataDir, musicDir, log, toast: (m, e) => player.toast(m, e),
-      outCard: () => player.sinkNow.out || player.findDevice(player.S.outputDeviceId, player.S.outputDeviceName) || 'default',
-      clockOk: ao.schedClockOk || (() => tv.clockOk === true), folderOk: allowed, hist: (l) => logs.sched.write(l), ...(ao.recOpts || {}) });
-    player.cardBusy = (id) => recorder.cardBusy(id);
+      outCard, clockOk: recClockOk, folderOk: allowed, hist: (l) => logs.sched.write(l), ...(ao.recOpts || {}) });
+    // Recorders 1, 2 and 3 (rec-rack.js): three more, each with its own input, folder and times; they record beside the
+    // Recorder, each from its own sound input. Their state is the pages' status.rack.
+    const { RecRack, rackHandlers, RACK_LOCKED } = require('./audio/rec-rack');
+    const rack = ao.rack || new RecRack({ cfg, main: recorder, dataDir, musicDir, log, toast: (m, e) => player.toast(m, e), hist: (l) => logs.sched.write(l),
+      outCard, clockOk: recClockOk, folderOk: allowed, engine: ao.recOpts });
+    rack.on('change', () => player.changed());
+    Object.assign(handlers, rackHandlers(rack));
+    lock.addLocked(RACK_LOCKED);                      // (their settings: locked like the Recorder's)
+    ctx.rack = rack;
+    player.cardBusy = (id) => recorder.cardBusy(id) || rack.cardBusy(id);
     player.recState = () => recorder.recState();
     recorder.on('change', () => player.changed());
     Object.assign(handlers, recHandlers(recorder, ctx));
     lock.addLocked(REC_LOCKED);                       // its settings and recording schedules: locked like Settings / the Scheduler
     ctx.recorder = recorder;
+    // the song playing now as text, for OBS and other programs (now-text.js): /api/now.txt, and a file when a folder is chosen
+    const { NowText, nowHandlers, NOW_LOCKED } = require('./audio/now-text');
+    const nowText = new NowText({ cfg, player, allowed, log, toast: (m, e) => player.toast(m, e) });
+    Object.assign(handlers, nowHandlers(nowText));
+    lock.addLocked(NOW_LOCKED);                       // (its settings: locked like Settings)
+    ctx.nowText = nowText;
+    // a log made ready for paper (log-print.js): /api/logprint.html; the name and the logo at its top
+    const { LogPrint, printHandlers, PRINT_LOCKED } = require('./audio/log-print');
+    const logPrint = new LogPrint({ cfg, logs, dataDir, version: o.version, now: ao.logNow });
+    Object.assign(handlers, printHandlers(logPrint));
+    lock.addLocked(PRINT_LOCKED);                     // (the name and the logo: locked like Settings)
     server = createServer({
-      player, library, storage, system, backup, tv: tracked(tv, regs), bt, handlers, runCommand, getKey: o.getKey, allowed, log, pendrive, lock, logs, recorder,
+      player, library, storage, system, backup, tv: tracked(tv, regs), bt, handlers, runCommand, getKey: o.getKey, allowed, log, pendrive, lock, logs, recorder, rack, nowText, logPrint,
       webDir: o.webDir, phoneDir: o.phoneDir, iconFile: path.join(o.webDir, 'icon.png'),
     });
-    this.parts = { pendrive, ctx, player, library, playlists, youtube, durations, scheduler, backup, bt, handlers, runCommand, server, alsa, cfg, lock, silence, recorder };
-    Object.assign(this, { player, library, playlists, youtube, durations, scheduler, backup, bt, handlers, runCommand, ctx, lock, silence, recorder });
+    this.parts = { pendrive, ctx, player, library, playlists, youtube, durations, scheduler, backup, bt, handlers, runCommand, server, alsa, cfg, lock, silence, recorder, rack, nowText, logPrint };
+    Object.assign(this, { player, library, playlists, youtube, durations, scheduler, backup, bt, handlers, runCommand, ctx, lock, silence, recorder, rack, nowText });
     this.requestHandler = server.server.listeners('request')[0];
 
     // pendrive plugged in / NAS back: folders that were missing come back, waiting YouTube files move
@@ -208,6 +229,7 @@ class AudioMount extends EventEmitter {
     await player.init();
     // the Recorder: a recording a power cut left is finished; its timers (and recording schedules) start
     if (ao.recorderRun !== false) await this.recorder.begin().catch((e) => log(`recorder: ${e.message}`));
+    if (ao.recorderRun !== false) await this.parts.rack.begin().catch((e) => log(`recorders: ${e.message}`));
     if (ao.schedulerRun !== false) scheduler.start();
     if (ao.backupRun !== false) backup.start();
     if (ao.btRun !== false) bt.start().catch((e) => log(`bluetooth: ${e.message}`));
@@ -223,21 +245,34 @@ class AudioMount extends EventEmitter {
     if (!this.built) return;
     this.on_ = false; this.built = false;
     const p = this.parts;
+    // the now-playing text file gets its "nothing plays" words (an OBS text source must not go on showing the last
+    // song): begun at once, beside all the rest, and waited for at the end — 2 seconds at most (now-text.js close())
+    const nowDone = p.nowText ? p.nowText.close() : null;
     for (const t of this.timers) clearInterval(t);
     clearTimeout(p.youtube.moveTimer);
     p.scheduler.stop(); p.backup.stop();
     for (const [t, e, f] of this.regs) { try { t.removeListener(e, f); } catch {} }
     p.library.close();
+    if (p.ctx.waves) p.ctx.waves.close();          // (a song's shape being read: ffmpeg ends with the player)
     await p.bt.stop().catch(() => {});
     await p.server.close();
-    if (p.recorder) await p.recorder.close().catch(() => {});      // (a running recording is stopped and saved)
+    // (Recorders 1–3 and the Recorder: what they record is stopped and saved — at the same time, so that slow endings
+    // do not add up: stopping the service has 15 seconds for everything)
+    await Promise.all([p.rack ? p.rack.close().catch(() => {}) : null, p.recorder ? p.recorder.close().catch(() => {}) : null]);
     await p.player.close();
+    // (the last lines of the Play log and the Schedule log are on their way to their files: they are waited for — 2
+    // seconds at most — or the player would end before them)
+    if (p.ctx.logs) await Promise.all([p.ctx.logs.play, p.ctx.logs.sched].map(l => (l && l.done ? l.done() : null)));
+    if (nowDone) await nowDone.catch(() => {});
     p.durations.save();
     if (p.silence && p.silence.close) await p.silence.close();
     this.parts = null; this.requestHandler = null;
-    for (const k of ['player', 'library', 'playlists', 'youtube', 'durations', 'scheduler', 'backup', 'bt', 'handlers', 'runCommand', 'ctx', 'lock', 'silence', 'recorder']) this[k] = null;
+    for (const k of ['player', 'library', 'playlists', 'youtube', 'durations', 'scheduler', 'backup', 'bt', 'handlers', 'runCommand', 'ctx', 'lock', 'silence', 'recorder', 'rack', 'nowText']) this[k] = null;
     this.emit('change');
   }
+
+  // the remote key was changed: the audio pages' open event streams end too (a page with the old key gets no more news)
+  dropClients() { if (this.parts && this.parts.server) this.parts.server.dropClients(); }
 
   // sound cards for the TV's sound choice: the audio player's list while it runs
   devices() { return this.on_ ? this.player.devList : null; }

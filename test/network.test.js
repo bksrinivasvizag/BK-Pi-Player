@@ -103,7 +103,7 @@ test('automatic (DHCP): once the router has given an address the Pi keeps it by 
   const r = await sys.netSet({ uuid: ETH, method: 'auto' });
   assert.equal(r.ok, true);
   assert.equal(r.goTo, 'http://192.168.20.125:8080/');
-  clearTimeout(sys.autoTimer);
+  clearTimeout(sys.dhcpTimer);
   // the change has not happened yet (still the fixed address): nothing kept
   assert.equal(await sys.autoKeepCheck(), false);
   assert.deepEqual(calls.map(c => c[0]), ['net-set']);

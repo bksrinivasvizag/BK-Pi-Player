@@ -135,6 +135,8 @@ class Bluetooth extends EventEmitter {
     this.scanner = opts.scanner || scanSession;
     this.sysDir = opts.sysDir || '/sys/class/bluetooth';
     this.pollMs = opts.pollMs || 3000;
+    this.lookMs = opts.lookMs || 30000;       // Bluetooth was not there at the start: looked for again this often
+    this.lookedAt = 0;
     this.names = new Map();         // address → name
     this.speakers = [];             // connected speakers the Pi can play to: [{ id, label, mac }]
     this.speakerSig = '[]';
@@ -151,6 +153,7 @@ class Bluetooth extends EventEmitter {
     this.pcmCodec = new Map();      // a connection (BlueALSA path) → the codec it uses
     this.state = { available: null, why: '' };
     this.timer = null; this.polling = false;
+    this.pcmPaths = []; this.pcmFailed = false;     // the last answer of "what is connected", and whether the last look failed
   }
   // after: when the phone is done — resume (the interrupted song) · next (the next song in the queue) · stop
   opts() { return { on: false, receiver: true, name: '', adapter: '', after: 'resume', ...this.cfg.get('bt', {}) }; }
@@ -185,6 +188,7 @@ class Bluetooth extends EventEmitter {
   // ---------- start / stop ----------
   async start() {
     await this.check();
+    this.lookedAt = Date.now();
     if (this.state.available && this.opts().on) await this.powerOn().catch((e) => this.log(`bluetooth: ${e.message}`));
     else if (this.state.available && !this.opts().on) for (const a of this.objs.adapters) if (a.powered) await this.setProp(a.path, AD, 'Powered', 'b', false);
     this.timer = setInterval(() => this.poll().catch(() => {}), this.pollMs);
@@ -238,9 +242,19 @@ class Bluetooth extends EventEmitter {
 
   // ---------- the regular look: the adapter, speakers that can be played to, a phone that plays to the Pi ----------
   async poll() {
-    if (this.polling || !this.state.available || !this.opts().on) return;
+    if (this.polling || !this.opts().on) return;
     this.polling = true;
     try {
+      // not there when the player started (the Pi's Bluetooth was not ready yet after power-on, or a dongle is plugged in
+      // later): looked for again every half minute, not only when Settings › Bluetooth is opened
+      if (!this.state.available) {
+        if (Date.now() - this.lookedAt < this.lookMs) return;
+        this.lookedAt = Date.now();
+        await this.check();
+        if (!this.state.available) return;
+        await this.powerOn().catch((e) => this.log(`bluetooth: ${e.message}`));
+        this.bump();
+      }
       const o = await this.objects();
       // a dongle plugged in or out: the chosen adapter (or the Pi's own meanwhile)
       const a = this.pick(o);
@@ -258,7 +272,12 @@ class Bluetooth extends EventEmitter {
         this.bump();
       }
       const r = await this.run('bluealsa-cli', ['list-pcms'], { timeout: 4000 });
-      const paths = r.code === 0 ? plain(r.out).split('\n').map(s => s.trim()).filter(p => p.startsWith('/org/bluealsa/')) : [];
+      let paths = r.code === 0 ? plain(r.out).split('\n').map(s => s.trim()).filter(p => p.startsWith('/org/bluealsa/')) : [];
+      // one look that failed (the Pi was busy, BlueALSA was just restarting) does not mean every speaker and phone went
+      // away: the last answer stays once; the second failed look in a row counts
+      if (r.code !== 0 && !this.pcmFailed) paths = this.pcmPaths;
+      this.pcmFailed = r.code !== 0;
+      if (r.code === 0) this.pcmPaths = paths;
       // the Pi sends sound to these (speakers, headphones) …
       const spk = [...new Set(paths.filter(p => /\/a2dpsrc\/sink$/.test(p)).map(macOfPath).filter(Boolean))];
       // … and these send sound to the Pi (phones)

@@ -2,12 +2,17 @@
 // rec-inputs.js, rec-schedules.js. Every request answers { ok, msg?, error? } like the others.
 const fsp = require('fs').promises;
 const path = require('path');
-const { Recorder, FORMATS, KBPS, RATE } = require('./recorder');
+const { Recorder, FORMATS, KBPS, RATE, INPUT_ID, SPLITS, SILENCES, MIN_FREE } = require('./recorder');
 const { RecSchedules } = require('./rec-schedules');
 const { cardOf } = require('./rec-inputs');
 
 // the requests the operator lock keeps for the operator: what changes the Recorder's settings and its schedules
 const REC_LOCKED = ['recSettings', 'recSchedSave', 'recSchedDelete', 'recSchedEnable'];
+// the choices of "New file" and "Warn when no sound comes in", with their words (one list for every page)
+const SPLIT_LIST = SPLITS.map(m => ({ value: m, label: !m ? 'One file for the whole recording' : m < 60 ? `Every ${m} minutes` : m === 60 ? 'Every hour, on the hour' : `Every ${m / 60} hours` }));
+const SILENCE_LIST = SILENCES.map(v => ({ value: v, label: !v ? 'Never' : v < 60 ? `After ${v} seconds` : v === 60 ? 'After a minute' : `After ${v / 60} minutes` }));
+// (a choice a page sent: one of the list, as a number)
+const oneOf = (v, list) => v !== null && v !== '' && typeof v !== 'boolean' && list.includes(+v);
 const NO_INPUT = 'A Raspberry Pi has no sound input of its own: connect a USB sound card with a microphone or line input — another card than the one the player plays on';
 
 // o: { cfg (the audio settings), dataDir, musicDir, log, toast(msg, error), outCard: () → the player's sound output (its device
@@ -72,13 +77,19 @@ function recHandlers(rec, ctx = {}) {          // eslint-disable-line no-unused-
       const s = rec.settings(), folder = rec.folder(s);
       const [r, free] = await Promise.all([inputsReply(), rec.freeSpace(folder)]);
       return { ok: true, settings: s, state: rec.state(), ...r, chosenOk: !!s.input && r.inputs.some(d => d.id === s.input), folder, free,
-        perHour: perHour(s), formats: Object.keys(FORMATS), kbpsList: KBPS, last: rec.lastSaved, defaultFolder: path.join(rec.musicDir || rec.dataDir, 'Recordings') };
+        perHour: perHour(s), formats: Object.keys(FORMATS), kbpsList: KBPS, last: rec.lastSaved, defaultFolder: path.join(rec.musicDir || rec.dataDir, 'Recordings'),
+        splitList: SPLIT_LIST, silenceList: SILENCE_LIST, minFree: MIN_FREE };
     },
-    // p: any of { input, inputName, format, kbps, mono, gain, name, folder ('' = the default), askStop, markList }
+    // p: any of { input, inputName, format, kbps, mono, gain, name, folder ('' = the default), askStop, markList,
+    //             split (a new file every … minutes; 0: one file), silence (warn when no sound comes in for … seconds; 0: never) }
     async recSettings(p) {
+      if (p.split !== undefined && !oneOf(p.split, SPLITS)) return { ok: false, error: 'New file: choose one of the list' };
+      if (p.silence !== undefined && !oneOf(p.silence, SILENCES)) return { ok: false, error: 'Warn when no sound comes in: choose one of the list' };
       if (p.input !== undefined && p.input !== '') {
         const { inputs, out } = await rec.inputs();
         const d = inputs.find(x => x.id === p.input);
+        // one of the inputs listed, or a card's input that is not connected now (the one saved): nothing else is an input
+        if (!d && !INPUT_ID.test(String(p.input))) return { ok: false, error: 'Choose a sound input from the list' };
         if (!d && cardOf(p.input) && cardOf(p.input) === out.card) return { ok: false, error: `The player plays on “${out.label || out.card}” — the Recorder records from another sound card` };
         if (d && p.inputName === undefined) p = { ...p, inputName: d.label };
       }
@@ -115,4 +126,4 @@ function recHandlers(rec, ctx = {}) {          // eslint-disable-line no-unused-
   };
 }
 
-module.exports = { makeRecorder, recHandlers, REC_LOCKED, cardOf, wavSecs, perHour };
+module.exports = { makeRecorder, recHandlers, REC_LOCKED, cardOf, wavSecs, perHour, SPLIT_LIST, SILENCE_LIST };

@@ -9,6 +9,7 @@
 //   loop: true / 'file' (a video again and again) · 'playlist' (a YouTube playlist, from the start again) · false
 //   sound: { device: 'alsa/default:CARD=vc4hdmi0' | 'auto' | null (no sound), volume: 0…100, mute }
 //   events: 'exit' (why) — mpv stopped by itself (the owner starts it again) · 'ended' — a YouTube video / live stream stopped
+//           'finished' — the queue's item played to its end · 'failed' (why) — the queue's item stopped with an error
 // YouTube links play through mpv's own YouTube helper with the player's yt-dlp (opts.ytdlPath).
 // MockScreen does the same without a screen (tests, and the pretend player on a PC).
 const { EventEmitter } = require('events');
@@ -26,6 +27,9 @@ const BAD = /error opening\/initializing the selected video_out|failed to|cannot
 // (also the decoders mpv tries and doesn't find: a Pi 5 has no CUDA / Vulkan video decoding — seen with every video)
 const HARMLESS = /\bVT\b|terminal switching|\bTTY\b|pw\.conf|client\.conf|AVHWDeviceContext|libcuda|\bCUDA\b|VK_ERROR|vulkan|hwdec|hardware decod/i;
 const isBad = (line) => BAD.test(line) && !HARMLESS.test(line);
+// not even worth a line in the log: "MESA: error: Opening /dev/dri/renderD128 failed: Permission denied", each time the
+// screen opens — the 3D part of the Pi's graphics, which drawing a picture straight on the HDMI port does not use
+const NOISE = /\/dev\/dri\/renderD\d+/i;
 
 function ipcPath(name = 'tv') {
   const id = `bkp-mpv-${name}-${process.pid}`;
@@ -35,10 +39,12 @@ function ipcPath(name = 'tv') {
 const rotation = (r) => ([90, 180, 270].includes(+r) ? +r : 0);
 const vol = (v) => (Number.isFinite(+v) ? Math.min(100, Math.max(0, Math.round(+v))) : 100);
 const isUrl = (f) => /^https?:\/\//i.test(String(f));
+const isList = (f) => isUrl(f) && /[?&]list=/i.test(String(f));      // a YouTube playlist
 // a picture (the start / default screen, a picture by the date, a chosen one) — or the slideshow's list of pictures
 const IMAGE_RE = /\.(jpe?g|png|webp|bmp|gif|m3u)$/i;
-// mpv's memory cache, ahead and behind each: a file on the Pi (kept whole for the loop) · a YouTube link
-const CACHE = { file: '400MiB', url: '75MiB' };
+// mpv's memory cache, ahead and behind each: a file on the Pi that plays in a loop (kept whole for the loop) ·
+// everything that plays once (a video of the queue, a YouTube link)
+const CACHE = { loop: '400MiB', once: '75MiB' };
 // mpv's short codec names → as people know them
 const CODECS = { h264: 'H.264', hevc: 'HEVC (H.265)', vp9: 'VP9', vp8: 'VP8', av1: 'AV1', mpeg2video: 'MPEG-2', mpeg4: 'MPEG-4', mjpeg: 'JPEG', png: 'PNG', webp: 'WebP', bmp: 'BMP', gif: 'GIF' };
 // fit: the whole picture, black bars where the shape differs · fill: the whole screen, edges cut off · stretch
@@ -62,6 +68,7 @@ class MpvScreen extends EventEmitter {
     this.reqId = 0; this.pending = new Map();
     this.errors = []; this.loadWait = null; this.quitting = false;
     this.ytErr = ''; this.isUrl = false; this.sound = null;
+    this.loads = 0;                               // counts what was opened (an error of the one before is not the new one's)
   }
   running() { return !!(this.proc && this.conn); }
   get lastErr() { return this.errors.slice().reverse().find(isBad) || this.errors.filter(e => !HARMLESS.test(e)).pop() || ''; }
@@ -99,7 +106,7 @@ class MpvScreen extends EventEmitter {
   }
   note(text) {
     for (const l of String(text).split(/\r?\n/)) {
-      const t = l.trim(); if (!t) continue;
+      const t = l.trim(); if (!t || NOISE.test(t)) continue;
       this.log(`[mpv ${this.name}] ${t}`);
       this.errors.push(t.replace(/^\[[^\]]*\]\s*/, ''));
       if (this.errors.length > 12) this.errors.shift();
@@ -196,22 +203,47 @@ class MpvScreen extends EventEmitter {
         const w = this.pending.get(m.request_id); this.pending.delete(m.request_id);
         if (m.error && m.error !== 'success') w.reject(new Error(m.error)); else w.resolve(m.data);
       } else if (m.event === 'file-loaded') {
+        this.ytErr = '';                          // (what was said of a playlist's video before it is not about this one)
         if (this.loadWait) { this.loadWait.resolve(); this.loadWait = null; }
       } else if (m.event === 'end-file' && m.reason === 'error') {
-        if (this.loadWait) {
+        if (this.loadWait && this.isList) this.listFailed(this.loadWait, this.ytErr || m.file_error || 'none of its videos could be played');
+        else if (this.loadWait) {
           this.loadWait.reject(new Error(this.isUrl ? `YouTube: ${this.ytErr || m.file_error || 'the link could not be played'}` : `The picture could not be opened (${m.file_error || 'damaged file?'})`));
           this.loadWait = null;
-        } else if (this.isUrl) this.emit('ended', this.ytErr || m.file_error || 'stopped');
+        } else if (this.isUrl || this.queueFile) this.broke(this.ytErr || m.file_error || 'stopped');
       } else if (m.event === 'property-change' && m.name === 'eof-reached') {
-        if (m.data === true && this.isUrl && !this.loadWait) this.emit('ended', 'the end');
-        // the video player's queue: a video played to its end (the last picture stays: keep-open)
-        else if (m.data === true && this.queueFile && !this.loadWait) this.emit('finished');
+        // the video player's queue: its item played to its end — a video or a link (the last picture stays: keep-open)
+        if (m.data === true && this.queueFile && !this.loadWait) this.emit('finished');
+        else if (m.data === true && this.isUrl && !this.loadWait) this.emit('ended', 'the end');
       } else if (m.event === 'log-message' && ['fatal', 'error', 'warn'].includes(m.level)) {
         // mpv's YouTube helper: yt-dlp's own words ("ERROR: [youtube] …: Video unavailable")
         if (/ytdl/i.test(m.prefix) && /error/i.test(m.level + m.text)) this.ytErr = String(m.text).trim();
         this.note(`[${m.prefix}] ${m.text}`);
       }
     }
+  }
+
+  // a playlist is being opened and its first video does not play (deleted, private): mpv goes on with the next one by
+  // itself, and the first that plays opens the link. It is given up when mpv has nothing more to try (it is idle —
+  // asked a moment later, as in broke)
+  async listFailed(w, why) {
+    await wait(500);
+    if (this.loadWait !== w) return;                                  // one of them opened (or something else was asked for)
+    const idle = await this.get('idle-active');
+    if (idle === false || this.loadWait !== w) return;
+    this.loadWait = null; w.reject(new Error(`YouTube: ${why}`));
+  }
+  // what plays stopped with an error after it had opened (a stream that broke off, a file that went away): 'failed'
+  // for the queue's item, 'ended' for the TV screen's own link. A YouTube playlist goes on by itself with its next
+  // video when one of them does not play: asked a moment later, mpv then says it is not idle — nothing is said
+  // (mpv gives no answer: said as before)
+  async broke(why) {
+    const n = this.loads;
+    await wait(500);
+    if (n !== this.loads || !this.conn || this.loadWait) return;        // (something else was opened meanwhile)
+    const idle = await this.get('idle-active');
+    if (idle === false || n !== this.loads) return;
+    this.emit(this.queueFile ? 'failed' : 'ended', why);
   }
 
   // ---------- pictures and videos ----------
@@ -224,7 +256,7 @@ class MpvScreen extends EventEmitter {
   async show(file, { loop = false, format = '', imageSecs = 0, queue = false, start = 0, speed = 1, paused = false } = {}) {
     if (!this.conn) throw new Error('The screen is not open');
     if (this.loadWait) { this.loadWait.reject(new Error('replaced')); this.loadWait = null; }
-    this.isUrl = isUrl(file); this.ytErr = ''; this.queueFile = !!queue;
+    this.isUrl = isUrl(file); this.isList = isList(file); this.ytErr = ''; this.queueFile = !!queue; this.loads++;
     if (!this.audioOnly) {
       await this.send(['set_property', 'start', queue && start > 0 ? String(Math.round(start * 100) / 100) : 'none']).catch(() => {});
       await this.send(['set_property', 'speed', queue ? speed || 1 : 1]).catch(() => {});
@@ -239,10 +271,10 @@ class MpvScreen extends EventEmitter {
     if (still && this.stillOn) await this.send(['stop']).catch(() => {});
     this.stillOn = false;
     await this.send(['set_property', 'image-display-duration', imageSecs > 0 ? imageSecs : 'inf']).catch(() => {});
-    // the memory cache: a video on the Pi is kept whole (its loop starts again without a break — a 1–2 min video
-    // is only its own size); a YouTube link keeps 75 MB ahead and 75 MB behind (a long video or a live stream
-    // would otherwise fill 800 MB on a 2 GB Pi)
-    const cache = CACHE[this.isUrl ? 'url' : 'file'];
+    // the memory cache: a video on the Pi that plays in a loop is kept whole (its loop starts again without a break —
+    // a 1–2 min video is only its own size); what plays once — a video of the queue, a YouTube link — keeps 75 MB
+    // ahead and 75 MB behind (a long video or a live stream would otherwise fill 800 MB on a 2 GB Pi)
+    const cache = CACHE[loop && !this.isUrl ? 'loop' : 'once'];
     await this.send(['set_property', 'demuxer-max-bytes', cache]).catch(() => {});
     await this.send(['set_property', 'demuxer-max-back-bytes', cache]).catch(() => {});
     await this.send(['set_property', 'loop-file', loop && loop !== 'playlist' ? 'inf' : 'no']).catch(() => {});
@@ -270,13 +302,20 @@ class MpvScreen extends EventEmitter {
       await loaded;
     } finally { clearTimeout(t); }
   }
-  async blank() { this.isUrl = false; this.stillOn = false; this.queueFile = false; if (this.conn) await this.send(['stop']).catch(() => {}); }
+  async blank() { this.isUrl = false; this.stillOn = false; this.queueFile = false; this.loads++; if (this.conn) await this.send(['stop']).catch(() => {}); }
   // ---- the video player's transport (the queue's item on the screen) ----
   async setPause(on) { if (this.conn) await this.send(['set_property', 'pause', !!on]).catch(() => {}); }
   async seekTo(s) { if (this.conn) await this.send(['seek', Math.max(0, +s || 0), 'absolute+exact']).catch(() => {}); }
   async seekBy(s) { if (this.conn) await this.send(['seek', +s || 0, 'relative+exact']).catch(() => {}); }
   async setSpeed(x) { if (this.conn) await this.send(['set_property', 'speed', Math.min(4, Math.max(0.25, +x || 1))]).catch(() => {}); }
-  async setLoop(on) { if (this.conn) await this.send(['set_property', 'loop-file', on ? 'inf' : 'no']).catch(() => {}); }
+  // (the memory cache with it: whole for a loop, as in show)
+  async setLoop(on) {
+    if (!this.conn) return;
+    await this.send(['set_property', 'loop-file', on ? 'inf' : 'no']).catch(() => {});
+    const cache = CACHE[on && !this.isUrl ? 'loop' : 'once'];
+    await this.send(['set_property', 'demuxer-max-bytes', cache]).catch(() => {});
+    await this.send(['set_property', 'demuxer-max-back-bytes', cache]).catch(() => {});
+  }
   // → { pos, dur, paused } of the file now open (null: nothing open)
   async position() {
     if (!this.conn) return null;
@@ -365,10 +404,11 @@ class MockScreen extends EventEmitter {
     if (this.fail) { this.lastErr = this.fail; throw new Error(this.fail); }
     this.open = true; this.port = port; this.look = look; this.shown = null; this.starts++;
   }
-  // tests: ytFail — a YouTube link that does not open (yt-dlp's words)
+  // tests: ytFail — a YouTube link that does not open (yt-dlp's words) · bad — files that do not open (a pattern of their names)
   async show(file, { loop = false, format = '', imageSecs = 0, queue = false, start = 0, speed = 1, paused = false } = {}) {
     if (!this.open) throw new Error('The screen is not open');
     if (isUrl(file) && this.ytFail) throw new Error(`YouTube: ${this.ytFail}`);
+    if (this.bad && this.bad.test(file)) throw new Error('The picture could not be opened (unrecognized file format)');
     this.shows = (this.shows || 0) + 1;
     this.shown = file; this.loop = loop === 'playlist' || loop === 'gapless' ? loop : !!loop; this.format = format; this.imageSecs = imageSecs;
     this.queueFile = !!queue; this.pos = queue ? start || 0 : 0; this.dur = queue ? this.fakeDur || 60 : 0; this.speed = queue ? speed : 1; this.paused = !!(queue && paused);
@@ -388,6 +428,8 @@ class MockScreen extends EventEmitter {
   }
   // tests: the video played to its end
   finish() { this.emit('finished'); }
+  // tests: the queue's item stopped with an error after it had opened
+  broke(why = 'loading failed') { this.emit('failed', why); }
   async next() { this.nexts++; }
   async prev() { this.prevs = (this.prevs || 0) + 1; }
   async title() { return this.shown && isUrl(this.shown) ? 'A YouTube video' : ''; }

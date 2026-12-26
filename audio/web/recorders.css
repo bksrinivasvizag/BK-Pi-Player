@@ -1,0 +1,76 @@
+/* Recorders 1, 2 and 3 (recorders.js): “REC 1 2 3” in the top bar, the window with a row for each, one recorder's settings.
+   The numbers: red = it records, orange = something is wrong. */
+.rack-btn { display: inline-flex; align-items: center; gap: 3px; height: 28px; padding: 0 7px; border-radius: 999px; color: var(--muted); cursor: pointer; white-space: nowrap; flex: none; font: 600 calc(11px * var(--fs)) var(--mono, ui-monospace, Consolas, monospace); }
+.rack-btn[hidden] { display: none; }
+.rack-btn:hover { background: var(--hover); color: var(--text); }
+.rack-btn span { margin-right: 2px; letter-spacing: .04em; }
+.rack-btn b { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--border); font-weight: 600; }
+.rack-btn b[hidden] { display: none; }
+.rack-btn b.on { background: #d32f2f; color: #fff; box-shadow: none; }
+.rack-btn b.bad { background: #f5a623; color: #201500; box-shadow: none; }
+/* hidden in Show / hide › Top bar: it still shows while one records or something is wrong */
+#app.hide-rackBtn #rackBtn:not(.any) { display: none !important; }
+/* a phone, a very narrow window: REC 1 2 3 only while one records or something is wrong, and without the word
+   (Settings › Recording › “Open them” opens the window at any time) */
+:where(#app.vw520) .rack-btn:not(.any), :where(#app.vw520) .rack-btn > span { display: none; }
+
+.dlg-body button.rack-more:not(.icon-btn) { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; background: none; color: var(--muted); padding: 4px 2px; }
+.dlg-body button.rack-more:hover { color: var(--text); }
+.dlg-body button.rack-more svg { width: 15px; height: 15px; }
+.rack-more[hidden] { display: none !important; }
+.rack-dialog { width: min(600px, 96vw); }
+#rackListView[hidden], #rackEditView[hidden] { display: none; }
+.rack-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 4px 10px; padding: 12px 2px; border-bottom: 1px solid var(--border); }
+.rack-row:last-child { border-bottom: none; }
+.rack-no { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 6px; background: var(--chip); font-weight: 700; }
+.rack-row.on .rack-no { background: #d32f2f; color: #fff; }
+.rack-row .t { min-width: 0; }
+.rack-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rack-state, .rack-fmt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rack-state.bad { color: #ffb04d; white-space: normal; }
+.theme-serene .rack-state.bad { color: #9a5b00; }
+.rack-clock { font: 600 calc(15px * var(--fs)) var(--mono, ui-monospace, Consolas, monospace); color: var(--muted); }
+.rack-row.on .rack-clock { color: var(--text); }
+.dlg-body .rack-row button[data-act="rec"] { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 92px; }
+.rack-row button svg { width: 14px; height: 14px; }
+.dlg-body .rack-row button.rack-go { background: #d32f2f !important; color: #fff !important; font-weight: 600; }
+.dlg-body .rack-row button[disabled] { opacity: .5; cursor: default; }
+.rack-lv { grid-column: 2 / -1; height: 5px; flex: none; }
+/* its last recordings, under the row */
+.rack-files { grid-column: 2 / -1; display: grid; gap: 4px; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--input); }
+.rack-files > .sub { overflow-wrap: anywhere; }
+.rack-file { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.rack-file .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rack-file .sub { flex: none; }
+.dlg-body .rack-file button:not(.icon-btn) { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; flex: none; }
+/* a phone: the time and the buttons go under the name */
+:where(#app.vw520) .rack-row { grid-template-columns: 26px minmax(0, 1fr) auto auto; }
+:where(#app.vw520) .rack-row .t { grid-column: 2 / -1; }
+:where(#app.vw520) .rack-clock { grid-column: 1 / 3; }
+
+/* one recorder's settings */
+.rk-level { display: flex; align-items: center; gap: 10px; margin: 2px 0 10px; }
+.rk-level .rec-bar { flex: 1; }
+.rk-level .sub { flex: none; max-width: 60%; }
+.rk-level .sub.bad { color: #ffb04d; }
+.theme-serene .rk-level .sub.bad { color: #9a5b00; }
+#rackEditView .rec-vol { margin-bottom: 6px; }
+.rk-f { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+.rk-f select { flex: none; padding: 6px 8px; }
+#rkKbpsRow[hidden], #rkDateRow[hidden], #rkWhen[hidden], #rkSourceNote[hidden] { display: none; }
+#rkName { flex: 1; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); outline: none; }
+#rkSource { flex: 1; min-width: 0; }
+.rk-times { display: grid; gap: 6px; margin-bottom: 8px; }
+.rk-time { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.rk-time label { display: inline-flex; align-items: center; gap: 6px; }
+.rk-time input, #rkDate { padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); }
+.rk-time .sub { flex: 1; min-width: 0; }
+.dlg-body #rkAdd { display: inline-flex; align-items: center; gap: 6px; }
+#rkAdd svg { width: 14px; height: 14px; }
+.rk-days { margin-top: 10px; }
+#rkWhen .set-note { margin: 8px 0; }
+#rkDays[hidden] { display: none; }
+.rk-warn { margin-top: 14px; }
+#rkFolder { overflow-wrap: anywhere; }
+/* Settings › Recording: Recorder 2 and Recorder 3 on or off */
+#rackUseBox[hidden] { display: none; }

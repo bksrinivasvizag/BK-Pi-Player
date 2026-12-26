@@ -101,7 +101,8 @@ class FolderQueue {
       const k = this.key(folder, o);
       let rot = this.getRot(k);
       const r = await this.read(folder, o, rot);
-      if (!r.files) return { ok: false, error: `The folder “${path.basename(folder)}” can’t be read now` };
+      // (away: a NAS or a pendrive that is not there for a moment — the player tries it again, see timing.js)
+      if (!r.files) return { ok: false, away: true, error: `The folder “${path.basename(folder)}” can’t be read now` };
       if (!r.files.length) return { ok: false, error: `No songs in the folder “${path.basename(folder)}”` };
       if (!r.pool.length) return { ok: false, error: `No song in “${path.basename(folder)}” is ${o.min} min or shorter` };
       const pool = r.pool, inPool = new Set(pool);
@@ -129,7 +130,10 @@ class FolderQueue {
           const usedSecs = picks.reduce((t, f) => t + (r.len[f] || 0), 0);
           const more = lim.secs ? { secs: lim.secs - usedSecs, len: r.len } : { k: lim.k - picks.length };
           if ((more.secs || more.k) > 0) {
-            const rest = pickRotation(pool, { ...rot, played: [...rot.played, ...picks] }, more, o.order, this.rand)
+            // (“skip” when all have played: only songs not played yet, never into a new round)
+            const rest = (o.done === 'skip'
+              ? pickRotation(unplayed.filter(f => !picks.includes(f)), { played: [], last: rot.last }, more, o.order, this.rand)
+              : pickRotation(pool, { ...rot, played: [...rot.played, ...picks] }, more, o.order, this.rand))
               .filter(f => !picks.includes(f) && (!more.secs || r.len[f] <= more.secs));
             // (time: the rest must still fit together)
             let left = more.secs || Infinity;

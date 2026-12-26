@@ -186,6 +186,10 @@ class RecSchedules extends EventEmitter {
       if (this.waitLogged) { this.waitLogged = false; this.log('recording schedules: the clock is right — scheduled recordings start at their times'); }
       if (!this.schedOn()) return;
       const o = list[0], name = o.it.name || 'Scheduled recording', run = this.runs()[o.key] || {};
+      // the recording before it ends at this very time (one schedule right after another, or its "Stop at…"), or is being
+      // saved just now: this one waits a moment and starts when that file is closed — it is not "already running"
+      const j = this.rec.job, end = !j ? 0 : this.rec.stopTime ? this.rec.stopTime(j) : (j.sched && j.sched.endAt) || 0;
+      if (j && (j.stopping || (end && now >= end))) return;
       if (this.rec.active()) {                              // a recording is running: it goes on, with a marker here
         this.runSet(o.key, { done: true });
         this.rec.mark(`Schedule: ${name}`);

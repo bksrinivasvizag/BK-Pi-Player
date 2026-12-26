@@ -16,7 +16,8 @@ const SUM = crypto.createHash('sha256').update(BYTES).digest('hex');
 const T = { firstMs: 3600000, dayMs: 86400000, busyMs: 1800000, bootMs: 1200000, nowMs: 5000, retryMs: [300000, 900000, 3600000] };
 
 // → { sys, calls (what the helper was asked), data (the settings), fetched (the addresses) }
-function rig({ latest = 'v1.2.0', version = '1.1.2', cfgData = {}, down = false, helperCode = 0, sums = `${SUM}  ${NAME}\n`, busy = false } = {}) {
+// uptime: seconds since the Pi was switched on (60: it has just booted)
+function rig({ latest = 'v1.2.0', version = '1.1.2', cfgData = {}, down = false, helperCode = 0, sums = `${SUM}  ${NAME}\n`, busy = false, uptime = 60, noSums = false } = {}) {
   const calls = [], fetched = [], dir = helpers.tmpDir(), data = { ...cfgData };
   const cfg = { get: (k, d) => (data[k] === undefined ? d : data[k]), set: (p) => Object.assign(data, p), saveNow: () => { data.__saved = (data.__saved || 0) + 1; } };
   const fetch = async (url) => {
@@ -24,23 +25,25 @@ function rig({ latest = 'v1.2.0', version = '1.1.2', cfgData = {}, down = false,
     if (down) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } });
     const ok = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => String(body), arrayBuffer: async () => BYTES });
     if (/releases\/latest$/.test(url)) return ok({ tag_name: latest, body: 'notes', assets: [
-      { name: NAME, browser_download_url: 'https://dl/asset' }, { name: 'SHA256SUMS', browser_download_url: 'https://dl/sums' }] });
+      { name: NAME, browser_download_url: 'https://dl/asset' }, ...(noSums ? [] : [{ name: 'SHA256SUMS', browser_download_url: 'https://dl/sums' }])] });
     if (url === 'https://dl/sums') return ok(sums);
     if (url === 'https://dl/asset') return { ok: true, status: 200, arrayBuffer: async () => BYTES };
     return { ok: false, status: 404 };
   };
-  const sys = new System({ cfg, dataDir: dir, version, port: 8080, linux: true, fetch, log: () => {}, timedatectl: async () => '',
+  const sys = new System({ cfg, dataDir: dir, version, port: 8080, linux: true, fetch, log: () => {}, timedatectl: async () => '', uptime: () => uptime,
     run: async (args) => { calls.push(args); return { code: helperCode, err: helperCode ? 'bk-helper: no space left' : '', out: '' }; } });
   sys.busy = () => busy;
   return { sys, calls, data, fetched, dir };
 }
 
-test('automatic update: a newer release is downloaded, checked and handed to the helper; the result is kept for Settings', async () => {
-  const { sys, calls, data, fetched } = rig();
+test('automatic update: the helper is told the version of a newer release (it fetches and checks the release itself); the result is kept for Settings', async () => {
+  const { sys, calls, data, fetched, dir } = rig();
   assert.equal(sys.autoStart(T), true);
   await sys.autoTick();
   assert.equal(calls.length, 1);
-  assert.deepEqual([calls[0][0], path.basename(calls[0][1]), calls[0][2]], ['update', NAME, '1.2.0']);
+  assert.deepEqual(calls[0], ['update', '1.2.0'], 'only the version: no file made by the player is handed to root');
+  assert.ok(!fetched.some(u => /dl\/asset/.test(u)), 'the player does not download the release itself');
+  assert.equal(fs.existsSync(path.join(dir, 'updates')), false, 'and keeps no download folder');
   assert.deepEqual([data.updateAutoLast.ok, data.updateAutoLast.from, data.updateAutoLast.to], [true, '1.1.2', '1.2.0']);
   assert.ok(data.__saved >= 1, 'written to the card before the player restarts');
   assert.ok(fetched[0].endsWith('/BK-Pi-Player-Releases/releases/latest'), 'the public releases, as the button does');
@@ -90,6 +93,19 @@ test('automatic update: the first look after boot installs even while something 
   slow.sys.autoStop();
 });
 
+test('automatic update: a player that was only restarted (the Pi has been on for days) waits for a quiet moment at its first look too', async () => {
+  const r = rig({ busy: true, uptime: 5 * 86400 });
+  r.sys.autoStart(T);
+  const t0 = Date.now();
+  await r.sys.autoTick();
+  assert.equal(r.calls.length, 0, 'something is playing: "Restart player" is not the Pi being switched on');
+  assert.ok(Math.abs(r.sys.autoAt - (t0 + T.busyMs)) < 5000, 'again in half an hour');
+  r.sys.busy = () => false;
+  await r.sys.autoTick();
+  assert.equal(r.calls.length, 1, 'quiet: installed');
+  r.sys.autoStop();
+});
+
 test('automatic update: no internet → a plain reason and tries again after 5, 15 and 60 minutes, then tomorrow; it recovers by itself', async () => {
   const r = rig({ down: true });
   r.sys.autoStart(T);
@@ -116,12 +132,18 @@ test('automatic update: a failed install is kept, shown and tried again; a relea
   assert.equal(bad.sys.autoTries, 1);
   bad.sys.autoStop();
 
-  const wrong = rig({ sums: `${'0'.repeat(64)}  ${NAME}\n` });
+  // (the checksum itself is compared by the helper, which fetches the release: deploy.test.js)
+  const wrong = rig({ noSums: true });
   wrong.sys.autoStart(T);
   await wrong.sys.autoTick();
-  assert.equal(wrong.calls.length, 0, 'a damaged download never reaches the helper');
-  assert.match(wrong.sys.autoError, /checksum/);
+  assert.equal(wrong.calls.length, 0, 'a release without a checksum list never reaches the helper');
+  assert.match(wrong.sys.autoError, /SHA256SUMS/);
   wrong.sys.autoStop();
+
+  // what the helper says is shown without its name in front, also after a line of another program
+  const said = rig();
+  said.sys.runHelper = async () => ({ code: 1, err: 'curl: (6) could not resolve host\nbk-helper: the download was damaged (checksum mismatch) — not installed\n', out: '' });
+  await assert.rejects(said.sys.installUpdate(), (e) => e.message === 'the download was damaged (checksum mismatch) — not installed');
 });
 
 test('automatic update: a version it installed that is still not the one running is not installed again (no restart every few minutes)', async () => {

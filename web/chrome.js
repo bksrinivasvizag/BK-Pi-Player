@@ -32,7 +32,34 @@
     opt = opt || {}; opt.cache = 'no-store'; opt.headers = Object.assign({ 'X-Key': KEY }, opt.headers || {});
     return fetch(path, opt).then(function (r) { return r.json(); });
   }
-  function post(name, body) { return api('/api/q/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); }
+  // The operator lock (the audio player's: Settings › Operator lock): while it is on, the Pi refuses what changes Settings
+  // with 403 { locked: true } until the PIN was typed. The page's unlock token goes with every request (header x-bk-unlock;
+  // kept for this tab under the audio page's name). A locked answer: the PIN is asked, and the request is sent once more.
+  var UNLOCK_SS = 'bkap-pi-unlock';
+  function unlockToken() { try { return sessionStorage.getItem(UNLOCK_SS) || ''; } catch (e) { return ''; } }
+  function post(name, body, pinned) {
+    var h = { 'Content-Type': 'application/json', 'X-Key': KEY }, t = unlockToken();
+    if (t) h['x-bk-unlock'] = t;
+    return fetch('/api/q/' + name, { method: 'POST', cache: 'no-store', headers: h, body: JSON.stringify(body || {}) }).then(function (res) {
+      return res.json().then(function (r) {
+        if (res.status !== 403 || !r || !r.locked || pinned) return r;
+        return opPin().then(function (ok) { return ok ? post(name, body, true) : r; });
+      });
+    });
+  }
+  // → true: the right PIN was typed. The audio page has its own PIN window (its padlock follows it); without it, a small one here.
+  function opPin() {
+    if (typeof window.askPin === 'function') return Promise.resolve(window.askPin('change')).then(function (ok) { return !!ok && !!unlockToken(); }, function () { return false; });
+    return pinBox('Operator lock', 'Changing this is locked. Type the PIN to go on.', 'Unlock').then(function (pin) {
+      if (pin === null) return false;
+      return post('lockUnlock', { pin: pin }, true).then(function (r) {
+        if (r && r.ok && r.token) { try { sessionStorage.setItem(UNLOCK_SS, r.token); } catch (e) {} return true; }
+        if (r && r.ok) return true;                    // (the lock was turned off meanwhile)
+        dialog('Operator lock', (r && r.error) || 'Wrong PIN', '', [['cancel', 'OK', 1]], 'cancel');
+        return false;
+      }, function () { return false; });
+    });
+  }
 
   // "something is on the TV" (the same rules as the app's own page)
   function busy(tv) {
@@ -367,7 +394,7 @@
       var f = document.getElementById('bkcYtVFolder'); if (f) f.textContent = r.folder || '';
       var s = document.getElementById('bkcYtVQuality'); if (s && r.quality) s.value = r.quality;
       var vs = document.getElementById('bkcYtVStream'); if (vs && r.stream) vs.value = String(r.stream);
-      var off = document.getElementById('bkcYtVOff'); if (off) off.hidden = !!(st && st.features && st.features.video);
+      var off = document.getElementById('bkcYtVOff'); if (off) off.hidden = !(st && st.features && !st.features.video);      // (not known yet: not said)
     }, function () {});
   }
 

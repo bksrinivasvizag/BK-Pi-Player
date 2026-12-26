@@ -17,7 +17,7 @@ const LOCKED = [
   // the Scheduler (and Coming up: skip / undo a scheduled time)
   'scheduleSave', 'scheduleDelete', 'scheduleEnable', 'schedulerOn', 'scheduleRunNow', 'soonSkip',
   // Settings › Playback, Folders in the queue, Sound output, the announcement button's settings
-  'longCut', 'folderDefaults', 'setDevice', 'announceSet', 'playlistFolder', 'ytFolder', 'ytNas', 'ytAuto', 'settingsOrderSet',
+  'longCut', 'folderDefaults', 'fillFolder', 'setDevice', 'announceSet', 'playlistFolder', 'ytFolder', 'ytNas', 'ytAuto', 'settingsOrderSet',
   // Settings › Storage (NAS), Backup, TV screen, Bluetooth, Network, Wi-Fi, This Pi
   'nasAdd', 'nasRemove',
   'backupSet', 'backupFolder', 'backupNow', 'backupRestore', 'backupImport', 'imageStart', 'imageStop',

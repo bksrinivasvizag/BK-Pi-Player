@@ -70,6 +70,7 @@ const ICONS = {
   video: '<rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5 21.5 7v10l-6-3.5z"/>',
   yt: '<rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9v6l5.2-3z" fill="currentColor" stroke="none"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/>',
+  print: '<path d="M7 9V4h10v5"/><rect x="3.5" y="9" width="17" height="8" rx="2"/><path d="M7 14h10v6H7z"/>',
   clearEnd: '<path d="M3 6h13M3 11h10M3 16h6"/><path d="M14.5 14.5l6 6M20.5 14.5l-6 6"/>',
   removePlayed: '<path d="M3 6h13M3 11h13M3 16h8"/><path d="M14.5 17.5h6.5"/>',
   back10: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9"/><text x="13" y="15.6" text-anchor="middle" font-size="7.5" font-weight="700" font-family="Arial, sans-serif" fill="currentColor" stroke="none">10</text>',
@@ -346,6 +347,8 @@ const safeFile = (s) => String(s || 'Queue').replace(/[\\/:*?"<>|]+/g, '_').trim
 const PREF_LS = 'bkap-pi-page-v1';
 // (Show / hide: these are hidden until they are switched on; everything else is shown until it is hidden)
 const SHOW_OFF = new Set(['resDur']);
+// (the waveform on the time bar: the Pi reads each song for it; the level meters: its sound engine measures — meters.js)
+SHOW_OFF.add('wave').add('lvl');
 const S = {
   theme: 'midnight', textSize: 1, uiZoom: 'auto', show: {},
   layout: { leftPct: 38, leftPctStacked: 45, foldersPct: 45 },
@@ -355,6 +358,8 @@ const S = {
   uploadDir: '',           // the folder on the Pi songs were last uploaded to
   remoteNet: '',           // Settings › Phone…: the address picked for the QR code
 };
+// views: which panels and buttons are shown, by name (Settings › Show / hide › View) — kept here with Show / hide
+var views = { cur: 'Standard', list: [] };           // list: { name, show, panels: { left, folders, results, tl } } (the first is “Standard”)
 (function loadPrefs() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem(PREF_LS) || 'null'); } catch {}
@@ -368,10 +373,14 @@ const S = {
   if (['all', 'songs', 'videos'].includes(p.mediaFilter)) S.mediaFilter = p.mediaFilter;
   if (typeof p.uploadDir === 'string') S.uploadDir = p.uploadDir;
   if (typeof p.remoteNet === 'string') S.remoteNet = p.remoteNet;
+  if (p.views && Array.isArray(p.views.list) && p.views.list.length) {
+    views.list = p.views.list.filter(v => v && v.name).map(v => ({ name: String(v.name), show: { ...(v.show || {}) }, panels: { ...(v.panels || {}) } }));
+    views.cur = views.list.some(v => v.name === p.views.cur) ? p.views.cur : (views.list[0] || {}).name || 'Standard';
+  }
 })();
 function saveNow() {
   try {
-    localStorage.setItem(PREF_LS, JSON.stringify({ theme: S.theme, textSize: S.textSize, uiZoom: S.uiZoom, show: S.show, layout: S.layout,
+    localStorage.setItem(PREF_LS, JSON.stringify({ theme: S.theme, textSize: S.textSize, uiZoom: S.uiZoom, show: S.show, layout: S.layout, views: viewsNow(),
       expanded: [...S.expanded], mediaFilter: S.mediaFilter, uploadDir: S.uploadDir, remoteNet: S.remoteNet }));
   } catch {}
 }
@@ -422,6 +431,11 @@ function hmShow(hm) {
   if (!is12() || !/^\d\d:\d\d$/.test(hm || '')) return hm || '';
   const [h, m] = hm.split(':').map(Number);
   return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+// 'HH:MM:SS' the same way (when the songs of a schedule start that is set to END at a time)
+function hmsShow(t) {
+  const m = /^(\d\d:\d\d):(\d\d)$/.exec(t || ''); if (!m) return hmShow(t);
+  return is12() ? hmShow(m[1]).replace(' ', `:${m[2]} `) : t;
 }
 function dayWord(ms) {             // today · tomorrow · Thu 12 Dec
   const a = clockParts(ms), b = clockParts(srvNow());
@@ -481,6 +495,7 @@ function applyTheme(t) {
   document.documentElement.style.background = document.body.style.background = THEME_BG[t];
   const meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = THEME_BG[t];
   renderQueue();   // studio shows numbers differently
+  if (typeof metersSync === 'function') metersSync();   // (the waveform is drawn in the theme's colours)
   showNowPlaying();
   save();
 }
@@ -757,6 +772,7 @@ function toggleFav(t) {
 }
 const favItem = (t) => ({ label: isFav(t) ? 'Remove from favourites' : 'Add to favourites', icon: isFav(t) ? 'heartFill' : 'heart', action: () => toggleFav(t) });
 function addFavs(list) {
+  if (!list.length) { toast('A folder can’t be a favourite'); return; }      // (only folders were chosen: they are not songs)
   const paths = list.map(t => t.path).filter(p => !favSet.has(p));
   if (!paths.length) { toast('They are already favourites'); return; }
   q('favMany', { paths }, { okMsg: `Added ${songs(paths.length)} to favourites` });
@@ -1071,7 +1087,8 @@ function curIndex() {
   return Number.isInteger(ST.index) && ST.index >= 0 && ST.index < Q.length ? ST.index : -1;
 }
 const queueIndexOfPath = (p) => Q.findIndex(t => t.path === p);
-function addToQueue(tracks, at) {
+// (onRow: dropped beside a row of the queue — right under one with a set time they play after it)
+function addToQueue(tracks, at, onRow = false) {
   if (!tracks.length) return;
   const paths = tracks.map(t => t.path);
   // songs already in the queue are not added twice (the Pi says so too): select the one that is there
@@ -1080,7 +1097,7 @@ function addToQueue(tracks, at) {
     showInQueue(queueIndexOfPath(paths[0]));
     return;
   }
-  q('add', at === undefined ? { paths, how: 'add' } : { paths, how: 'add', at },
+  q('add', at === undefined ? { paths, how: 'add' } : { paths, how: 'add', at, ...(onRow ? { onRow: true } : {}) },
     { okMsg: tracks.length === 1 ? `Added “${tracks[0].name}”` : `Added ${tracks.length} songs to the queue` });
 }
 function playNow(t) { q('add', { paths: [t.path], how: 'play' }); }   // right after the playing song, and play it
@@ -1153,7 +1170,8 @@ function qNumText(i, studio) { const n = qNums[i] ?? i + 1; return n === '' ? ''
 // what the second line of a row says: folder, or for YouTube the channel, saving %, problems
 const ytState = new Map();   // video id -> { saving: pct } | { error: text }
 function queueSub(t) {
-  if (t.sched) return `${icon('clock')} Scheduled ${esc(t.sched.time)}${t.sched.name ? ' · ' + esc(t.sched.name) : ''}${t.sched.pre > 0 ? ` · ${icon('fade')} the music fades out ${t.sched.pre} s before` : ''} · leaves the queue when done`;
+  if (t.fill) return `${icon('folder')} Default folder — the queue has ended`;      // (Settings › Playback › default folder: its song leaves the queue when it has played)
+  if (t.sched) return `${icon('clock')} Scheduled ${t.sched.finish ? 'to end at ' : ''}${esc(t.sched.time)}${t.sched.name ? ' · ' + esc(t.sched.name) : ''}${t.sched.pre > 0 ? ` · ${icon('fade')} the music fades out ${t.sched.pre} s before` : ''} · leaves the queue when done`;
   if (!isYt(t)) return esc(t.sub);
   const st = ytState.get(ytIdOf(t.path));
   if (st && st.saving !== undefined) return `YouTube · saving ${st.saving}%`;
@@ -1165,7 +1183,7 @@ function queueSub(t) {
 // B: the time each entry should start (the Pi works it out); a set time in yellow
 function tlRowTime(t) {
   if (!isShown('tlQueue')) return '';
-  if (t.at && t.at.ms) return `<span class="qtime set" title="Set to play at ${esc(atLabel(t.at.ms))}${t.start && t.start - t.at.ms > 60000 ? ` — about ${esc(clockFmt(t.start))}, right after the schedule playing then` : ''}">${esc(clockFmt(t.at.ms))}</span>`;
+  if (t.at && t.at.ms) return `<span class="qtime set" title="${t.endAt ? `Set to end at ${esc(atLabel(t.endAt.ms))} — it starts at ${esc(hmsShow(t.endAt.hms))}` : `Set to play at ${esc(atLabel(t.at.ms))}`}${t.start && t.start - t.at.ms > 60000 ? ` — about ${esc(clockFmt(t.start))}, right after the schedule playing then` : ''}">${esc(clockFmt(t.at.ms))}</span>`;
   return t.start ? `<span class="qtime" title="Starts about ${esc(clockFmt(t.start))}">${esc(clockFmt(t.start))}</span>` : '<span class="qtime"></span>';
 }
 function tlRowCut(t) {
@@ -1242,11 +1260,13 @@ function renderQueueRows() {
     to = Math.min(n, Math.ceil((top + view) / qRowH) + VIRT_EXTRA);
     html += `<div class="qv-pad" style="height:${from * qRowH}px"></div>`;
   }
+  // an entry with a set time that songs were put behind has a strip above it: the silence before it
   // a song that waits after it has a strip under it (a folder's: after its songs); a long, drawn-in-part queue has none
   const strips = !queueIsVirtual(), w = ST.wait, lost = !!(strips && w && w.until > srvNow() - 600 && w.forId && !Q.some(x => x.id === w.forId));
   for (let i = from; i < to; i++) {
     const x = Q[i], nx = Q[i + 1];
     if (lost && i === cur) html += waitStripHtml({ id: w.forId, name: '' }, -1);      // (the song that waits was removed after playing)
+    if (strips) html += holdStripHtml(x);
     html += queueRowHtml(x, i, studio, cur);
     if (!strips) continue;
     if (isFolderEntry(x) && nx && nx.ffEntry === x.id) continue;                       // (a folder's strip: after its songs)
@@ -1321,16 +1341,26 @@ qList.addEventListener('dragstart', (e) => {
   e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'queue');
 });
 function clearDropMarks() { qList.querySelectorAll('.drop-before,.drop-after,.dragging').forEach(r => r.classList.remove('drop-before', 'drop-after', 'dragging')); }
-function dropIndex(e) {
-  const row = e.target.closest?.('.q');
-  if (!row) return Q.length;
+// the row a drop lands beside; a “Wait …” strip counts as the lower half of the row above it (not as the end of the queue)
+function dropRow(e) {
+  const strip = e.target.closest?.('.qwait');
+  if (strip) {
+    let row = strip.previousElementSibling;
+    while (row && !row.classList.contains('q')) row = row.previousElementSibling;
+    if (row) return { row, after: true };
+    row = strip.nextElementSibling;               // (the silence before the first row of the queue: above that row)
+    while (row && !row.classList.contains('q')) row = row.nextElementSibling;
+    return row ? { row, after: false } : null;
+  }
+  const row = e.target.closest?.('.q'); if (!row) return null;
   const r = row.getBoundingClientRect();
-  return +row.dataset.i + (e.clientY > r.top + r.height / 2 ? 1 : 0);
+  return { row, after: e.clientY > r.top + r.height / 2 };
 }
+function dropIndex(e) { const d = dropRow(e); return d ? +d.row.dataset.i + (d.after ? 1 : 0) : Q.length; }
 function markDrop(e) {
   qList.querySelectorAll('.drop-before,.drop-after').forEach(r => r.classList.remove('drop-before', 'drop-after'));
-  const row = e.target.closest?.('.q');
-  if (row) { const r = row.getBoundingClientRect(); row.classList.add(e.clientY > r.top + r.height / 2 ? 'drop-after' : 'drop-before'); }
+  const d = dropRow(e);
+  if (d) d.row.classList.add(d.after ? 'drop-after' : 'drop-before');
 }
 qList.addEventListener('dragover', (e) => {
   if (!drag) return;
@@ -1341,8 +1371,8 @@ qList.addEventListener('drop', (e) => {
   if (!drag) return;
   e.preventDefault(); e.stopPropagation();
   const to = dropIndex(e), d = drag;
-  if (d.type === 'results') addToQueue(d.tracks, to);
-  else if (d.type === 'folder') dropFolder(e, d, to);
+  if (d.type === 'results') addToQueue(d.tracks, to, !!dropRow(e));
+  else if (d.type === 'folder') dropFolder(e, d, to, !!dropRow(e));
   else moveEntries(d.items, to);
   clearDropMarks(); drag = null;
 });
@@ -1503,9 +1533,9 @@ async function loadFolderDefaults() {
   foFormSet($('#foDefForm'), foOf({}));
 }
 // a library folder (or a folder picked on the Pi) as one entry of the queue; at: its place (the end without it)
-async function addFolderEntry(folder, at) {
+async function addFolderEntry(folder, at, onRow = false) {
   if (!folder) return;
-  const r = await q('folderAdd', { path: folder, as: 'folder', ...(at === undefined ? {} : { at }) }, { okMsg: `Added the folder “${folderName(folder)}” — some of its songs play in turn` });
+  const r = await q('folderAdd', { path: folder, as: 'folder', ...(at === undefined ? {} : { at }), ...(onRow ? { onRow: true } : {}) }, { okMsg: `Added the folder “${folderName(folder)}” — some of its songs play in turn` });
   if (r.ok !== false) loadQueue();
 }
 // a folder of the library, dragged to the queue: as a folder (some songs in turn) or all its songs — asked on the drop
@@ -1519,12 +1549,12 @@ $('#folderList').addEventListener('dragstart', (e) => {
   drag = { type: 'folder', full, name: key ? key.split('/').pop() : f.name, list, n, root: f.root, key };
   e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', 'folder');
 });
-function dropFolder(e, d, to) {
+function dropFolder(e, d, to, onRow = false) {
   showMenu(e, [
     { label: `“${d.name}”`, icon: 'folder', disabled: true },
     '-',
-    { label: 'Add as a folder — plays some songs in turn', icon: 'folderOpen', hl: true, action: () => addFolderEntry(d.full, to) },
-    { label: `Add all ${d.n} song${d.n === 1 ? '' : 's'}`, icon: 'plus', disabled: !d.n, action: () => (d.list.length ? addToQueue(d.list, to) : q('addFolder', { root: d.root, key: d.key, how: 'add' }, { okMsg: `Added ${songs(d.n)} to the queue` })) },
+    { label: 'Add as a folder — plays some songs in turn', icon: 'folderOpen', hl: true, action: () => addFolderEntry(d.full, to, onRow) },
+    { label: `Add all ${d.n} song${d.n === 1 ? '' : 's'}`, icon: 'plus', disabled: !d.n, action: () => (d.list.length ? addToQueue(d.list, to, onRow) : q('addFolder', { root: d.root, key: d.key, how: 'add' }, { okMsg: `Added ${songs(d.n)} to the queue` })) },
   ]);
 }
 
@@ -1720,25 +1750,54 @@ const NO_WAIT = { wait: 0, waitUntil: '', waitNext: false };
 // time in yellow, × cancels it.
 function atTag(t) {
   if (!t.at || !t.at.ms) return '';
-  return `<span class="qat" data-tm="at" title="Plays at ${esc(atLabel(t.at.ms))} — until then the queue passes it over (double-click to change)">${icon('clock')}${esc(atLabel(t.at.ms))}<button class="qat-x" data-act="atx" title="Cancel: play it in its turn again">${icon('x')}</button></span>`;
+  // (“End at a specific time…”: the tag says when it ends — its start, which the Pi worked out, is in the tooltip)
+  if (t.endAt && t.endAt.ms) return `<span class="qat" data-tm="at" title="Ends at ${esc(atLabel(t.endAt.ms))}, so it starts at ${esc(hmsShow(t.endAt.hms))} — ${t.hold ? 'the songs below it play after it' : 'until then the queue passes it over'} (double-click to change)">${icon('clock')}ends ${esc(atLabel(t.endAt.ms))}<button class="qat-x" data-act="atx" title="Cancel: play it in its turn again">${icon('x')}</button></span>`;
+  return `<span class="qat" data-tm="at" title="Plays at ${esc(atLabel(t.at.ms))} — ${t.hold ? 'the songs below it play after it' : 'until then the queue passes it over'} (double-click to change)">${icon('clock')}${esc(atLabel(t.at.ms))}<button class="qat-x" data-act="atx" title="Cancel: play it in its turn again">${icon('x')}</button></span>`;
 }
-var atList = [];
-function openPlayAt(list) {
+// “End at a specific time…” (atEnd): the time chosen is when ONE song ends. The Pi works out its start — its length, its
+// part, the speed and Skip silence counted in (setEndAt; with preview it only says when it would start: atLook).
+var atList = [], atEnd = false, atLook = { hm: '', r: null }, atSaving = false;
+function openPlayAt(list, end = false) {
   atList = list.filter(t => t && !t.sched && !t.ffg);
   if (!atList.length) return;
   const t = atList[0];
-  $('#atTitle').textContent = `Play at a specific time — ${atList.length === 1 ? t.name || 'song' : atList.length + ' entries'}`;
-  $('#atTime').value = t.at && t.at.hm ? t.at.hm : hmOf(srvNow() + 10 * 60000);
+  atEnd = !!end && atList.length === 1 && !isFolderEntry(t) && !t.live;
+  atLook = { hm: '', r: null };
+  $('#atHead').textContent = atEnd ? 'End it at' : 'Play it at';
+  $('#atTitle').textContent = `${atEnd ? 'End' : 'Play'} at a specific time — ${atList.length === 1 ? t.name || 'song' : atList.length + ' entries'}`;
+  $('#atTime').value = atEnd ? (t.endAt && t.endAt.hm) || hmOf(srvNow() + (atLen() + 600) * 1000) : t.at && t.at.hm && !t.endAt ? t.at.hm : hmOf(srvNow() + 10 * 60000);
   $('#atRemove').hidden = !atList.some(x => x.at);
   atShow();
   openModal('#atModal');
   setTimeout(() => $('#atTime').focus(), 40);
 }
+// how long the song plays, as far as the page knows (the Pi's own answer when it has come)
+function atLen() { const t = atList[0]; return (atLook.r && atLook.r.ok && +atLook.r.secs) || (t && (+t.dur || +durations.get(t.path))) || 0; }
+// “End at”: the note under the time is the Pi's (when it starts and ends) — asked as the time is typed; a quick button
+// for a time sooner than the song is long is grey
+async function atEndShow() {
+  const hm = $('#atTime').value.slice(0, 5), t = atList[0], note = $('#atNote');
+  const draw = () => {
+    const r = atLook.r, bad = !!r && r.ok === false, len = atLen();
+    note.textContent = !/^\d\d:\d\d$/.test(hm) ? 'Choose the time.' : !r ? 'Reading the length of the song…' : bad ? (r.error === 'offline' ? 'Not connected to the Pi — try again in a moment' : r.error || 'This Pi can’t do this yet — update the Pi.') : r.note || '';
+    note.classList.toggle('warn', bad);
+    $('#atQuick').querySelectorAll('[data-in]').forEach(b => { b.disabled = len > 0 && b.dataset.in * 60 - 60 <= len; });
+  };
+  if (!/^\d\d:\d\d$/.test(hm)) { atLook = { hm: '', r: null }; draw(); return; }
+  if (atLook.hm === hm && atLook.r) { draw(); return; }
+  atLook = { hm, r: null }; draw();
+  const r = await q('setEndAt', { id: t.id, time: hm, preview: true }, true);
+  if (!atEnd || atList[0] !== t || atLook.hm !== hm) return;        // (another time was typed meanwhile, or the dialog is for another song now)
+  atLook.r = r; draw();
+}
 function atShow() {
   const hm = $('#atTime').value, secs = secsUntilHm(hm);
+  if (atEnd) { atEndShow(); return; }
+  $('#atNote').classList.remove('warn');
+  $('#atQuick').querySelectorAll('[data-in]').forEach(b => { b.disabled = false; });
   if (!secs) { $('#atNote').textContent = 'Choose the time.'; return; }
   const at = srvNow() + secs * 1000, c = clockFmt(at);
-  $('#atNote').textContent = `${dayWord(at) === 'today' ? 'Today' : 'Tomorrow'} at ${c} (the Pi’s clock) — in ${fmtTime(secs)}. Until then the queue passes it over (it moves down, staying right after the song playing). At ${c} the playing song fades out and it plays — also if nothing is playing then — and the queue goes on after it.`;
+  $('#atNote').textContent = `${dayWord(at) === 'today' ? 'Today' : 'Tomorrow'} at ${c} (the Pi’s clock) — in ${fmtTime(secs)}. Until then the queue passes it over (it moves down, staying right after the song playing). At ${c} the playing song fades out and it plays — also if nothing is playing then — and the queue goes on after it. To have silence before it instead, drag the songs below it.`;
 }
 $('#atTime').addEventListener('input', atShow);
 $('#atTime').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#atSave').click(); });
@@ -1752,6 +1811,15 @@ async function setPlayAt(list, time, msg) {
 $('#atRemove').onclick = async () => { const r = await setPlayAt(atList, '', 'The set time is cancelled — it plays in its turn'); if (r.ok !== false) closeModal($('#atModal')); };
 $('#atSave').onclick = async () => {
   const hm = $('#atTime').value; if (!/^\d\d:\d\d/.test(hm)) { toast('Choose the time'); return; }
+  if (atEnd) {
+    // (the Pi says it: “Name” ends at 07:00 — it starts at 06:55:12 · it may read the song's length first: a second press waits)
+    if (atSaving) return;
+    atSaving = true;
+    let r;
+    try { r = await q('setEndAt', { id: atList[0].id, time: hm.slice(0, 5) }); } finally { atSaving = false; }
+    if (r.ok !== false) { loadQueue(); tlSoon(); closeModal($('#atModal')); }
+    return;
+  }
   const at = srvNow() + secsUntilHm(hm) * 1000;
   const r = await setPlayAt(atList, hm.slice(0, 5), `${atList.length === 1 ? `“${atList[0].name}”` : `${atList.length} entries`} play${atList.length === 1 ? 's' : ''} at ${atLabel(at)}`);
   if (r.ok !== false) closeModal($('#atModal'));
@@ -1761,7 +1829,10 @@ function atMenu(list) {
   if (!items.length) return [];
   const t = items[0], one = items.length === 1;
   return [
-    { label: one && t.at ? `${isFolderEntry(t) ? 'Starts' : 'Plays'} at ${atLabel(t.at.ms)} — change…` : isFolderEntry(t) ? 'Start at a specific time…' : 'Play at a specific time…', icon: 'clock', action: () => openPlayAt(items) },
+    { label: one && t.at && !t.endAt ? `${isFolderEntry(t) ? 'Starts' : 'Plays'} at ${atLabel(t.at.ms)} — change…` : isFolderEntry(t) ? 'Start at a specific time…' : 'Play at a specific time…', icon: 'clock', action: () => openPlayAt(items) },
+    // (one song: a folder's songs are only chosen at its turn, and a live stream has no end)
+    one && !isFolderEntry(t) && !t.live && { label: t.endAt ? `Ends at ${atLabel(t.endAt.ms)} — change…` : 'End at a specific time…', icon: 'clock', action: () => openPlayAt(items, true) },
+    one && t.hold && { label: 'No silence before it — fill with songs', icon: 'list', action: () => q('atFill', { id: t.id }) },
     items.some(x => x.at) && { label: 'Cancel the set time', icon: 'undo', reset: true, action: () => setPlayAt(items, '', 'The set time is cancelled — it plays in its turn') },
   ];
 }
@@ -1770,7 +1841,7 @@ qList.addEventListener('dblclick', (e) => {
   const g = e.target.closest('[data-tm]'); if (!g) return;
   const row = g.closest('.q'), t = row && Q[+row.dataset.i]; if (!t) return;
   e.stopPropagation(); e.preventDefault();
-  if (g.dataset.tm === 'at') openPlayAt([t]); else openTiming([t], g.dataset.tm);
+  if (g.dataset.tm === 'at') openPlayAt([t], !!t.endAt); else openTiming([t], g.dataset.tm);
 }, true);
 
 // ---- the strip under a song that waits after it ----
@@ -1802,10 +1873,31 @@ function waitStripHtml(t, i, lastSong) {
     ${on ? '<button class="qw-btn" data-wact="now" title="End the wait: play the next song now">Play now</button>' : i >= 0 ? `<button class="qw-btn" data-wact="edit" data-i="${i}" title="Change the wait">Change</button>` : ''}
   </div>`;
 }
+// the strip above an entry with a set time (t.at) that songs were put behind (t.hold): nothing plays before it — how long the
+// silence is and when; while it is silent: the time left, the bar and "Play now"
+function holdStripHtml(t) {
+  const w = ST.wait;
+  if (w && w.kind === 'hold' && w.nextId === t.id && w.until > srvNow() - 600) {
+    const left = Math.max(0, Math.ceil((w.until - srvNow()) / 1000)), pct = w.secs ? clamp(100 - left / w.secs * 100, 0, 100) : 0;
+    return `<div class="qwait hold on" title="Silence until “${esc(t.name)}” plays at its set time">
+    <span class="qw-ic">${icon('hourglass')}</span>
+    <span class="qw-t">Silence — “${esc(t.name)}” plays in <b class="qw-left">${fmtTime(left)}</b> (at ${esc(clockFmt(w.until, true))})</span>
+    <span class="qw-bar"><i style="width:${pct.toFixed(1)}%"></i></span>
+    <button class="qw-btn" data-wact="now" title="End the silence: play it now (its set time is cancelled)">Play now</button>
+  </div>`;
+  }
+  if (!t.at || !t.at.ms || !(t.holdSecs > 0)) return '';
+  return `<div class="qwait hold" title="The songs below “${esc(t.name)}” were put after it, so nothing plays until its set time">
+    <span class="qw-ic">${icon('hourglass')}</span>
+    <span class="qw-t">Silence <b>${fmtTime(t.holdSecs)}</b> · <b>${esc(clockFmt(t.holdFrom, true))}</b> – <b>${esc(clockFmt(t.holdTo, true))}</b>, then “${esc(t.name)}”</span>
+    <button class="qw-btn" data-wact="fill" data-id="${t.id}" title="No silence: the songs below it play until its time, then it cuts in">Fill with songs</button>
+  </div>`;
+}
 qList.addEventListener('click', (e) => {
   const b = e.target.closest('.qwait [data-wact]'); if (!b) return;
   e.stopPropagation();
   if (b.dataset.wact === 'now') q('waitNow', {}, true);
+  else if (b.dataset.wact === 'fill') q('atFill', { id: +b.dataset.id });
   else if (Q[+b.dataset.i]) openTiming([Q[+b.dataset.i]], 'wait');
 }, true);
 // the countdowns in the queue (the wait, the time until a wait starts, a folder's "left")
@@ -2123,6 +2215,7 @@ function updateGap() {
   const note = $('#gapNote'), g = +ST.gap || 0, w = ST.wait;
   if (w && w.until > srvNow()) {       // a wait after a song (set on the song): the strip in the queue has the same count
     note.hidden = false;
+    if (w.kind === 'hold') { note.textContent = `Silence until ${clockFmt(w.until)} — “${w.next}” plays in ${fmtTime(Math.max(0, Math.ceil((w.until - srvNow()) / 1000)))} — press Play to start it now`; return; }
     const who = (Q.find(x => x.id === w.forId) || {}).name;
     note.textContent = `Waiting${who ? ` after “${who}”` : ''} — ${w.next ? `“${w.next}”` : 'the next song'} plays in ${fmtTime(Math.max(0, Math.ceil((w.until - srvNow()) / 1000)))}`;
     return;
@@ -2259,9 +2352,20 @@ function setConn(ok) {
 // a page left, or put in the background, lets go of its live updates (and takes them again when it is shown): a browser
 // keeps only 6 connections to one server — pages kept for the Back button and background tabs holding theirs made the
 // next page wait for a free one (it looked frozen, mostly on phones)
-let livePaused = false;
+let livePaused = false, liveBack = false;      // liveBack: the next state is the first one after the background
 function pauseLive() { if (livePaused || keyIsGone) return; livePaused = true; clearTimeout(reconnectTimer); const s = es; es = null; try { s && s.close(); } catch {} }
-function resumeLive() { if (!livePaused) return; livePaused = false; connect(); }
+function resumeLive() { if (!livePaused) return; livePaused = false; liveBack = true; connect(); }
+// back after a break: read every list again — and when the page comes back from the background (it had no live updates)
+// with one of the Pi's counters gone back: its player was started again meanwhile, the same number can be another list
+function listsAgain(s) {
+  // (s.run: the same for as long as the Pi's audio player runs — another one says it was started again, whatever its counters say)
+  const again = !!s && s.run !== undefined && runSeen !== null && s.run !== runSeen;
+  if (s && s.run !== undefined) runSeen = s.run;
+  if (!connected || again || (liveBack && s && Object.keys(seen).some(k => s[k] < seen[k]))) for (const k of Object.keys(seen)) seen[k] = null;
+  liveBack = false;
+}
+// the audio player's run, as the last state had it
+let runSeen = null;
 window.addEventListener('pagehide', pauseLive);
 window.addEventListener('pageshow', (e) => { if (e.persisted) resumeLive(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) pauseLive(); else resumeLive(); });
@@ -2274,7 +2378,7 @@ function connect() {
   es = src;
   src.addEventListener('state', (e) => {
     let s; try { s = JSON.parse(e.data); } catch { return; }
-    if (!connected) { for (const k of Object.keys(seen)) seen[k] = null; }   // back after a break: read every list again
+    listsAgain(s);
     setConn(true);
     onState(s);
   });
@@ -2300,7 +2404,7 @@ async function poll() {   // a browser without live updates: ask every second
     const r = await fetch('/api/status', { cache: 'no-store', headers: { 'X-Key': KEY } });
     if (r.status === 403) { keyGone(); return; }
     const s = await r.json();
-    if (!connected) for (const k of Object.keys(seen)) seen[k] = null;
+    listsAgain(s);
     setConn(true); onState(s);
   } catch { setConn(false); }
   reconnectTimer = setTimeout(poll, 1000);
@@ -2312,6 +2416,8 @@ setInterval(() => { if (!connected) setConn(false); }, 1000);
 
 // everything shown follows the Pi's state; a list is read again when its change counter moved
 let lastPlaying = null, lastCurrentId = null, lastQv = null, cueWasMissing = false;
+// one part of the page that fails must not keep the parts after it from following the Pi (the console says which)
+function statePart(fn, ...a) { try { fn(...a); } catch (e) { console.warn(e); } }
 function onState(s) {
   if (!s || typeof s !== 'object') return;
   const prev = ST;
@@ -2329,34 +2435,37 @@ function onState(s) {
   if (ST.pv !== seen.pv) { if (!$('#playlistModal').hidden || !$('#plPickModal').hidden) loadPlaylists(); else seen.pv = ST.pv, PLS = null; }
   if (ST.sv !== seen.sv) { if (!$('#settingsModal').hidden) loadStorage(); else seen.sv = ST.sv; }
   if (ST.schv !== seen.schv) { seen.schv = ST.schv; logOnSched(); if (!$('#schedModal').hidden) loadSchedules(); if (!$('#settingsModal').hidden) loadSchedSettings(); }
-  schedShowNow();
-  renderSoon();
-  renderPd();
-  netKeepCheck();
-  bkProgress();
-  tvState();
-  btState();
-  clockBar();
+  statePart(schedShowNow);
+  statePart(renderSoon);
+  statePart(renderPd);
+  statePart(netKeepCheck);
+  statePart(bkProgress);
+  statePart(tvState);
+  statePart(btState);
+  statePart(clockBar);
+  statePart(keyBar);
   // pre-listen turned on / off (Settings › Sound output; also from another page)
   document.body.classList.toggle('cue-off', ST.cueOn === false);
   if ($('#cueOnChk') && document.activeElement !== $('#cueOnChk')) $('#cueOnChk').checked = ST.cueOn !== false;
-  showNowPlaying();
-  updatePlayState();
+  statePart(showNowPlaying);
+  statePart(updatePlayState);
   if (ST.currentId !== lastCurrentId || (prev.index !== ST.index && !ST.currentId)) {
     lastCurrentId = ST.currentId;
-    renderQueueRows();
+    statePart(renderQueueRows);
     requestAnimationFrame(scrollCurrentIntoView);
-  } else if (ST.playing !== lastPlaying || prev.shuffle !== ST.shuffle) renderQueueRows();
+  } else if (ST.playing !== lastPlaying || prev.shuffle !== ST.shuffle) statePart(renderQueueRows);
   lastPlaying = ST.playing;
-  showModes();
-  showVolume();
-  showSpeedSleep();
-  updateGap();
-  renderCue();
-  updateTime();
-  updateQueueTitle();
-  timingOnState(prev);
-  state130(prev);
+  statePart(showModes);
+  statePart(showVolume);
+  statePart(showSpeedSleep);
+  statePart(updateGap);
+  statePart(renderCue);
+  statePart(updateTime);
+  if (typeof metersState === 'function') statePart(metersState);       // (the waveform follows the song, the level meters the playing: meters.js)
+  if (typeof rackShow === 'function') statePart(rackShow);             // (REC 1 2 3 in the top bar, the window of Recorders 1–3: recorders.js)
+  statePart(updateQueueTitle);
+  statePart(timingOnState, prev);
+  statePart(state130, prev);
   if (DEV && (prev.out !== ST.out || prev.cueCard !== ST.cueCard || prev.outMissing !== ST.outMissing || prev.cueMissing !== ST.cueMissing)) loadDevices();
   // the pre-listen card went away while pre-listen is open: ask for another (once)
   if (ST.cueMissing && ST.cue && !cueWasMissing && !cueAsked) { cueAsked = true; (DEV ? Promise.resolve() : loadDevices()).then(askCueCard); }
@@ -2432,6 +2541,16 @@ function closeModal(m) {
   const h = modalHooks.get(m); if (h) { modalHooks.delete(m); h(); }
 }
 const topModal = () => [...document.querySelectorAll('.modal')].filter(m => !m.hidden).pop() || null;
+// a window that covers the page is open (Settings, the Recorder and the Timeline float beside the page: it stays in use)
+const coverModal = () => [...document.querySelectorAll('.modal:not(.floating)')].some(m => !m.hidden);
+// …in use, but after a click in Settings or the Recorder the keys are meant for that window: Space, M, Delete … do nothing
+// to the player until the page is clicked again or the window is closed. (The Timeline is a view of the queue: they go on.)
+let keyWin = null;
+document.addEventListener('pointerdown', (e) => {
+  const m = e.target.closest?.('.modal');
+  if (!m || m.classList.contains('floating')) keyWin = m && m.id !== 'timelineModal' ? m : null;      // (a question over it changes nothing)
+}, true);
+const floatHasKeys = () => !!(keyWin && !keyWin.hidden);
 document.querySelectorAll('.modal').forEach(m => {
   m.addEventListener('click', (e) => {
     if (e.target === m || e.target.closest('[data-close]')) closeModal(m);
@@ -2590,7 +2709,7 @@ function renderPlaylists() {
       <button data-act="append" title="Add to the end of the queue">Append</button>
       <button data-act="export" class="icon-btn small" title="Download it as an .m3u8 file to this computer">${icon('download')}</button>
       <button data-act="delete" class="icon-btn small" title="Delete playlist">${icon('trash')}</button>
-    </div>`).join('') : `<div class="empty">No saved playlists yet.</div>`;
+    </div>`).join('') : `<div class="empty">${r.offline && r.note ? esc(r.note) : 'No saved playlists yet.'}</div>`;      // (offline: the playlist folder — a NAS, a pendrive — is not connected)
 }
 function openPlaylists(focusName) {
   openModal('#playlistModal');
@@ -2774,7 +2893,7 @@ const SET_FIND_SEC = {
   'Theme': 'colour color colours colors dark light look skin appearance',
   'Start screen': 'tv hdmi boot splash welcome picture logo startup start-up',
   'Display': 'size zoom scale font screen',
-  'Show / hide': 'hide show visible buttons panels tidy clean',
+  'Show / hide': 'hide show visible buttons panels tidy clean view views profile profiles person user',
   'Sound output': 'sound card soundcard speaker speakers audio device headphones output jack',
   'Bluetooth': 'bt speaker speakers wireless pair pairing',
   'Playback': 'play playing',
@@ -2798,15 +2917,16 @@ const SET_FIND_WORDS = [
   ['#timeMode', 'counter elapsed remaining clock'], ['#fadeLen', 'fade out seconds'], ['#longCutOn', 'limit shorten cut minutes'],
   ['#trimSilenceSet', 'trim gap quiet blank'], ['#resumeLong', 'position continue bookmark resume'], ['#resumeOnBoot', 'autoplay auto play resume start startup start-up power cut restart boot'],
   ['#stopEachSet', 'pause manual one by one cue'], ['#clearEndChk', 'empty'], ['#removePlayedChk', 'delete played'],
-  ['#transitionSel', 'crossfade cross-fade gap silence pause mix'], ['#levelingSet', 'normalize normalise volume level loud quiet compressor'],
+  ['#transitionSel', 'crossfade cross-fade gap silence pause mix'], ['#levelingSet', 'normalize normalise volume level loud quiet compressor'], ['#fillOn', 'default folder fallback filler silence empty queue ends unattended'], ['#nowOn', 'obs vmix now playing title txt stream text file browser source'],
   ['#annOnSet', 'talk over talkover duck ducking microphone mic speak'],
   ['#ytQualitySet', 'bitrate kbps mp3'], ['#ytNasMode', 'network copy second folder'], ['#ytUpdateBtn', 'yt-dlp downloader'],
   ['#setSchedOn', 'timer automatic'], ['#schedWarnSet', 'clash conflict'], ['#setSchedFolder', 'offline copies nas usb pendrive'],
   ['#recSourceSet', 'microphone mic line input mixer source'], ['#recFormatSet', 'mp3 wav flac type'], ['#recKbpsSet', 'bitrate kbps quality'],
   ['#recFolderSet', 'save location path where'], ['#recPrefixSet', 'filename name prefix'], ['#recMarkListSet', 'marker markers csv audition cue'],
+  ['#recSplitSet', 'split parts hourly every hour long'], ['#recSilenceSet', 'silence quiet alarm'],
   ['#remoteKey', 'password code'], ['#pdAutoChk', 'usb pen drive pendrive automatic'], ['#nasHost', 'ip address server'], ['#nasPass', 'password login'],
   ['#lockPin1', 'password protect'], ['#piCheckBtn', 'upgrade new release version'], ['#piAutoChk', 'automatic update upgrade'],
-  ['#piTimeCheck', 'clock date time ntp'], ['#piTimeSync', 'clock ntp internet time'], ['#piRebootBtn', 'restart power'], ['#piShutdownBtn', 'power off turn off halt'], ['#showAllBtn', 'reset everything'],
+  ['#piTimeCheck', 'clock date time ntp'], ['#piTimeSync', 'clock ntp internet time'], ['#piRebootBtn', 'restart power'], ['#piShutdownBtn', 'power off turn off halt'], ['#showAllBtn', 'reset everything'], ['#viewSel', 'profile person user layout'],
   // (boxes the page fills when Settings opens: their words are kept on the box itself)
   ['#btBox', 'bluetooth pair pairing speaker phone'], ['#bkBox', 'backup restore export import daily automatic sd card image'],
   ['#netBox', 'ip address static fixed dhcp ethernet lan'], ['#wifiBox', 'wifi wi-fi wireless ssid password join network'], ['#hotspotBox', 'hotspot access point phone tablet'],
@@ -2938,7 +3058,7 @@ function openSettings(section = null, passed = false) {
   openModal('#settingsModal');
   if (window.SetOrder) { SetOrder.apply(); SetOrder.load(); }       // ("What this Pi does" is added to the window by chrome.js, so the order is applied again here)
   loadSettings(); loadDevices(); loadStorage(); loadSystem(); refreshYtTool(); renderYtChannels(); loadSchedSettings(); loadNet(); loadBackup(); loadTv(); loadWifi(); loadRegion(); loadBt(); loadFolderDefaults();
-  showRemote(); recSetFill(); lockRead();
+  showRemote(); recSetFill(); lockRead(); nowLoad(); fillShow();
   if (!section && canHover) setTimeout(() => { if (!$('#settingsModal').hidden) $('#setFindIn').focus(); }, 120);   // ready to type (not on a phone: its keyboard would cover the window)
 }
 $('#settingsBtn').onclick = () => { if ($('#settingsModal').hidden) openSettings(); else closeModal($('#settingsModal')); };
@@ -3102,10 +3222,10 @@ const SHOW_ITEMS = [
   ['Songs', [['mediaFilter', 'All / Songs / Videos filter'], ['sub', 'Folder name under each song'], ['fmt', 'Format tags (MP3, FLAC…)'], ['dur', 'Song lengths in the queue'], ['resDur', 'Song lengths in the Songs list (read as the songs come on screen)'], ['acts', 'Quick buttons on hover'], ['cueBtn', 'Pre-listen buttons']]],
   ['Queue', [['ytBtn', 'YouTube button'], ['queueTools', 'Save / playlists / clear buttons'], ['queueMore', 'Queue tools (⋯) button']]],
   ['Timeline', [['tlBtn', 'Timeline button (above the queue)'], ['tlQueue', 'Start time on each queue row'], ['tlBar', 'Bar of the next hour (under the player)'], ['tlSide', 'Timeline panel (beside the queue)']]],
-  ['Player', [['art', 'Album art'], ['favBtn', 'Favourite (♡) button'], ['times', 'Time counters'], ['shuffle', 'Shuffle'], ['loopAll', 'Loop all'], ['loopOne', 'Loop one'],
+  ['Player', [['art', 'Album art'], ['favBtn', 'Favourite (♡) button'], ['lvl', 'Level meters (how loud the music is, left and right)'], ['wave', 'Waveform on the time bar (the shape of the song)'], ['times', 'Time counters'], ['shuffle', 'Shuffle'], ['loopAll', 'Loop all'], ['loopOne', 'Loop one'],
               ['stop', 'Stop'], ['fade', 'Fade out'], ['stopEachBtn', 'Stop after each song'], ['transBtn', '“Between songs” button (only while a silence or a smooth fade is set)'], ['stopAtBtn', '“Stop the music at a time” button'], ['annBtn', 'Announcement button (when it is on in Extra features)'], ['clearEnd', 'Clear at end'], ['removePlayed', 'Remove played'], ['volume', 'Volume'], ['output', 'Sound output'], ['speed', 'Speed'], ['sleep', 'Sleep timer']]],
   ['Panel divider', [['splitArrow', 'Arrow between the library and the queue']]],
-  ['Top bar', [['recBtn', 'Recorder button (it shows while it records)'], ['recMarkBtn', 'Marker button beside it (only while it records)'], ['tbNow', 'Name of the playing file'], ['clock', 'Clock'], ['libBtn', 'Library panel button'], ['themePick', 'Theme picker']]],
+  ['Top bar', [['recBtn', 'Recorder button (it shows while it records)'], ['recMarkBtn', 'Marker button beside it (only while it records)'], ['rackBtn', 'REC button (Recorder 1 — and 2 and 3, when they are on)'], ['tbNow', 'Name of the playing file'], ['clock', 'Clock'], ['libBtn', 'Library panel button'], ['themePick', 'Theme picker']]],
 ];
 const isShown = (k) => (SHOW_OFF.has(k) ? S.show[k] === true : S.show[k] !== false);
 function buildShowChecks() {
@@ -3119,6 +3239,7 @@ function applyShow() {
   if (S.scope?.coll && !isShown(S.scope.coll)) S.scope = null;
   requestAnimationFrame(() => fitControls());
   applyTlSide(); renderQueueRows(); tlRender(true);              // (the Timeline parts that come and go)
+  if (typeof metersSync === 'function') metersSync();            // (the waveform on the time bar, the level meters: meters.js)
   $('#showChecks').querySelectorAll('input[data-show]').forEach(cb => { cb.checked = isShown(cb.dataset.show); });
 }
 $('#showChecks').addEventListener('change', (e) => {
@@ -3129,10 +3250,65 @@ $('#showChecks').addEventListener('change', (e) => {
 });
 $('#showAllBtn').onclick = () => { S.show = {}; for (const k of SHOW_OFF) S.show[k] = true; applyShow(); renderFolders(); renderResults(); save(); toast('Everything is shown again'); };
 buildShowChecks();
+
+// ---- views: which parts are shown, by name (each person their own) — Settings › Show / hide, or a right-click on the gear ----
+// The view that is chosen follows what is shown now: it is written down whenever this page's settings are saved (saveNow).
+// Kept in this browser with Show / hide (PREF_LS): every computer, tablet or phone has its own views.
+function viewState() { return { show: { ...S.show }, panels: { left: !!S.layout.leftHidden, folders: !!S.layout.foldersCollapsed, results: !!S.layout.resultsCollapsed, tl: !!S.layout.tlSide } }; }
+function viewsNow() {
+  let v = views.list.find(x => x.name === views.cur);
+  if (!v) { v = { name: 'Standard' }; views.list.unshift(v); views.cur = 'Standard'; }
+  Object.assign(v, viewState());
+  return views;
+}
+var viewNaming = '';
+function viewsShow() {
+  viewsNow();
+  $('#viewSel').innerHTML = views.list.map(v => `<option>${esc(v.name)}</option>`).join('');
+  $('#viewSel').selectedIndex = views.list.findIndex(v => v.name === views.cur);
+  $('#viewRename').disabled = $('#viewDel').disabled = views.cur === views.list[0].name;
+  $('#viewNameRow').hidden = !viewNaming; $('#viewRow').classList.toggle('naming', !!viewNaming);
+  $('#settingsBtn').title = views.list.length > 1 ? `Settings — right-click to change the view (now: ${views.cur})` : 'Settings';
+}
+function viewUse(name) {
+  const v = views.list.find(x => x.name === name); if (!v || name === views.cur) { viewsShow(); return; }
+  viewsNow(); views.cur = name;          // (what is shown now stays in the view that is left)
+  const p = v.panels || {};
+  S.show = { ...(v.show || {}) };
+  S.layout.leftHidden = !!p.left; S.layout.foldersCollapsed = !!p.folders; S.layout.resultsCollapsed = !!p.results; S.layout.tlSide = !!p.tl;
+  applyShow(); applyPanels();
+  renderFolders(); renderResults(); viewsShow(); saveNow(); toast(`View: ${name}`);
+}
+function viewName(what) { viewNaming = what; viewsShow(); $('#viewName').value = what === 'rename' ? views.cur : ''; if (what) $('#viewName').focus(); }
+function viewNamed() {
+  const n = $('#viewName').value.trim().replace(/\s+/g, ' '); if (!n) { $('#viewName').focus(); return; }
+  const same = views.list.find(v => v.name.toLowerCase() === n.toLowerCase());
+  if (same && !(viewNaming === 'rename' && same.name === views.cur)) { toast(`There is a view “${same.name}” already`, true); $('#viewName').focus(); return; }
+  if (viewNaming === 'rename') { views.list.find(v => v.name === views.cur).name = n; } else { viewsNow(); views.list.push({ name: n, ...viewState() }); }
+  views.cur = n; const made = viewNaming !== 'rename'; viewName(''); saveNow(); toast(made ? `View “${n}” — what you show or hide now is kept in it` : `The view is called “${n}”`);
+}
+$('#viewSel').addEventListener('change', (e) => viewUse(e.target.value));
+$('#viewNew').onclick = () => viewName('new');
+$('#viewRename').onclick = () => viewName('rename');
+$('#viewOk').onclick = viewNamed; $('#viewNo').onclick = () => viewName('');
+$('#viewName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); viewNamed(); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); viewName(''); } });   // (Esc: not Settings closed)
+$('#viewDel').onclick = () => {
+  const n = views.cur; if (n === views.list[0].name) return;       // (“Standard” is always there)
+  viewUse(views.list[0].name); views.list = views.list.filter(v => v.name !== n); viewsShow(); saveNow(); toast(`View “${n}” deleted`);
+};
+// right-click the gear: change to another view without opening Settings (the operator lock: the PIN first, as for Settings)
+$('#settingsBtn').addEventListener('contextmenu', (e) => {
+  if (views.list.length < 2) return;                  // (only “Standard”: nothing to choose)
+  e.stopPropagation();
+  showMenu(e, [{ label: 'View', icon: 'gear', disabled: true }, '-',
+    ...views.list.map(v => ({ label: v.name, icon: v.name === views.cur ? 'check' : 'dot', action: () => lockGate('change').then(ok => { if (ok) viewUse(v.name); }) })),
+    '-', { label: 'Views…', icon: 'gear', action: () => openSettings('Show / hide') }]);
+});
+viewsShow();
 // right-click a control → "Hide"
 const HIDE_TARGETS = [['.theme-pick', 'themePick'], ['#addAllBtn', 'addAll'], ['#rescanBtn', 'rescan'], ['#uploadBtn', 'upload'], ['.queue-pane .q-tools', 'queueTools'],
-  ['.art', 'art'], ['#favBtn', 'favBtn'], ['.seek-row .time', 'times'], ['#shuffleBtn', 'shuffle'], ['#loopAllBtn', 'loopAll'], ['#loopOneBtn', 'loopOne'],
-  ['#stopBtn', 'stop'], ['#fadeBtn', 'fade'], ['#fadeLenBtn', 'fade'], ['#tlBtn', 'tlBtn'], ['#tlBar', 'tlBar'], ['#tlTab', 'tlSide'], ['#stopEachBtn', 'stopEachBtn'], ['#transBtn', 'transBtn'], ['#annBtn', 'annBtn'], ['#stopAtBtn', 'stopAtBtn'], ['#recBtn', 'recBtn'], ['#recMarkBtn', 'recMarkBtn'], ['#clearEndBtn', 'clearEnd'], ['#removePlayedBtn', 'removePlayed'], ['#queueMoreBtn', 'queueMore'], ['#ytBtn', 'ytBtn'], ['#mediaFilter', 'mediaFilter'], ['#libBtn', 'libBtn'], ['#splitArrow', 'splitArrow'], ['.vol-g', 'volume'], ['.out-dev', 'output'], ['#speedMini', 'speed'], ['#sleepMini', 'sleep']];
+  ['.art', 'art'], ['#favBtn', 'favBtn'], ['.seek-row .time', 'times'], ['#lvl', 'lvl'], ['#seekWrap.wave', 'wave'], ['#shuffleBtn', 'shuffle'], ['#loopAllBtn', 'loopAll'], ['#loopOneBtn', 'loopOne'],
+  ['#stopBtn', 'stop'], ['#fadeBtn', 'fade'], ['#fadeLenBtn', 'fade'], ['#tlBtn', 'tlBtn'], ['#tlBar', 'tlBar'], ['#tlTab', 'tlSide'], ['#stopEachBtn', 'stopEachBtn'], ['#transBtn', 'transBtn'], ['#annBtn', 'annBtn'], ['#stopAtBtn', 'stopAtBtn'], ['#recBtn', 'recBtn'], ['#recMarkBtn', 'recMarkBtn'], ['#rackBtn', 'rackBtn'], ['#clearEndBtn', 'clearEnd'], ['#removePlayedBtn', 'removePlayed'], ['#queueMoreBtn', 'queueMore'], ['#ytBtn', 'ytBtn'], ['#mediaFilter', 'mediaFilter'], ['#libBtn', 'libBtn'], ['#splitArrow', 'splitArrow'], ['.vol-g', 'volume'], ['.out-dev', 'output'], ['#speedMini', 'speed'], ['#sleepMini', 'sleep']];
 const showLabel = (k) => SHOW_ITEMS.flatMap(g => g[1]).find(([kk]) => kk === k)?.[1] || k;
 function hidePart(k) {
   S.show[k] = false; applyShow(); renderFolders(); renderResults(); save();
@@ -3255,12 +3431,14 @@ function remoteUrls() {
   return { key, urls };
 }
 const withPath = (url, path) => { try { const u = new URL(url); u.pathname = path; return u.href; } catch { return url; } };
+// this page's own address on a network (the Pi's link is its Home screen: the audio player is at /audio/)
+const pageLink = (net) => withPath(net.url, '/audio/');
 let remoteBigQR = false, remoteQRFor = 'phone';
 async function showRemote() {
   const { key, urls } = remoteUrls();
   if ($('#remoteKeyEditRow').hidden) $('#remoteKey').textContent = key;
   const net = urls.find(u => u.url === S.remoteNet || u.host === S.remoteNet) || urls[0];
-  const page = net.url, phone = withPath(page, '/phone/');
+  const page = pageLink(net), phone = withPath(page, '/phone/');
   let apiNext = withPath(page, '/api/next');
   const host = (() => { try { return new URL(page).hostname; } catch { return location.hostname; } })();
   const qrText = remoteQRFor === 'phone' ? phone : page;
@@ -3296,7 +3474,7 @@ $('#remoteInfo').addEventListener('click', async (e) => {
   if (a === 'copy') {
     const { urls } = remoteUrls();
     const net = urls.find(u => u.url === S.remoteNet || u.host === S.remoteNet) || urls[0];
-    const link = remoteQRFor === 'phone' ? withPath(net.url, '/phone/') : net.url;
+    const link = remoteQRFor === 'phone' ? withPath(net.url, '/phone/') : pageLink(net);
     toast((await copyText(link)) ? 'Link copied — paste it on the phone, or scan the QR code' : 'Couldn’t copy — select the link and copy it');
   }
 });
@@ -3600,6 +3778,29 @@ $('#clockBar').addEventListener('click', (e) => {
   if (e.target.closest('.cb-later')) { clockLater = true; clockBar(); return; }
   const b = e.target.closest('.cb-set'); if (b) setPiTime(b);
 });
+// ---- the first remote key: every new player starts with the same one, so anyone on the network could use this player ----
+// (the Pi says so with each state — keyFirst — until the key is changed; ✕ hides the strip for this visit only: nothing is
+// kept, it is back the next time the page is loaded)
+const KEY_SECTION = 'Phone, tablet and Companion';          // (Settings: where the remote key is changed)
+let keyBarOff = false;
+function keyBar() {
+  const bar = $('#keyBar'), show = !!ST.keyFirst && !keyBarOff;
+  if (bar.hidden !== !show) bar.hidden = !show;
+  if (show && !bar.firstChild) {
+    bar.innerHTML = `<span><b>This player still has the remote key every new player starts with</b> — anyone on this network can use it.</span>
+      <button class="kb-go">Change the remote key…</button><button class="kb-x" title="Hide this until the page is opened again" aria-label="Hide this">${icon('x')}</button>`;
+  }
+}
+$('#keyBar').addEventListener('click', (e) => {
+  if (e.target.closest('.kb-x')) { keyBarOff = true; keyBar(); return; }
+  if (e.target.closest('.kb-go')) openSettings(KEY_SECTION);
+});
+// “#remote-key” at the end of the address (the phone remote's strip sends it here): Settings opens at the remote key
+function openFromHash() {
+  if (location.hash !== '#remote-key') return;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch {}
+  openSettings(KEY_SECTION);
+}
 $('#piTimeSet').onclick = () => setPiTime($('#piTimeSet'));
 $('#piTimeSync').onclick = async () => {
   const b = $('#piTimeSync'); b.disabled = true; b.textContent = 'Syncing…';
@@ -3992,6 +4193,7 @@ const playlistItem = (list) => ({ label: 'Add to playlist…', icon: 'list', act
 qList.addEventListener('contextmenu', (e) => {
   const row = e.target.closest('.q'); if (!row) return;
   const i = +row.dataset.i, t = Q[i]; if (!t) return;
+  const iNow = () => qIdx(t.id);      // (where that entry is when an item is pressed: the queue can change while the menu is open)
   activeList = 'queue';
   if (qSel.size > 1 && qSel.has(t.id)) {
     const list = qSelected(), n = list.length, yts = list.filter(isYt);
@@ -4019,7 +4221,7 @@ qList.addEventListener('contextmenu', (e) => {
   const cur = curIndex();
   if (isFolderEntry(t)) {
     showMenu(e, [
-      { label: 'Play this folder now', icon: 'playSmall', action: () => playFromQueue(i) },
+      { label: 'Play this folder now', icon: 'playSmall', action: () => playFromQueue(iNow()) },
       { label: 'Folder options…', icon: 'gear', action: () => openFolderOptions(t) },
       foOf(t).rep === 'round' && { label: 'Start its round again', icon: 'refresh', action: () => folderNewRound(t) },
       '-',
@@ -4027,20 +4229,20 @@ qList.addEventListener('contextmenu', (e) => {
       ...timingMenu([t]),
       '-',
       i !== cur && { label: 'Play next', icon: 'playNext', action: () => q('nextAt', { id: t.id }, { okMsg: `“${t.name}” will play next` }) },
-      { label: 'Move to top', icon: 'top', disabled: i === 0, action: () => moveOne(i, 'top') },
-      { label: 'Move to bottom', icon: 'bottom', disabled: i === Q.length - 1, action: () => moveOne(i, 'bottom') },
+      { label: 'Move to top', icon: 'top', disabled: i === 0, action: () => moveOne(iNow(), 'top') },
+      { label: 'Move to bottom', icon: 'bottom', disabled: i === Q.length - 1, action: () => moveOne(iNow(), 'bottom') },
       playlistItem([t]),
       { label: 'Defaults for folders in Settings…', icon: 'gear', action: () => openSettings('Folders in the queue') },
       '-',
-      { label: 'Remove from queue', icon: 'x', danger: true, action: () => removeFromQueue(i) },
+      { label: 'Remove from queue', icon: 'x', danger: true, action: () => removeFromQueue(iNow()) },
     ]);
     return;
   }
   showMenu(e, [
-    { label: 'Play', icon: 'playSmall', action: () => playFromQueue(i) },
+    { label: 'Play', icon: 'playSmall', action: () => playFromQueue(iNow()) },
     i !== cur && { label: 'Play next', icon: 'playNext', action: () => q('nextAt', { id: t.id }, { okMsg: `“${t.name || 'YouTube video'}” will play next` }) },
-    { label: 'Move to top', icon: 'top', disabled: i === 0, action: () => moveOne(i, 'top') },
-    { label: 'Move to bottom', icon: 'bottom', disabled: i === Q.length - 1, action: () => moveOne(i, 'bottom') },
+    { label: 'Move to top', icon: 'top', disabled: i === 0, action: () => moveOne(iNow(), 'top') },
+    { label: 'Move to bottom', icon: 'bottom', disabled: i === Q.length - 1, action: () => moveOne(iNow(), 'bottom') },
     '-',
     ...atMenu([t]),
     ...timingMenu([t]),
@@ -4050,7 +4252,7 @@ qList.addEventListener('contextmenu', (e) => {
     playlistItem([t]),
     ...mediaMenu(t),
     '-',
-    { label: 'Remove from queue', icon: 'x', danger: true, action: () => removeFromQueue(i) },
+    { label: 'Remove from queue', icon: 'x', danger: true, action: () => removeFromQueue(iNow()) },
   ]);
 });
 $('#resultsList').addEventListener('contextmenu', (e) => {
@@ -4179,6 +4381,10 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (editing || activating || e.target.closest('.dialog')) return;
+  // a window covers the page (the Scheduler, a question …): the player's keys wait until it is closed
+  if (coverModal() || floatHasKeys()) return;
+  // a key held down: only the plain arrows go on (volume, seeking) — Space, M, A, S, L … would switch back and forth
+  if (e.repeat && (mod || !e.key.startsWith('Arrow'))) { if (e.key === ' ') e.preventDefault(); return; }
   if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
     if (undoAt) { e.preventDefault(); undoQueueRemoval(); }
     return;
@@ -4312,8 +4518,9 @@ $('#schedBtn').onclick = openScheduler;
 function showSchedList() {
   $('#schedEditView').hidden = true; $('#schedLogView').hidden = true; $('#schedListView').hidden = false; $('#recSchedEditView').hidden = true; rsItem = null;
   $('#schedTitle').textContent = 'Scheduler'; seItem = null;
+  if (typeof calBackNow === 'function') calBackNow();      // (an editor opened from the Calendar: back to it — calendar.js)
 }
-const mainCardLabel = () => (DEV && (DEV.list || []).find(d => d.id === DEV.out) || {}).label || 'the player’s sound output';
+const mainCardLabel =() => (DEV && (DEV.list || []).find(d => d.id === DEV.out) || {}).label || 'the player’s sound output';
 function schedCardLabel(card) {
   if (!card || card === 'main') return 'player’s sound output';
   if (DEV && card === DEV.out) return `${mainCardLabel()} (the player’s card)`;
@@ -4322,10 +4529,13 @@ function schedCardLabel(card) {
 }
 function whenText(n) {
   if (!n) return '—';
-  if (n.today) return 'next ' + n.time;
-  const d = new Date(n.date + 'T00:00:00'), t = new Date(); t.setDate(t.getDate() + 1);
-  const tomorrow = d.getFullYear() === t.getFullYear() && d.getMonth() === t.getMonth() && d.getDate() === t.getDate();
-  return (tomorrow ? 'tomorrow ' : DAYS[d.getDay()] + ' ') + n.time;
+  // (a time set to END then: n.time is when its songs start — said with the end it was set to)
+  const tm = n.finish ? `ends ${n.ends} · starts ${n.start}` : n.time;
+  if (n.today) return (n.finish ? '' : 'next ') + tm;
+  // tomorrow by the Pi's date (this device may be in another time zone, or its clock past midnight already)
+  const d = new Date(n.date + 'T00:00:00'), p = clockParts(srvNow());
+  const tomorrow = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(p.y, p.mo - 1, p.d)) / 86400000) === 1;
+  return (tomorrow ? 'tomorrow ' : DAYS[d.getDay()] + ' ') + tm;
 }
 function renderSchedules() {
   if (!SCHED) return;
@@ -4342,7 +4552,7 @@ function renderSchedules() {
     const n = (it.songs || []).length, waitN = (it.songs || []).filter(s => s.where === 'wait').length;
     return `<div class="row sched-row ${it.enabled && !it.done ? '' : 'off'}" data-id="${esc(it.id)}">
       <input type="checkbox" class="sched-en" data-act="enable" title="This schedule on / off" ${it.enabled ? 'checked' : ''}>
-      <div class="t"><div>${esc(it.name || (it.songs[0] && it.songs[0].name) || 'Schedule')}${preTag(it.fadeBefore, it.card)}</div>
+      <div class="t"><div>${esc(it.name || (it.songs[0] && it.songs[0].name) || 'Schedule')}${preTag(it.fadeBefore, it.card)}${softTag(it)}</div>
         <div class="sub">${esc(it.summary)} · ${esc(schedCardLabel(it.card))} · ${n} song${n === 1 ? '' : 's'}${waitN ? ` · <span class="se-where wait">${waitN} waiting to be copied to the Pi</span>` : ''}</div></div>
       <span class="sub sched-next">${esc(next)}</span>
       <button class="icon-btn small" data-act="run" title="Play it now (to try it)">${icon('playSmall')}</button>
@@ -4352,16 +4562,24 @@ function renderSchedules() {
   }).join('');
 }
 // what is playing from a schedule now (top of the window), and the clock button lit while it plays
+var schedNowWas = '';         // (var: the first state may arrive before this line runs)
 function schedShowNow() {
   const box = $('#schedNowBox');
   const lit = !!(ST.sched || ST.schedAlong);
   $('#schedBtn').classList.toggle('on', lit);
   if (!box) return;
   const parts = [];
-  if (ST.sched) parts.push(`Playing scheduled “${esc(ST.sched.name)}” (${esc(ST.sched.time)}) on the player’s sound card${ST.volSched ? `, at its own volume (${ST.muted ? 'muted' : (ST.volume ?? '') + '%'})` : ''}`);
-  if (ST.schedAlong) parts.push(`Playing “${esc(ST.schedAlong.title || ST.schedAlong.name)}” (${esc(ST.schedAlong.name)}, ${esc(ST.schedAlong.time)}) on ${esc(ST.schedAlong.card)}, alongside the music`);
+  // (a time set to END then: the state does not say so — the playing row of the queue does)
+  const cu = ST.sched ? Q[curIndex()] : null, fin = !!(ST.sched && (ST.sched.finish || (cu && cu.sched && cu.sched.finish)));
+  if (ST.sched) parts.push(`Playing scheduled “${esc(ST.sched.name)}” (${fin ? 'ends ' : ''}${esc(ST.sched.time)}) on the player’s sound card${ST.volSched ? `, at its own volume (${ST.muted ? 'muted' : (ST.volume ?? '') + '%'})` : ''}`);
+  if (ST.schedAlong) parts.push(`Playing “${esc(ST.schedAlong.title || ST.schedAlong.name)}” (${esc(ST.schedAlong.name)}, ${ST.schedAlong.finish ? 'ends ' : ''}${esc(ST.schedAlong.time)}) on ${esc(ST.schedAlong.card)}, alongside the music`);
+  // (“When its time comes”: its time has come and it waits for the playing song to end — Stop calls it off)
+  for (const h of ST.softWait || []) parts.push(`“${esc(h.name)}” (${esc(h.time)}) plays after the song that is playing${h.until ? ` — at ${esc(clockFmt(h.until))} at the latest` : ''}`);
   box.hidden = !parts.length;
-  if (parts.length) box.innerHTML = `${icon('clock')}<span>${parts.join('<br>')}</span><button id="schedStopBtn" class="text-btn">Stop</button>`;
+  // drawn again only when its words changed (the state comes every second): a press on Stop is not lost between two of them
+  const words = parts.join('<br>');
+  if (parts.length && words !== schedNowWas) box.innerHTML = `${icon('clock')}<span>${words}</span><button id="schedStopBtn" class="text-btn">Stop</button>`;
+  schedNowWas = words;
 }
 $('#schedNowBox').addEventListener('click', (e) => { if (e.target.closest('#schedStopBtn')) q('schedStop'); });
 // a phone plays through the Pi over Bluetooth: above the queue (blue), like a scheduled song
@@ -4387,13 +4605,15 @@ function soonWhen(m) { return m <= 0 ? 'now' : m < 60 ? `in ${m} min` : 'in 1 ho
 // the times whose songs are shown (the small “7 songs” dropdown): 'id date time'; each song there can be skipped, and put back
 const soonOpen = new Set();
 const soonKey = (s) => s.key || `${s.id} ${s.date} ${s.time}`;
+// (s.finish: a time set to END then — s.time is the end, s.start ('HH:MM:SS') when its songs start; skipping one of its
+// songs makes the others start later)
 function soonSongsHtml(s) {
-  const key = soonKey(s);
+  const key = soonKey(s), T = esc(hmShow(s.time));
   return `<div class="soon-songs" data-sid="${esc(s.id)}" data-skey="${esc(key)}">` + s.list.map((x, n) => `
     <div class="soon-song ${x.skipped ? 'skipped' : ''}" data-k="${esc(x.k)}" title="${esc(x.k)}">
       <span class="sn">${n + 1}</span><span class="nm">${esc(x.name)}</span>${x.secs ? `<span class="len">${fmtTime(x.secs)}</span>` : ''}
-      ${x.skipped ? `<span class="tag">skipped</span><button class="soon-btn small" data-songon title="Play it at ${esc(hmShow(s.time))} after all">${icon('refresh')}<span>Undo</span></button>`
-        : `<button class="soon-btn small" data-songskip title="Don’t play this song at ${esc(hmShow(s.time))}">${icon('next')}<span>Skip</span></button>`}
+      ${x.skipped ? `<span class="tag">skipped</span><button class="soon-btn small" data-songon title="${s.finish ? 'Play it this time after all' : `Play it at ${T} after all`}">${icon('refresh')}<span>Undo</span></button>`
+        : `<button class="soon-btn small" data-songskip title="${s.finish ? `Don’t play this song this time — the others start later, to end at ${T}` : `Don’t play this song at ${T}`}">${icon('next')}<span>Skip</span></button>`}
     </div>`).join('') + '</div>';
 }
 function renderSoon() {
@@ -4406,25 +4626,27 @@ function renderSoon() {
   if (!list.length) { el.innerHTML = ''; return; }
   el.innerHTML = `<div class="soon-hdr">${icon('clock')}<span>Coming up — next hour</span></div>` + list.map(s => {
     const shown = (s.songs || []).slice(0, 3);
-    const songsTxt = shown.join(' · ') + (s.count > shown.length ? ` + ${s.count - shown.length} more` : '');
-    const where = s.main ? (s.pre > 0 ? `the music fades out from ${s.pre} s before, it plays here at the time` : 'the music fades out and it plays here') : `plays on ${s.card}, alongside the music`;
+    let songsTxt = shown.join(' · ') + (s.count > shown.length ? ` + ${s.count - shown.length} more` : '');      // (let: "Every song skipped" replaces it below)
+    const where = s.main ? (s.finish ? 'the music fades out just before the start and it plays here' : s.soft ? `it plays here after the song playing then${s.soft > 0 ? ` (${s.soft} min later at most)` : ''}` : s.pre > 0 ? `the music fades out from ${s.pre} s before, it plays here at the time` : 'the music fades out and it plays here') : `plays on ${s.card}, alongside the music`;
+    // “ends at”: from the start that was worked out to the end that was set
+    const fin = s.finish ? ` · ends ${hmShow(s.time)}, starts ${hmsShow(s.start)}${s.pending ? ' (the songs’ lengths are still being read)' : ''}` : '';
     const after = s.main ? { resume: 'then back to the song', next: 'then the next song', stop: 'then stop' }[s.after] || '' : '';
     const key = soonKey(s), n = (s.list || []).length, open = n && soonOpen.has(key), nSkip = (s.list || []).filter(x => x.skipped).length;
     const at = `data-sid="${esc(s.id)}" data-skey="${esc(key)}"`;
-    const time = `<b>${esc(hmShow(s.time))}${s.until ? `–${esc(hmShow(s.until))}` : ''}</b>`;
+    const time = s.finish ? `<b>${esc(hmShow(String(s.start || '').slice(0, 5)))}–${esc(hmShow(s.time))}</b>` : `<b>${esc(hmShow(s.time))}${s.until ? `–${esc(hmShow(s.until))}` : ''}</b>`;
     if (s.skipped) {
       return `<div class="row soon-row skipped" ${at} title="Open this schedule">
       <span class="soon-time">${time}<small>skipped</small></span>
       <div class="t"><div>${esc(songsTxt || s.name || 'Scheduled songs')}</div><div class="sub">${esc(s.name || 'Schedule')} · skipped — nothing plays at this time</div></div>
-      <button class="soon-btn" data-unskip title="Play it at ${esc(hmShow(s.time))} after all">${icon('refresh')}<span>Undo</span></button>
+      <button class="soon-btn" data-unskip title="${s.finish ? `Play it after all, to end at ${esc(hmShow(s.time))}` : `Play it at ${esc(hmShow(s.time))} after all`}">${icon('refresh')}<span>Undo</span></button>
     </div>`;
     }
     if (s.allSkipped) songsTxt = 'Every song skipped — nothing plays';
     const drop = n && !s.allSkipped ? `<button class="fo-drop ${open ? 'open' : ''}" data-soonopen title="${open ? 'Hide' : 'Show'} the songs it plays — each can be skipped">${n} song${n === 1 ? '' : 's'}${nSkip ? ` · ${nSkip} skipped` : ''}${icon('chev')}</button>` : '';
     return `<div class="row soon-row ${s.allSkipped ? 'all-off' : ''}" ${at} title="Open this schedule">
       <span class="soon-time">${time}<small>${esc(soonWhen(s.mins))}</small></span>
-      <div class="t"><div class="soon-what"><span class="soon-names">${esc(songsTxt || s.name || 'Scheduled songs')}</span>${s.main ? preTag(s.pre, 'main') : ''}${drop}</div>
-        <div class="sub">${esc(s.name || 'Schedule')} · ${s.count} song${s.count === 1 ? '' : 's'} · ${esc(where)}${after ? ', ' + esc(after) : ''}</div></div>
+      <div class="t"><div class="soon-what"><span class="soon-names">${esc(songsTxt || s.name || 'Scheduled songs')}</span>${s.main && !s.finish ? preTag(s.pre, 'main') : ''}${drop}</div>
+        <div class="sub">${esc(s.name || 'Schedule')} · ${s.count} song${s.count === 1 ? '' : 's'}${esc(fin)} · ${esc(where)}${after ? ', ' + esc(after) : ''}</div></div>
       <button class="soon-btn" data-skip title="Don’t play it this time, or today">${icon('next')}<span>Skip</span>${icon('chev')}</button>
     </div>` + (open ? soonSongsHtml(s) : '');
   }).join('');
@@ -4434,6 +4656,7 @@ const soonAsk = async (params, okMsg) => { const r = await q('soonSkip', params,
 $('#schedSoon').addEventListener('click', async (e) => {
   const row = e.target.closest('[data-sid]'); if (!row) return;
   const key = row.dataset.skey, time = (key || '').split(' ')[2] || '';
+  const fin = (Array.isArray(ST.soon) ? ST.soon : []).some(x => soonKey(x) === key && x.finish);      // (that time is an END time)
   if (!e.target.closest('[data-soonopen]') && e.target.closest('[data-unskip],[data-songon],[data-songskip],[data-skip]') && !lockIsOpen() && !(await lockGate('change'))) return;
   if (e.target.closest('[data-unskip]')) { soonAsk({ key, skip: false }); return; }
   // the songs of a time: shown / hidden; one of them skipped or put back
@@ -4442,14 +4665,14 @@ $('#schedSoon').addEventListener('click', async (e) => {
   if (song) {
     const k = song.dataset.k, nm = song.querySelector('.nm')?.textContent || 'this song';
     if (e.target.closest('[data-songon]')) soonAsk({ key, song: k, skip: false });
-    else if (e.target.closest('[data-songskip]')) soonAsk({ key, song: k, skip: true }, `“${nm}” will not play at ${hmShow(time)}`);
+    else if (e.target.closest('[data-songskip]')) soonAsk({ key, song: k, skip: true }, fin ? `“${nm}” will not play this time — the others start later, to end at ${hmShow(time)}` : `“${nm}” will not play at ${hmShow(time)}`);
     return;
   }
   const sk = e.target.closest('[data-skip]');
   if (sk) {
     const b = sk.getBoundingClientRect();
     showMenu({ preventDefault() {}, clientX: b.left, clientY: b.bottom + 2 }, [
-      { label: `Skip this time (${hmShow(time)} only)`, icon: 'next', action: () => soonAsk({ key, skip: true }) },
+      { label: fin ? `Skip this time (only the one that ends at ${hmShow(time)})` : `Skip this time (${hmShow(time)} only)`, icon: 'next', action: () => soonAsk({ key, skip: true }) },
       { label: 'Skip today (all its times today)', icon: 'x', action: () => soonAsk({ key, skip: true, day: true }) },
     ]);
     return;
@@ -4460,7 +4683,9 @@ $('#schedSoon').addEventListener('click', async (e) => {
   if (!r.ok) return;
   SCHED = r; renderSchedules();
   const it = SCHED.items.find(x => x.id === row.dataset.sid);
-  if (it) editSchedule(it);
+  // (the operator lock: while the PIN is asked the schedule waits for it — editSchedule; the PIN not given, or the
+  // window closed meanwhile: nothing opens)
+  if (it && (schedAfterPin || !$('#schedModal').hidden)) editSchedule(it);
 });
 // ---- History: the Play log (every song played) and the Schedule log (what each schedule did) — text files on the Pi, one a month ----
 var logKind = 'play', logLines = { play: null, sched: null }, logInfo = { play: null, sched: null };
@@ -4518,6 +4743,74 @@ $('#schedLogSave').onclick = () => {
   if (!lines || !lines.length) { toast('Nothing to save yet'); return; }
   downloadText(lines.join('\r\n') + '\r\n', `${logKind === 'play' ? 'Play log' : 'Schedule log'}.txt`, 'text/plain;charset=utf-8');
 };
+// ---- History › Print… : the Pi makes a page made for paper (logprint.html), with the days of ITS clock; this browser
+// prints it or saves it as a PDF (its own print window). The name and the logo at the top are kept on the Pi. ----
+var prHead = { name: '', logo: '' };
+function prSay(t) { const s = $('#prSay'); s.textContent = t || ''; s.hidden = !t; }
+function prShow() {
+  const own = $('#prWhen').value === 'own';
+  $('#prDates').hidden = $('#prDatesGap').hidden = !own;
+  if (own && !$('#prFrom').value && !$('#prTo').value) $('#prFrom').value = $('#prTo').value = (SCHED && SCHED.today) || '';
+  $('#prPlayBox').hidden = $('#prKind').value !== 'play';
+  const img = $('#prLogo'); img.hidden = !prHead.logo; if (prHead.logo) img.src = prHead.logo; else img.removeAttribute('src');
+  $('#prLogoNo').hidden = !!prHead.logo; $('#prLogoOff').hidden = !prHead.logo;
+}
+async function openPrint() {
+  const r = await q('printHead', {}, true);
+  if (!r || r.ok === false) { toast('This Pi can’t print a log yet — update the Pi.', true); return; }
+  prHead = { name: r.name || '', logo: r.logo || '' };
+  $('#prKind').value = logKind; $('#prName').value = prHead.name; prSay('');
+  prShow(); openModal('#printModal');
+}
+async function prGo() {
+  const days = $('#prWhen').value, btn = $('#prPrint'); if (btn.disabled) return;
+  let from = $('#prFrom').value, to = $('#prTo').value;
+  if (days === 'own') { if (!from || !to) { prSay('Choose both days.'); return; } if (from > to) [from, to] = [to, from]; }
+  // (the new tab is opened with the press itself — a browser stops one that comes later — and gets its page when the Pi has looked)
+  const tab = window.open('', '_blank');
+  btn.disabled = true; prSay('');
+  let r;
+  try { r = await q('printLog', { kind: $('#prKind').value, days, ...(days === 'own' ? { from, to } : {}), songs: $('#prSongs').checked, totals: $('#prTotals').checked }, true); }
+  finally { btn.disabled = false; }
+  if (!r || r.ok === false || !r.path) { if (tab) tab.close(); if (!r || !r.cancelled) prSay((r && r.error) || 'This Pi can’t print a log yet — update the Pi.'); return; }
+  const url = `${r.path}?k=${encodeURIComponent(KEY)}&${r.query}&print=1`;
+  if (tab) { tab.location.replace(url); closeModal($('#printModal')); toast('The page is in a new tab — choose your printer there, or “Save as PDF”'); }
+  else { $('#prSay').innerHTML = `This browser did not open a new tab. <a href="${esc(url)}" target="_blank" rel="noopener">Open the page to print</a>`; $('#prSay').hidden = false; }
+}
+// a picture made small before it goes to the Pi: at most 800 wide and 300 high, as PNG ('' : it can't be read)
+function prSmall(file) {
+  return new Promise((res) => {
+    const img = new Image(), url = URL.createObjectURL(file), done = (d) => { URL.revokeObjectURL(url); res(d); };
+    img.onload = () => {
+      const k = Math.min(1, 800 / img.naturalWidth, 300 / img.naturalHeight), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      let d = ''; try { c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); d = c.toDataURL('image/png'); } catch {}
+      done(d);
+    };
+    img.onerror = () => done('');
+    img.src = url;
+  });
+}
+// (the name and the logo are changed on the Pi: the operator lock asks for the PIN, as for a setting)
+async function prHeadSend(p) {
+  const r = await q('printHeadSet', p, true);
+  if (r && r.ok) { prHead = { name: r.name || '', logo: r.logo || '' }; prSay(''); }
+  else if (r && r.error && !r.cancelled) prSay(r.error);
+  $('#prName').value = prHead.name; prShow();
+}
+$('#printBtn').onclick = openPrint;
+$('#prCancel').onclick = () => closeModal($('#printModal'));
+$('#prWhen').onchange = $('#prKind').onchange = prShow;
+$('#prName').addEventListener('change', () => prHeadSend({ name: $('#prName').value.trim() }));
+$('#prLogoPick').onclick = () => { $('#prLogoFile').value = ''; $('#prLogoFile').click(); };
+$('#prLogoFile').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  const logo = await prSmall(f);
+  if (!logo) { prSay('That picture could not be read. Use a PNG or JPG file.'); return; }
+  prHeadSend({ logo });
+});
+$('#prLogoOff').onclick = () => prHeadSend({ logo: '' });
+$('#prPrint').onclick = prGo;
 // the schedule log changes as schedules run: an open History tab reads it again
 function logOnSched() { if (!$('#schedModal').hidden && !$('#schedLogView').hidden && logKind === 'sched') loadLogKind().then((ok) => ok !== false && renderSchedLog()); }
 function openPlayLog() { openScheduler(); showSchedLog('', 'play'); }
@@ -4537,11 +4830,49 @@ $('#schedList').addEventListener('click', async (e) => {
 });
 
 // ---- one schedule ----
+// a time is a start (“Starts at”, the default) or an end: “Ends at” — the Pi adds up the songs' lengths and starts them
+// that much earlier (finish: the times that are END times). seLen: how long this schedule's songs play and when they start
+// for each end time (schedulePreview) — asked again when the songs, the sound card or the end times change
+let seKind = 'start', seLen = { sig: '' };
+// “When its time comes” (soft): 0 start at the time (as it always did) · -1 wait until the playing song has ended ·
+// 5 … 60: wait for it, so many minutes at most. Only on the player's own sound card, and not for an “Ends at” time.
+const SOFT_LIST = [-1, 5, 10, 15, 30, 60];
+function softOf(it) { return it && SOFT_LIST.includes(+it.soft) ? +it.soft : 0; }
+function seLengthAsk() {
+  const it = seItem; if (!it || !it.finish.length) return;
+  const sig = JSON.stringify([it.card || 'main', it.songs.map(s => s.path), it.finish.slice().sort()]);
+  if (sig === seLen.sig) return;
+  if (!it.songs.length) { seLen = { sig, secs: 0 }; return; }
+  seLen = { sig, busy: true };
+  q('schedulePreview', { item: { id: it.id, songs: it.songs.map(s => ({ path: s.path, name: s.name, ...(s.from ? { from: s.from } : {}) })), card: it.card || 'main', times: it.times, finish: it.finish } }, true).then((r) => {
+    if (seItem !== it || seLen.sig !== sig) return;       // (changed meanwhile: asked again)
+    seLen = r && r.ok ? { sig, secs: +r.secs || 0, unknown: r.unknown || [], starts: r.starts || {} } : { sig, secs: 0 };
+    renderSeTimes();
+  });
+}
+// each time with its end (“until”, optional); a YouTube live needs one: a time without it is outlined in amber.
+// An end time shows when its songs start
+function renderSeTimes() {
+  const it = seItem; if (!it) return;
+  seLengthAsk();
+  const ends = it.ends || {}, hasLive = it.songs.some(s => liveLinkOf(s.path));
+  const x = (t) => `<button data-t="${esc(t)}" title="Take this time out">${icon('x')}</button>`;
+  const chip = (t) => {
+    if (!it.finish.includes(t)) return `<span class="se-chip${hasLive && !ends[t] ? ' warn' : ''}" title="${ends[t] ? `From ${esc(t)} until ${esc(ends[t])}` : hasLive ? 'A YouTube live needs an end time: take this time out and add it again with “until”' : ''}">${esc(t)}${ends[t] ? ` – ${esc(ends[t])}` : ''}${x(t)}</span>`;
+    const bad = hasLive ? 'a YouTube live has no length' : seLen.unknown && seLen.unknown.length ? `the length of “${seLen.unknown[0]}” can’t be read` : '';
+    const st = (seLen.starts || {})[t];
+    const start = bad || (seLen.busy ? 'reading the length…' : st ? `starts ${st}` : !it.songs.length ? 'add songs to see the start' : 'the start is worked out when you save');
+    return `<span class="se-chip${bad ? ' warn' : ''}" title="The songs finish at ${esc(t)}${!bad && seLen.secs > 0 ? ` — together they are ${fmtTime(Math.round(seLen.secs))} long` : ''}">ends ${esc(t)} <small>· ${esc(start)}</small>${x(t)}</span>`;
+  };
+  $('#seTimes').innerHTML = it.times.length ? it.times.map(chip).join('') : '<span class="sub">No time yet — choose one below and press “Add this time”.</span>';
+}
 function editSchedule(it) {
   if (schedAfterPin) { schedAfterPin.push(() => editSchedule(it)); return; }
   $('#recSchedEditView').hidden = true; rsItem = null;
   seItem = it ? JSON.parse(JSON.stringify(it)) : { name: '', songs: [], times: [], ends: {}, repeat: 'daily', date: '', days: [], card: 'main', after: 'resume', volume: 80, enabled: true };
   if (!seItem.ends) seItem.ends = {};
+  seItem.finish = Array.isArray(seItem.finish) ? seItem.finish : [];
+  seKind = 'start'; seLen = { sig: '' };
   $('#seUntil').value = '';
   seItem.ui = seItem.repeat === 'date' && SCHED && seItem.date === SCHED.today ? 'today' : seItem.repeat;
   if (!seItem.date && SCHED) seItem.date = SCHED.today;
@@ -4567,10 +4898,13 @@ function renderEditor() {
       <button class="icon-btn small" data-act="rm" title="Take it out">${icon('x')}</button>
     </div>`; }).join('') : '<div class="empty small">No songs yet — search the library below, add a file, a playlist, the playing song or a YouTube link.</div>';
   it.times.sort();
-  const ends = it.ends || {};
-  const hasLive = it.songs.some(s => liveLinkOf(s.path));
-  $('#seTimes').innerHTML = it.times.length ? it.times.map(t => `<span class="se-chip${hasLive && !ends[t] ? ' warn' : ''}" title="${ends[t] ? `From ${esc(t)} until ${esc(ends[t])}` : hasLive ? 'A YouTube live needs an end time: take this time out and add it again with “until”' : ''}">${esc(t)}${ends[t] ? ` – ${esc(ends[t])}` : ''}<button data-t="${esc(t)}" title="Take this time out">${icon('x')}</button></span>`).join('')
-    : '<span class="sub">No time yet — choose one below and press “Add this time”.</span>';
+  renderSeTimes();
+  const byEnd = seKind === 'end';
+  $('#seTimeKind').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.k === seKind));
+  $('#seUntilBox').hidden = byEnd;
+  $('#seTimeNote').textContent = byEnd
+    ? '“Ends at”: the songs finish at this time. The Pi adds up their lengths and starts them that much earlier — a 5-minute song that ends at 07:00 starts at 06:55. If music is playing, it fades out just before the start.'
+    : '“Starts at”: the songs start at this time. “until” is optional: the scheduled songs stop at that time, then what you choose below. A YouTube live needs it (a live stream never ends by itself); until then it reconnects by itself if it drops.';
   $('#seRepeat').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.r === it.ui));
   $('#seDateRow').hidden = it.ui !== 'date';
   $('#seDays').hidden = it.ui !== 'days';
@@ -4578,13 +4912,19 @@ function renderEditor() {
   const main = it.card === 'main' || (DEV && it.card === DEV.out);
   $('#seAfterBox').hidden = !main;
   $('#sePreBox').hidden = !main;
-  const pre = main ? Math.max(0, Math.min(300, Math.round(+it.fadeBefore) || 0)) : 0;
+  // (a wait for the playing song takes the place of “fade out before”: that row is put away, and comes back with “Start at the time”)
+  const soft = main ? softOf(it) : 0, finT = soft ? (it.finish || []).filter(t => it.times.includes(t)) : [];
+  if (document.activeElement !== $('#seSoft')) $('#seSoft').value = String(softOf(it));
+  $('.se-pre').hidden = soft !== 0;
+  $('#seSoftFin').hidden = !finT.length;
+  $('#seSoftFin').textContent = finT.length ? `Not for the “Ends at” time${finT.length === 1 ? '' : 's'} (${finT.join(', ')}): ${finT.length === 1 ? 'it starts' : 'they start'} by ${finT.length === 1 ? 'itself' : 'themselves'}, to end on time.` : '';
+  const pre = main && !soft ? Math.max(0, Math.min(300, Math.round(+it.fadeBefore) || 0)) : 0;
   $('#sePreOn').checked = pre > 0;
   $('#sePreSecs').disabled = !pre;
   if (pre && document.activeElement !== $('#sePreSecs')) $('#sePreSecs').value = pre;
   $('#seAfter').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.a === (it.after || 'resume')));
   $('#seCardNote').textContent = main
-    ? `${pre ? `From ${pre} s before its time the music fades out, and the scheduled songs start exactly at the time, at the volume set here` : `At its time the music fades out (fade-out length ${SET.fadeLen || 3} s), the scheduled songs play at the volume set here`} — shown in amber in the queue — and each leaves the queue when it has played. Then what you choose below. While they play the volume slider shows their volume; yours is back after them.`
+    ? `${soft ? `At its time the playing song plays to its end first${soft > 0 ? ` (${soft} minutes at most)` : ''}, then the scheduled songs play at the volume set here` : pre ? `From ${pre} s before its time the music fades out, and the scheduled songs start exactly at the time, at the volume set here` : `At its time the music fades out (fade-out length ${SET.fadeLen || 3} s), the scheduled songs play at the volume set here`} — shown in amber in the queue — and each leaves the queue when it has played. Then what you choose below. While they play the volume slider shows their volume; yours is back after them.`
     : 'They play on this sound card alongside the music, at the volume set here — the music on the player’s card keeps playing.';
 }
 function fillSchedCards() {
@@ -4618,11 +4958,14 @@ async function fillSchedPlaylists() {
   const items = (r && r.items) || [];
   sel.innerHTML = '<option value="">Add a playlist…</option>' + items.map(p => `<option value="${esc(p.name)}">${esc(p.name)} (${p.count})</option>`).join('');
 }
-function seAdd(list) {
+// (it: the schedule that was open when "Add" was pressed — a slow answer (a playlist, a YouTube link) that comes after the
+// editor was closed, or after another schedule was opened, adds nothing)
+function seAdd(list, it = seItem) {
+  if (!it || seItem !== it) return;
   let n = 0;
   for (const s of list) {
     if (!s || !s.path) continue;
-    seItem.songs.push({ path: s.path, name: s.name || '', sub: s.sub || '' }); n++;
+    it.songs.push({ path: s.path, name: s.name || '', sub: s.sub || '' }); n++;
   }
   renderEditor();
   if (n) toast(n === 1 ? `Added “${list[0].name || 'song'}”` : `Added ${n} songs`);
@@ -4671,6 +5014,11 @@ function bkLast(l, what) {
   return l.ok ? `${bkWhen(l.at)} · <span class="se-where pi">OK</span>${l.size ? ' · ' + fmtBytes(l.size) : ''}`
     : `${bkWhen(l.at)} · <span class="se-where gone">not made</span> ${esc(l.error || '')}`;
 }
+// what a backup holds (a Pi that says holds: 'all' — an older one keeps the old words), and what a restore of it does
+const BK_HOLDS = 'The backup holds every setting of this Pi: the audio player’s and the video player’s queues, playlists, schedules and options, the TV screen and its schedules, the library folders, what this Pi does, the names and the orders. A restore keeps this Pi’s own NAS connections, backup settings and phone hotspot. The file saved to this computer holds no PIN: a restore from it keeps the PINs of this Pi.';
+const bkRestoreWords = (file) => (BK && BK.holds === 'all'
+  ? `Every setting of this Pi becomes the backup’s — the audio player’s and the video player’s (a backup made by an older version holds the audio player’s only: the rest stays).${file ? ' The file holds no PIN: this Pi’s PINs stay.' : ' Scheduled songs missing here are copied back from the NAS.'} This Pi’s NAS connections, backup settings and phone hotspot stay. The player restarts.`
+  : `Settings, schedules, playlists and favourites become the backup’s${file ? '.' : '; Scheduled songs missing here are copied back from the NAS.'} This Pi’s NAS connections and backup settings stay. The player restarts.`);
 function renderBackup() {
   const b = BK, box = $('#bkBox'); if (!b || !box) return;
   const img = b.image && b.image.state === 'running' ? b.image : null;
@@ -4680,7 +5028,8 @@ function renderBackup() {
     <div class="pl-folder"><i>${svg('nas')}</i><div class="t"><div>Backup folder on the NAS</div><div class="sub">${esc(b.hostDir || 'Add a NAS first (Settings › Storage › NAS)')}</div></div></div>
     <div class="set-row inline"><button id="bkFolder">Choose folder…</button></div>
 
-    <div class="bk-part"><b>Player backup</b> — settings, schedules, playlists, favourites and the Scheduled songs</div>
+    <div class="bk-part"><b>Player backup</b> — ${b.holds === 'all' ? 'every setting of this Pi, and the Scheduled songs' : 'settings, schedules, playlists, favourites and the Scheduled songs'}</div>
+    ${b.holds === 'all' ? `<div class="set-note flush">${BK_HOLDS}</div>` : ''}
     <div class="set-row"><label class="check"><input type="checkbox" id="bkDaily"${b.daily ? ' checked' : ''}> Every day at</label> <input type="time" id="bkTime" class="bk-time" value="${esc(b.time)}"></div>
     <label class="set-row check"><input type="checkbox" id="bkAfter"${b.afterChange ? ' checked' : ''}> Also a few minutes after a schedule or a setting changes</label>
     <label class="set-row">Keep the newest <select id="bkKeep">${opt([[7, '7'], [14, '14'], [30, '30'], [60, '60']], b.keep)}</select></label>
@@ -4730,7 +5079,7 @@ $('#bkBox').addEventListener('click', async (e) => {
   else if (t.dataset.bkr !== undefined) {
     const x = BK.backups[+t.dataset.bkr]; if (!x) return;
     const sure = await confirmBox({ message: `Restore the backup of ${bkName(x.name)} (${x.host})?`, ok: 'Restore', danger: true,
-      detail: 'Settings, schedules, playlists and favourites become the backup’s; Scheduled songs missing here are copied back from the NAS. This Pi’s NAS connections and backup settings stay. The player restarts.' });
+      detail: bkRestoreWords(false) });
     if (!sure) return;
     const r = await q('backupRestore', { file: x.file });
     if (r.ok) bkAfterRestore(r);
@@ -4745,7 +5094,7 @@ $('#bkFile').addEventListener('change', async (e) => {
   let data;
   try { data = JSON.parse(await f.text()); } catch { toast('That file is not a backup', true); return; }
   const sure = await confirmBox({ message: `Restore “${f.name}”?`, ok: 'Restore', danger: true,
-    detail: 'Settings, schedules, playlists and favourites become the backup’s. This Pi’s NAS connections and backup settings stay. The player restarts.' });
+    detail: bkRestoreWords(true) });
   if (!sure) return;
   const r = await q('backupImport', { data });
   if (r.ok) bkAfterRestore(r);
@@ -4767,16 +5116,16 @@ const START_PRESETS = [30, 60, 120, 300];
 const SLIDE_PRESETS = [3, 5, 8, 10, 15, 20, 30, 60];
 // a slideshow picture's small copy
 function tvSlideThumb(name, mtime, cls = '') {
-  return `<span class="tv-thumb ${cls}"><img src="/api/tvimg?k=${encodeURIComponent(KEY)}&name=${encodeURIComponent(name)}&slide=1&v=${Math.round(mtime || 0)}" alt="" loading="lazy" onerror="this.classList.add('bad')"></span>`;
+  return `<span class="tv-thumb ${cls}"><img src="/api/tvimg?k=${encodeURIComponent(KEY)}&name=${encodeURIComponent(name)}&slide=1&v=${Math.round(mtime || 0)}" alt="" loading="lazy"></span>`;
 }
 // a video's small picture (made by the Pi from a second in; none without ffmpeg)
 function tvVidThumb(name, mtime, cls = '') {
-  return `<span class="tv-thumb vid ${cls}"><img src="/api/tvimg?k=${encodeURIComponent(KEY)}&name=${encodeURIComponent(name)}&video=1&v=${Math.round(mtime || 0)}" alt="" loading="lazy" onerror="this.classList.add('bad')"></span>`;
+  return `<span class="tv-thumb vid ${cls}"><img src="/api/tvimg?k=${encodeURIComponent(KEY)}&name=${encodeURIComponent(name)}&video=1&v=${Math.round(mtime || 0)}" alt="" loading="lazy"></span>`;
 }
 // a YouTube link's picture (YouTube's own, for a video); a playlist / a channel: the YouTube mark
 function tvYtThumb(link, cls = '') {
   const id = (/[?&]v=([\w-]{11})/.exec(String(link || '')) || [])[1];
-  return id ? `<span class="tv-thumb vid ${cls}"><img src="https://i.ytimg.com/vi/${id}/mqdefault.jpg" alt="" loading="lazy" onerror="this.classList.add('bad')"></span>`
+  return id ? `<span class="tv-thumb vid ${cls}"><img src="https://i.ytimg.com/vi/${id}/mqdefault.jpg" alt="" loading="lazy"></span>`
     : `<span class="tv-thumb yt ${cls}"><span>${/playlist/.test(String(link)) ? 'Playlist' : link ? 'Live' : ''}</span></span>`;
 }
 // the start screen preview's address changes when something on it changes (the Pi makes it again)
@@ -4789,8 +5138,11 @@ const loadTv = loader(async () => { const r = await q('tv', {}, true); if (r.ok)
 const tvSrc = (name, mtime, prev = true) => `/api/tvimg?k=${encodeURIComponent(KEY)}&name=${encodeURIComponent(name)}${prev ? '&prev=1' : ''}&v=${Math.round(mtime || 0)}`;
 const tvDay = (date, long) => { const [y, m, d] = date.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString([], long ? { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' } : { weekday: 'short', day: 'numeric', month: 'short' }); };
 const tvDmy = (date) => date.split('-').reverse().join('-');
+// a picture that can't be shown (the file is gone, no small picture of it): hidden, not a broken-picture mark — a listener,
+// as the page allows no script in its markup
+document.addEventListener('error', (e) => { const t = e.target; if (t && t.tagName === 'IMG' && t.closest('.tv-thumb')) t.classList.add('bad'); }, true);
 function tvThumb(name, mtime, cls = '') {
-  return name ? `<span class="tv-thumb ${cls}"><img src="${tvSrc(name, mtime)}" alt="" loading="lazy" onerror="this.classList.add('bad')"></span>` : `<span class="tv-thumb ${cls} black"></span>`;
+  return name ? `<span class="tv-thumb ${cls}"><img src="${tvSrc(name, mtime)}" alt="" loading="lazy"></span>` : `<span class="tv-thumb ${cls} black"></span>`;
 }
 function renderTv() {
   // BK (Pi) Player: no "TV screen (HDMI)" section on this page (the TV's modes are on the Home screen) — only the Start screen
@@ -5117,7 +5469,7 @@ function drawTvStart(t, box) {
         <textarea id="tvStartText" rows="4" maxlength="300" spellcheck="false" placeholder="e.g. Om Shanti — welcome">${esc(tvTextDraft !== null ? tvTextDraft : t.startText || '')}</textarea>
         ${t.startErr ? `<div class="tv-err">${esc(t.startErr)}</div>` : ''}
       </div>
-      <span class="tv-thumb tv-start-prev${vertical ? ' tall' : ''}" title="The start screen, as the TV shows it"><img src="/api/tvimg?k=${encodeURIComponent(KEY)}&start=1&v=${tvStartV(t, def)}" alt="" onerror="this.classList.add('bad')"></span>
+      <span class="tv-thumb tv-start-prev${vertical ? ' tall' : ''}" title="The start screen, as the TV shows it"><img src="/api/tvimg?k=${encodeURIComponent(KEY)}&start=1&v=${tvStartV(t, def)}" alt=""></span>
     </div>
     <div class="tv-start-btns">
       <button id="tvStartSave"${tvTextDraft !== null && tvTextDraft !== (t.startText || '') ? ' class="primary"' : ''}>Save the text</button>
@@ -5660,6 +6012,7 @@ function netKeepCheck() {
 
 // ---- Settings › Network › Wi-Fi: on / off (with the country), search, join (also a hidden network), forget ----
 let WIFI = null, WSCAN = null, wifiJoin = null, wifiBusy = '', wifiUpping = '', wifiSavedOpen = true;
+let wifiDrawn = null;          // (the join form on screen: what is typed in it stays with it)
 const loadWifi = loader(async () => { const r = await q('wifi', {}, true); if (r.ok) { WIFI = r; renderWifi(); } window.loadHotspot?.(); });   // (the Phone hotspot card, web/hotspot.js, follows the Wi-Fi card)
 // Wi-Fi changes by itself for a while (just turned on: it joins a saved network): read it again a few times
 function wifiFollow() { for (const ms of [4000, 10000, 20000]) setTimeout(() => { if (!$('#settingsModal').hidden && !wifiBusy) loadWifi(); }, ms); }
@@ -5684,6 +6037,13 @@ function renderWifi() {
   }
   const cur = w.current, nets = WSCAN && WSCAN.networks;
   const join = wifiJoin;
+  // what is typed in the join form stays through a redraw (Wi-Fi read again by itself, a connect that failed, the security
+  // chosen): the page holds it only while that form is open — not for another network's form, and never in the markup
+  const a0 = document.activeElement, same = !!join && join === wifiDrawn;
+  const typing = same && a0 && (a0.id === 'wifiSsid' || a0.id === 'wifiPass') ? { id: a0.id, s: a0.selectionStart, e: a0.selectionEnd } : null;
+  if (same && $('#wifiSsid')) join.ssid = $('#wifiSsid').value;
+  if (same && $('#wifiPass')) join.pass = $('#wifiPass').value;
+  if (same && $('#wifiShowPass')) join.show = $('#wifiShowPass').checked;
   const joinForm = join ? `
     <div class="wifi-join">
       <div class="set-row"><b>${join.hidden ? 'Add a hidden network' : `Join “${esc(join.ssid)}”`}</b></div>
@@ -5717,7 +6077,13 @@ function renderWifi() {
     ${join && !join.hidden ? joinForm : ''}
     ${saved ? `<details class="bk-list"${wifiSavedOpen ? ' open' : ''}><summary>Saved Wi-Fi networks (${w.saved.length})</summary>${saved}</details>` : ''}</div>`;
   const det = box.querySelector('details'); if (det) det.addEventListener('toggle', () => { wifiSavedOpen = det.open; });
-  if (join) setTimeout(() => (($('#wifiSsid') && !$('#wifiSsid').value) ? $('#wifiSsid') : $('#wifiPass'))?.focus(), 30);
+  wifiDrawn = join;
+  const pass = $('#wifiPass');
+  if (join && pass) { pass.value = join.pass || ''; if (join.show) { pass.type = 'text'; $('#wifiShowPass').checked = true; } }
+  // typing in a box while Wi-Fi is read again: the box keeps the typing place
+  const back = typing && document.getElementById(typing.id);
+  if (back) { back.focus(); try { back.setSelectionRange(typing.s, typing.e); } catch {} }
+  else if (join) setTimeout(() => (($('#wifiSsid') && !$('#wifiSsid').value) ? $('#wifiSsid') : $('#wifiPass'))?.focus(), 30);
 }
 $('#wifiBox').addEventListener('change', (e) => {
   if (e.target.id === 'wifiShowPass') $('#wifiPass').type = e.target.checked ? 'text' : 'password';
@@ -5965,7 +6331,7 @@ async function loadSchedSettings() {
   const next = items.filter(i => i.enabled && i.next && !i.done).sort((a, b) => (a.next.date + a.next.time).localeCompare(b.next.date + b.next.time))[0];
   $('#setSchedSum').innerHTML = !items.length ? 'No schedules yet.'
     : `${items.length} schedule${items.length === 1 ? '' : 's'}` + (!r.on ? ' · <b>all off</b>'
-      : next ? ` · next: <b>${esc(next.next.today ? 'today ' + next.next.time : whenText(next.next))}</b> “${esc(next.name || (next.songs[0] && next.songs[0].name) || 'Schedule')}”` : '');
+      : next ? ` · next: <b>${esc(next.next.today && !next.next.finish ? 'today ' + next.next.time : whenText(next.next))}</b> “${esc(next.name || (next.songs[0] && next.songs[0].name) || 'Schedule')}”` : '');
   const c = r.copies || {};
   $('#setSchedFolder').textContent = (r.folder || '') +
     (c.count ? `  ·  ${c.count} cop${c.count === 1 ? 'y' : 'ies'} of NAS / pendrive songs (${fmtBytes(c.bytes)})` : '') +
@@ -6001,24 +6367,26 @@ $('#seSearch').addEventListener('input', seSearch);
 $('#seResults').addEventListener('click', (e) => { const r = e.target.closest('.se-res'); if (r) seAdd([$('#seResults')._list[+r.dataset.i]]); });
 $('#sePlaylist').addEventListener('change', async (e) => {
   const name = e.target.value; e.target.value = ''; if (!name) return;
+  const it = seItem;
   const r = await q('playlistSongs', { name });
-  if (r.ok) seAdd(r.items || []);
+  if (r.ok) seAdd(r.items || [], it);
 });
 $('#sePlaying').onclick = () => {
   if (!ST.path || ST.sched) { toast('Nothing is playing'); return; }
   seAdd([{ path: ST.path, name: ST.title, sub: ST.folder }]);
 };
 $('#seYtAdd').onclick = async () => {
-  const text = $('#seYt').value.trim();
+  const text = $('#seYt').value.trim(), it = seItem;
   // a channel's live page: what the channel streams live at the scheduled time (it need not be live now)
   const live = liveLinkOf(text);
   if (live) {
     const b = $('#seYtAdd'); b.disabled = true; b.textContent = 'Reading…';
     const r = await q('ytLiveCheck', { url: live }, true);
     b.disabled = false; b.textContent = 'Add';
+    if (seItem !== it) return;      // (another schedule is open by now, or none)
     if (!r.ok) { toast(r.error || 'Could not read that link', true); return; }
     const who = r.channel || decodeURIComponent(live.replace(/^https:\/\/www\.youtube\.com\/(?:channel\/|c\/|user\/)?/, '').replace(/\/live$/, ''));
-    seAdd([{ path: r.link, name: `${who} — live`, sub: 'YouTube live' }]);
+    seAdd([{ path: r.link, name: `${who} — live`, sub: 'YouTube live' }], it);
     $('#seYt').value = '';
     toast(r.live ? `“${who}” is live now${r.title ? ` (“${r.title}”)` : ''} — give each time an end time (“until”)`
       : `Added “${who}” — not live now (${r.upcoming ? 'a live stream is coming' : r.note || 'not live'}); it plays what is live at the scheduled time. Give each time an end time (“until”)`);
@@ -6028,12 +6396,13 @@ $('#seYtAdd').onclick = async () => {
   const b = $('#seYtAdd'); b.disabled = true; b.textContent = 'Reading…';
   const r = await q('ytResolve', { text }, true);
   b.disabled = false; b.textContent = 'Add';
+  if (seItem !== it) return;
   if (!r.ok) { toast(r.error || 'Could not read that link', true); return; }
   const add = [];
   for (const row of r.items || []) for (const v of row.items || []) if (!v.unavailable && !v.upcoming) add.push({ path: 'https://www.youtube.com/watch?v=' + v.id, name: v.title, sub: 'YouTube' + (v.channel ? ' · ' + v.channel : '') + (v.live ? ' · LIVE' : '') });
   if (!add.length) { toast((r.items && r.items[0] && r.items[0].error) || 'Nothing to add from that link', true); return; }
   $('#seYt').value = '';
-  seAdd(add);
+  seAdd(add, it);
 };
 $('#seYt').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#seYtAdd').click(); } });
 $('#seSongs').addEventListener('click', (e) => {
@@ -6044,11 +6413,16 @@ $('#seSongs').addEventListener('click', (e) => {
   if (b.dataset.act === 'down' && i < s.length - 1) [s[i + 1], s[i]] = [s[i], s[i + 1]];
   renderEditor();
 });
+$('#seTimeKind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (!b || !seItem) return; seKind = b.dataset.k; renderEditor(); $('#seTime').focus(); });
+$('#seSoft').addEventListener('change', (e) => { if (!seItem) return; seItem.soft = +e.target.value || 0; renderEditor(); });
 $('#seTimeAdd').onclick = () => {
-  const t = $('#seTime').value, u = $('#seUntil').value;
+  const byEnd = seKind === 'end', t = $('#seTime').value, u = byEnd ? '' : $('#seUntil').value;
   if (!/^\d{2}:\d{2}$/.test(t)) { toast('Choose a time', true); return; }
   if (u && u === t) { toast('The end time is the same as the start', true); return; }
+  if (byEnd && seItem.songs.some(s => liveLinkOf(s.path))) { toast('A YouTube live has no length, so it can’t use “Ends at” — use “Starts at” with “until”', true); return; }
   if (!seItem.times.includes(t)) seItem.times.push(t);
+  seItem.finish = seItem.finish.filter(x => x !== t);      // (the same time again: as it is chosen now)
+  if (byEnd) seItem.finish.push(t);
   seItem.ends = { ...(seItem.ends || {}) };
   if (u) seItem.ends[t] = u; else delete seItem.ends[t];
   $('#seUntil').value = '';
@@ -6058,6 +6432,7 @@ $('#seTimes').addEventListener('click', (e) => {
   const b = e.target.closest('[data-t]'); if (!b) return;
   seItem.times = seItem.times.filter(t => t !== b.dataset.t);
   if (seItem.ends) delete seItem.ends[b.dataset.t];
+  seItem.finish = seItem.finish.filter(t => t !== b.dataset.t);
   renderEditor();
 });
 $('#seRepeat').addEventListener('click', (e) => {
@@ -6078,15 +6453,20 @@ $('#seVol').addEventListener('input', (e) => { seItem.volume = +e.target.value; 
 $('#seAfter').addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b) { seItem.after = b.dataset.a; renderEditor(); } });
 $('#seCancel').onclick = () => showSchedList();
 $('#seSave').onclick = async () => {
-  const it = seItem; if (!it) return;
+  const it = seItem, btn = $('#seSave'); if (!it || btn.disabled) return;
+  const fin = (it.finish || []).filter(t => it.times.includes(t));      // (“Ends at”: the times that are END times)
   const item = {
     id: it.id, name: $('#seName').value.trim(), songs: it.songs.map(s => ({ path: s.path, name: s.name, ...(s.from ? { from: s.from } : {}) })), times: it.times,
-    ends: Object.fromEntries(Object.entries(it.ends || {}).filter(([t]) => it.times.includes(t))),
+    ends: Object.fromEntries(Object.entries(it.ends || {}).filter(([t]) => it.times.includes(t) && !fin.includes(t))), ...(fin.length ? { finish: fin } : {}),
     repeat: it.ui === 'today' ? 'date' : it.ui, date: it.ui === 'today' ? (SCHED ? SCHED.today : '') : $('#seDate').value,
     days: it.days, card: it.card || 'main', after: it.after || 'resume', volume: it.volume ?? 80, enabled: $('#seEnabled').checked,
     fadeBefore: (it.card === 'main' || !it.card || (DEV && it.card === DEV.out)) && $('#sePreOn').checked ? sePreSecs() : 0,
+    ...(softOf(it) ? { soft: softOf(it) } : {}),      // (“When its time comes”: left out when it starts at the time; with a wait the tick above is off, so no fade before)
   };
-  let r = await q('scheduleSave', { item }, { quiet: true });
+  // (with an end time the Pi reads the songs' lengths before it answers: Save waits, a second press does not save twice)
+  btn.disabled = true;
+  let r;
+  try { r = await q('scheduleSave', { item }, { quiet: true }); } finally { btn.disabled = false; }
   // Settings › Scheduler › overlap warning: the Pi lists what it runs into — "Save anyway" sends it again
   if (r && r.ok === false && r.confirm && Array.isArray(r.overlap) && r.overlap.length) {
     const clash = r.overlap.map(overlapWords), more = clash.length > 6 ? `\n… and ${clash.length - 6} more` : '';
@@ -6097,7 +6477,7 @@ $('#seSave').onclick = async () => {
   }
   if (r && r.ok === false) { if (r.error && !r.cancelled) toast(r.error, true); return; }
   if (r && r.msg) toast(r.msg);
-  if (r.ok) { showSchedList(); loadSchedules(); }
+  if (r.ok) { if (seItem === it) showSchedList(); loadSchedules(); }      // (another schedule opened meanwhile stays open)
 };
 // “fade the playing song out … s before the time” (off: the music fades out at the time)
 const sePreSecs = () => Math.max(1, Math.min(300, Math.round(+$('#sePreSecs').value) || 10));
@@ -6116,6 +6496,11 @@ function overlapWords(o) {
   return `${a ? nm(a) + ' and ' : ''}${other}${when ? ' — ' + when : ''}${o.about ? ' (about)' : ''}`;
 }
 // the amber fade tag: a schedule that fades the music out before its time (the player's card only)
+// a schedule that lets the playing song end first (“When its time comes”): a small mark beside its name in the list
+function softTag(it) {
+  const s = softOf(it);
+  return s && (!it.card || it.card === 'main' || (DEV && it.card === DEV.out)) ? `<span class="sched-pre" title="At its time the playing song plays to its end first, then the scheduled songs play${s > 0 ? ` — after ${s} minutes they cut in` : ''}">⌛ after the song</span>` : '';
+}
 function preTag(secs, card) {
   return secs > 0 && (!card || card === 'main' || (DEV && card === DEV.out)) ? `<span class="sched-pre" title="The playing song starts fading out ${secs} s before the time — the scheduled songs start exactly at the time">${icon('fade')}${secs}s</span>` : '';
 }
@@ -6142,7 +6527,7 @@ function tlGone() {   // an older Pi without the Timeline
   const msg = '<div class="empty">This Pi can’t work out the Timeline yet — update the Pi.</div>';
   for (const s of ['#tlsList', '#tlwList']) $(s).innerHTML = msg;
 }
-const tlIcons = { at: 'clock', wait: 'hourglass', song: 'note', schedSong: 'clock', sched: 'clock', side: 'speaker', folder: 'folderOpen', back: 'refresh', stop: 'stop', end: 'dot', skip: 'next',
+const tlIcons = { at: 'clock', wait: 'hourglass', song: 'note', schedSong: 'clock', sched: 'clock', side: 'speaker', folder: 'folderOpen', fill: 'folderOpen', back: 'refresh', stop: 'stop', end: 'dot', skip: 'next',
   stopAt: 'timer', fade: 'fade', pre: 'fade', fadeBefore: 'fade', ann: 'announce', rec: 'rec', recStop: 'rec' };      // (1.3.0: stop at a time, a schedule's fade before its time, the Recorder)
 function tlRowsHtml() {
   const rows = (TL.rows || []).map(x => {
@@ -6192,7 +6577,7 @@ function renderTlBar() {
   const blocks = (TL.rows || []).filter(x => x.end > from && x.at < to && x.end > x.at && x.kind !== 'skip' && x.kind !== 'wait').map(x => {
     const kid = x.id && Q.find(y => y.id === x.id);
     const cls = x.kind === 'at' ? 'b-timed' : x.kind === 'sched' || x.kind === 'schedSong' ? 'b-sched' : x.kind === 'side' ? 'b-side'
-      : x.kind === 'folder' || (kid && kid.ffg) || /^from “/.test(x.sub || '') ? 'b-folder' : `b-song${(alt++ % 2) + 1}`;
+      : x.kind === 'folder' || x.kind === 'fill' || (kid && kid.ffg) || /^from “/.test(x.sub || '') ? 'b-folder' : `b-song${(alt++ % 2) + 1}`;
     const tip = `${clockFmt(x.at)}–${clockFmt(x.end)}  ${x.name}${x.sub ? ' — ' + x.sub : ''}${x.est ? ' (about)' : ''}`;
     return `<i class="${cls}${x.current ? ' b-cur' : ''}" style="left:${pct(x.at).toFixed(2)}%;width:${Math.max(0.3, pct(x.end) - pct(x.at)).toFixed(2)}%" title="${esc(tip)}"></i>`;
   }).join('');
@@ -6241,16 +6626,18 @@ $('#pTimeline').addEventListener('change', (e) => {
 });
 // B: the start times in the queue come with the queue; the Pi works them out from its clock, so they are read again now and then
 async function refreshQueueTimes() {
-  if (!isShown('tlQueue') || !Q.length || Q.length > 1500) return;
+  if (!(isShown('tlQueue') || Q.some(t => t.hold)) || !Q.length || Q.length > 1500) return;
   const r = await q('queue', {}, true); if (!r || !r.ok) return;
   const items = r.items || [];
-  const struct = (t) => JSON.stringify([t.id, t.cut, t.waitAfter, t.waitUntil, t.waitNext, t.stopAfter, t.at, t.cutEff, t.kind, t.finfo, t.ffg, t.ffEntry, t.skipped, t.pf && [t.pf.for, t.pf.until, t.pf.on]]);
+  const struct = (t) => JSON.stringify([t.id, t.cut, t.waitAfter, t.waitUntil, t.waitNext, t.stopAfter, t.at, t.hold, t.cutEff, t.kind, t.finfo, t.ffg, t.ffEntry, t.skipped, t.pf && [t.pf.for, t.pf.until, t.pf.on]]);
   if (items.length !== Q.length || items.some((x, k) => struct(x) !== struct(Q[k]))) { loadQueue(); return; }
   let redraw = false;
   items.forEach((x, k) => {
     const t = Q[k], f = (ms) => (ms ? clockFmt(ms) : '');
+    const sec = (ms) => (ms ? clockFmt(ms, true) : '');
+    if (sec(t.holdFrom) !== sec(x.holdFrom) || sec(t.holdTo) !== sec(x.holdTo) || t.holdSecs !== x.holdSecs) redraw = true;
     if (f(t.waitFrom) !== f(x.waitFrom) || f(t.waitTo) !== f(x.waitTo) || JSON.stringify(t.cutBy || null) !== JSON.stringify(x.cutBy || null)) redraw = true;
-    Object.assign(t, { start: x.start, end: x.end, waitFrom: x.waitFrom, waitTo: x.waitTo, cutBy: x.cutBy, pf: x.pf });
+    Object.assign(t, { start: x.start, end: x.end, waitFrom: x.waitFrom, waitTo: x.waitTo, holdFrom: x.holdFrom, holdTo: x.holdTo, holdSecs: x.holdSecs, cutBy: x.cutBy, pf: x.pf });
   });
   qLoaded.at = performance.now();
   if (redraw) { renderQueueRows(); return; }
@@ -6769,6 +7156,10 @@ function recSecs(r) {
   const since = r.secsAt ? (srvNow() - r.secsAt) / 1000 : (performance.now() - stAt) / 1000;
   return (+r.secs || 0) + Math.max(0, since);
 }
+// “New file” (a recording in parts): r.secs is the time in the file being written, r.allSecs the whole recording's — the
+// clocks show the whole recording (they don't jump back to 0:00 when the next file begins)
+const recAllSecs = (r) => recSecs(r) + (r && r.allSecs > r.secs ? r.allSecs - r.secs : 0);
+const recSplitWords = (m) => (!m ? 'one file' : m < 60 ? `a new file every ${m} min` : m === 60 ? 'a new file every hour' : `a new file every ${m / 60} hours`);
 const recLeft = (r) => (r && r.stopAt && r.stopAt.at ? (r.stopAt.at - srvNow()) / 1000 : null);
 async function recLoadInfo() {
   const r = await q('recInfo', {}, true);
@@ -6790,12 +7181,12 @@ $('#recOpenWin').onclick = () => { closeModal($('#settingsModal')); openRecorder
 // the top bar and the window: from status.rec (and the clock between two updates)
 function recShow() {
   const r = recNow(), b = $('#recBtn'); if (!b) return;
-  b.classList.toggle('rec-on', !!r); b.classList.toggle('rec-paused', !!(r && r.paused));
+  b.classList.toggle('rec-on', !!r); b.classList.toggle('rec-paused', !!(r && r.paused)); b.classList.toggle('rec-quiet', !!(r && r.quiet));
   const t = $('#recBtnTime'), lft = $('#recBtnLeft'), left = recLeft(r);
-  t.hidden = !r; if (r) { const s = msOf(recSecs(r)); if (t.textContent !== s) t.textContent = s; }
+  t.hidden = !r; if (r) { const s = msOf(recAllSecs(r)); if (t.textContent !== s) t.textContent = s; }
   const soon = !!r && left !== null && left > 0 && left <= 1800;
   lft.hidden = !soon; if (soon) lft.textContent = `■ ${msOf(left)}`;
-  b.title = r ? `${r.paused ? 'Paused' : 'Recording'} — ${r.file || ''}${r.stopAt && r.stopAt.at ? ` · stops by itself at ${clockFmt(r.stopAt.at)}` : ''} · click to open the Recorder`
+  b.title = r ? `${r.quiet ? 'It records, but no sound comes in' : r.paused ? 'Paused' : 'Recording'} — ${r.file || ''}${r.stopAt && r.stopAt.at ? ` · stops by itself at ${clockFmt(r.stopAt.at)}` : ''} · click to open the Recorder`
     : 'Recorder — record from a microphone, a line input or a mixer on a second sound card of the Pi';
   $('#recMarkBtn').hidden = !r;
   if (!$('#recModal').hidden) recUi();
@@ -6806,18 +7197,20 @@ function recUi() {
   const noInput = !!REC && !inputs.length, left = recLeft(r);
   $('#recDot').classList.toggle('on', !!r && !r.paused); $('#recDot').classList.toggle('paused', !!(r && r.paused));
   $('#recBox').classList.toggle('recording', !!r); $('#recBox').classList.toggle('paused', !!(r && r.paused));
-  const tm = hmsOf(r ? recSecs(r) : 0); if ($('#recTime').textContent !== tm) $('#recTime').textContent = tm;
+  const tm = hmsOf(r ? recAllSecs(r) : 0); if ($('#recTime').textContent !== tm) $('#recTime').textContent = tm;
   const soon = !!r && left !== null && left > 0 && left <= 1800;
   $('#recCount').hidden = !soon; if (soon) $('#recCountT').textContent = msOf(left);
   $('#recCount').title = soon ? `It stops and saves by itself at ${clockFmt(r.stopAt.at)}` : '';
   let st;
-  if (r) st = `${r.paused ? 'Paused' : 'Recording'} — ${r.file || ''}${r.bytes ? ` · about ${sizeWords(r.bytes)}` : ''}${r.stopAt && r.stopAt.at ? ` · stops by itself at ${clockFmt(r.stopAt.at)}` : ''}${r.sched ? ` · recording schedule “${r.sched.name || ''}”` : ''}`;
+  // (in parts: which file this is, and when the next begins · no sound comes in: said in place of “Recording”, in red)
+  const part = r && r.split ? ` (file ${r.part || 1}${r.nextFileAt ? `, the next begins at ${clockFmt(r.nextFileAt)}` : ''})` : '';
+  if (r) st = `${r.quiet ? 'It records, but no sound comes in' : r.paused ? 'Paused' : 'Recording'} — ${r.file || ''}${part}${r.bytes ? ` · about ${sizeWords(r.bytes)}` : ''}${r.stopAt && r.stopAt.at ? ` · stops by itself at ${clockFmt(r.stopAt.at)}` : ''}${r.sched ? ` · recording schedule “${r.sched.name || ''}”` : ''}`;
   else if (!REC) st = 'Looking at the Pi’s sound inputs…';
   else if (noInput) st = REC.note || 'A Raspberry Pi has no sound input of its own: connect a second USB sound card with a microphone or line input — another card than the one the player plays on.';
   else if (!REC.chosenOk) st = 'Choose what to record from: Settings › Recording › Record from.';
   else st = recMeterErr || 'Ready — the meters show the sound coming in';
   if ($('#recStatus').textContent !== st) $('#recStatus').textContent = st;
-  $('#recStatus').classList.toggle('warn', !r && (noInput || (!!REC && !REC.chosenOk)));
+  $('#recStatus').classList.toggle('warn', r ? !!r.quiet : (noInput || (!!REC && !REC.chosenOk)));
   $('#recGo').disabled = !!r || !REC || noInput;
   $('#recGo').title = r ? 'Recording now' : noInput ? 'A second USB sound card with a microphone or line input is needed' : 'Start recording';
   const pb = $('#recPauseBtn'); pb.disabled = !r;
@@ -6833,7 +7226,7 @@ function recUi() {
   if (document.activeElement !== $('#recGain') && s.gain !== undefined) { $('#recGain').value = s.gain; $('#recGainNum').textContent = `${s.gain}%`; }
   const fmt = s.format === 'wav' ? 'WAV' : s.format === 'flac' ? 'FLAC' : `MP3 ${s.kbps || 192} kbps`;
   const from = inputs.find(d => d.id === s.input);
-  $('#recSum').innerHTML = REC ? `<div>From: <b>${esc(from ? from.label : s.inputName || (noInput ? 'no input' : 'not chosen'))}</b> · ${esc(fmt)}${s.mono ? ' · mono' : ''}</div><div class="sub">${esc(REC.folder || '')}${REC.free ? ` · ${esc(sizeWords(REC.free))} free` : ''}</div>` : '';
+  $('#recSum').innerHTML = REC ? `<div>From: <b>${esc(from ? from.label : s.inputName || (noInput ? 'no input' : 'not chosen'))}</b> · ${esc(fmt)}${s.mono ? ' · mono' : ''}${s.split ? ` · ${esc(recSplitWords(s.split))}` : ''}</div><div class="sub">${esc(REC.folder || '')}${REC.free ? ` · ${esc(sizeWords(REC.free))} free` : ''}</div>` : '';
   const last = (REC && REC.last && REC.last.file) ? REC.last : null;
   $('#recLast').hidden = !!r || !last;
   if (!r && last) $('#recLast').innerHTML = `<span>Saved: <b>${esc(last.file)}</b>${last.secs ? ` · ${esc(hmsOf(last.secs))}` : ''}${last.size ? ` · ${esc(sizeWords(last.size))}` : ''}</span><button data-recdl="${esc(last.file)}" title="Copy the recording to this computer"><i data-icon="download">${svg('download')}</i><span>Download</span></button>`;
@@ -6979,11 +7372,17 @@ function recSetShow() {
   $('#recMonoSet').checked = !!s.mono;
   $('#recConfirmSet').checked = s.askStop !== false;
   $('#recMarkListSet').checked = !!s.markList;
+  // New file · Warn when no sound comes in: the Pi's own lists when it gives them (one file, and a minute, are the usual ones)
+  for (const [sel, list, v] of [[$('#recSplitSet'), REC.splitList, s.split ?? 0], [$('#recSilenceSet'), REC.silenceList, s.silence ?? 60]]) {
+    if (document.activeElement === sel) continue;
+    if (Array.isArray(list) && list.length) sel.innerHTML = list.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+    setSelect(sel, String(v));
+  }
   if (document.activeElement !== $('#recPrefixSet')) $('#recPrefixSet').value = s.name || '';
   recNameNote();
   $('#recFolderSet').textContent = REC.folder || '';
   const fmt = s.format || 'mp3', per = REC.perHour || (fmt === 'mp3' ? (s.kbps || 192) * 125 * 3600 : 48000 * 2 * (s.mono ? 1 : 2) * 3600 * (fmt === 'flac' ? 0.6 : 1));
-  $('#recSizeSetNote').textContent = `${fmt === 'mp3' ? `MP3 ${s.kbps || 192} kbps` : fmt.toUpperCase()}${s.mono ? ' mono' : ''}: one hour is about ${sizeWords(per)}.${REC.free ? ` Free in the folder: ${sizeWords(REC.free)}${REC.free < 209715200 ? ' — too little to record (at least 200 MB)' : ''}.` : ''}`;
+  $('#recSizeSetNote').textContent = `${fmt === 'mp3' ? `MP3 ${s.kbps || 192} kbps` : fmt.toUpperCase()}${s.mono ? ' mono' : ''}: one hour is about ${sizeWords(per)}.${REC.free ? ` Free in the folder: ${sizeWords(REC.free)}${REC.free < (REC.minFree || 209715200) ? ` — too little to record (at least ${Math.round((REC.minFree || 209715200) / 1048576)} MB)` : ''}.` : ''}`;
 }
 function recNameNote() {
   const p = $('#recPrefixSet').value.trim() || 'Recording', ext = (REC && REC.settings && REC.settings.format) || 'mp3';
@@ -7001,6 +7400,8 @@ $('#recKbpsSet').addEventListener('change', (e) => recSetSend({ kbps: +e.target.
 $('#recMonoSet').addEventListener('change', (e) => recSetSend({ mono: e.target.checked }));
 $('#recConfirmSet').addEventListener('change', (e) => recSetSend({ askStop: e.target.checked }));
 $('#recMarkListSet').addEventListener('change', (e) => recSetSend({ markList: e.target.checked }));
+$('#recSplitSet').addEventListener('change', (e) => recSetSend({ split: +e.target.value || 0 }));
+$('#recSilenceSet').addEventListener('change', (e) => recSetSend({ silence: +e.target.value || 0 }));
 $('#recPrefixSet').addEventListener('input', recNameNote);
 $('#recPrefixSet').addEventListener('change', (e) => recSetSend({ name: e.target.value.trim() }));
 $('#recChooseSet').onclick = async () => {
@@ -7008,11 +7409,96 @@ $('#recChooseSet').onclick = async () => {
   if (p) recSetSend({ folder: typeof p === 'string' ? p : p.path || '' });
 };
 
+// ---------------- Settings › Playback: when the queue ends, play on from a default folder (off at first) ----------------
+// The setting is in the player's state — ST.fill: { on, folder, name, order, playing, waiting } — and fillFolder changes
+// it (a setting: the operator lock asks for the PIN). Turning it on starts nothing: it works from the next end of the queue.
+function fillShow() {
+  if ($('#settingsModal').hidden) return;
+  const f = ST.fill, box = $('#fillOn');
+  box.disabled = !f; box.title = f ? '' : 'This Pi can’t do this yet — update the Pi.';
+  if (!f) { box.checked = false; $('#fillBox').hidden = true; return; }
+  box.checked = !!f.on; $('#fillBox').hidden = !f.on;
+  if (document.activeElement !== $('#fillOrder')) setSelect($('#fillOrder'), f.order === 'name' ? 'name' : 'random');
+  $('#fillFolder').textContent = f.folder || 'No folder chosen yet';
+  $('#fillWait').hidden = !f.waiting;
+  $('#fillWait').textContent = f.waiting ? `“${f.name || f.folder || 'The folder'}” can’t be played now (a NAS or pendrive that is away, or no songs in it) — the Pi tries again every 20 seconds.` : '';
+}
+async function fillSend(p) {
+  const r = await q('fillFolder', p);             // (the Pi's words are the toast: When the queue ends, “Name” plays on … · Default folder: off)
+  if (r && r.ok) { ST.fill = { ...(ST.fill || {}), on: !!r.on, folder: r.folder || '', name: r.name || '', order: r.order || 'random' }; tlSoon(); }      // (shown at once; the state follows)
+  fillShow();                                      // (refused, or the PIN not given: back to what the Pi has)
+  return r && r.ok ? r : null;
+}
+async function fillChoose(on) {
+  const p = await pickFolder({ title: 'The default folder', ok: 'Play on from this folder', note: 'Its songs — and its subfolders’ — play when the queue has ended.', start: (ST.fill && ST.fill.folder) || '' });
+  if (!p) return null;
+  return fillSend({ folder: typeof p === 'string' ? p : p.path || '', ...(on ? { on: true } : {}) });
+}
+$('#fillOn').addEventListener('change', async (e) => {
+  if (!e.target.checked) { fillSend({ on: false }); return; }
+  // (no folder yet: it is chosen first — the chooser closed without one: the tick goes back)
+  if (ST.fill && ST.fill.folder) fillSend({ on: true }); else if (!(await fillChoose(true))) fillShow();
+});
+$('#fillChoose').onclick = () => fillChoose(false);
+$('#fillOrder').addEventListener('change', (e) => fillSend({ order: e.target.value === 'name' ? 'name' : 'random' }));
+
+// ---------------- Settings › Extra features: the song playing now as text (for OBS and other programs) ----------------
+// The Pi gives the words at two addresses of its own (now.txt, now.html) and, with a folder chosen, writes them into the
+// file “Now playing.txt” there. Off at first. NOW is what the Pi says about it (nowOut): { settings, words, path, page, file, bad }.
+var NOW = null, nowSig = '';
+async function nowLoad() {
+  const r = await q('nowOut', {}, true), ok = !!r && r.ok !== false && !!r.settings;
+  $('#nowOn').disabled = !ok; $('#nowOn').title = ok ? '' : 'This Pi can’t do this yet — update the Pi.';
+  NOW = ok ? r : null;
+  if (!ok) { $('#nowOn').checked = false; $('#nowBox').hidden = true; return; }
+  nowShow();
+}
+// an address to give OBS: the Pi as this page reaches it, and the remote key (a new key: a new address)
+const nowLink = (p) => `${location.origin}${p}?k=${encodeURIComponent(remoteUrls().key)}`;
+function nowShow() {
+  if (!NOW) return;
+  const s = NOW.settings || {}, act = document.activeElement;
+  $('#nowOn').checked = !!s.on; $('#nowBox').hidden = !s.on;
+  if (act !== $('#nowText')) $('#nowText').value = s.text || '';
+  if (act !== $('#nowIdle')) $('#nowIdle').value = s.idle || '';
+  $('#nowWords').textContent = NOW.words ? `It says now: ${NOW.words}` : 'It says nothing now (nothing plays, and “When nothing plays” is empty).';
+  $('#nowLinks').innerHTML = [['The page’s address — for a “Browser” source in OBS (it keeps itself up to date)', NOW.page], ['The words alone, as plain text', NOW.path]].filter(x => x[1])
+    .map(([t, p]) => `<div class="rq-link"><b>${t}</b><code>${esc(nowLink(p))}</code><button data-nowcopy="${esc(nowLink(p))}">Copy</button></div>`).join('')
+    + '<div class="set-note flush">The address holds the remote key: after the key is changed, give OBS the new address.</div>';
+  $('#nowFile').textContent = NOW.file || 'No file — the addresses above are enough for OBS. For a file, choose a folder the computer with OBS can open (on a NAS).';
+  $('#nowNoFile').hidden = !s.folder;
+  $('#nowBad').hidden = !NOW.bad; $('#nowBad').textContent = NOW.bad || '';
+}
+async function nowSend(p) {
+  const r = await q('nowOutSet', p);
+  if (r && r.ok && r.settings) NOW = r;
+  nowShow();                                      // (refused, or the PIN not given: back to what the Pi has)
+}
+// (Settings is open and the text is on: “It says now” follows the song)
+function nowState() {
+  const sig = `${ST.currentId || ''}|${ST.index}|${ST.playing ? 1 : 0}`;
+  if (sig === nowSig) return;
+  nowSig = sig;
+  if (NOW && NOW.settings && NOW.settings.on && !$('#settingsModal').hidden) setTimeout(nowLoad, 600);
+}
+$('#nowOn').addEventListener('change', (e) => nowSend({ on: e.target.checked }));
+$('#nowText').addEventListener('change', (e) => nowSend({ text: e.target.value.trim() }));
+$('#nowIdle').addEventListener('change', (e) => nowSend({ idle: e.target.value }));
+$('#nowChoose').onclick = async () => {
+  const p = await pickFolder({ title: 'The folder for “Now playing.txt”', ok: 'Write the file here', note: 'Choose a folder the computer with OBS can open — a NAS folder, for example.', start: (NOW && NOW.settings && NOW.settings.folder) || '' });
+  if (p) nowSend({ folder: typeof p === 'string' ? p : p.path || '' });
+};
+$('#nowNoFile').onclick = () => nowSend({ folder: '' });
+$('#nowLinks').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-nowcopy]'); if (!b) return;
+  toast((await copyText(b.dataset.nowcopy)) ? 'Address copied — paste it in OBS' : 'Couldn’t copy — select the address and copy it');
+});
+
 // ---------------- with every state from the Pi; and once a second (the times that count down) ----------------
 var recSig = '', saSig = '';
 function state130(prev) {
   if (ST.lock && typeof ST.lock === 'object' && !!ST.lock.on !== LOCK.on) { LOCK.on = !!ST.lock.on; if (!LOCK.on) lockKeepToken(''); showLock(); }
-  stopAtShow(); annShow(); transShow(); recShow();
+  stopAtShow(); annShow(); transShow(); recShow(); nowState(); fillShow();
   const sa = JSON.stringify(ST.stopAt || null);
   if (sa !== saSig) { saSig = sa; if (!$('#stopAtModal').hidden) stopAtLoad().then(saRender); }
   const r = recNow(), rs = r ? `${r.file}|${!!r.paused}|${r.sched ? r.sched.id : ''}` : '';
@@ -7053,5 +7539,5 @@ setInterval(() => {
   loadOptions();
   loadSystem();   // for the "Update to …" button in the top bar
   loadFolderDefaults();
-  lockRead();         // (the operator lock: the padlock in the top bar)
+  lockRead().then(openFromHash);         // (the operator lock: the padlock in the top bar — known before Settings is opened from a link)
 })();

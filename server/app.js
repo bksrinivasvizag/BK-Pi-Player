@@ -27,7 +27,10 @@ const { Scheduler } = require('./audio/scheduler');
 
 const ROOT = path.join(__dirname, '..');
 const VERSION = require('../package.json').version;
-const DEFAULT_KEY = 'bkpi';
+const { FIRST_KEY: DEFAULT_KEY } = require('./first-key');
+const { LOCKED_MSG } = require('./audio/lock');
+// Settings of this API that the audio page does not have: locked with the operator lock too (audio/lock.js has the rest)
+const MAIN_LOCKED = new Set(['ytAudioFolder', 'tvNasSet', 'saveLocalPaths', 'profileSet', 'profileModes', 'modeLockSet', 'modeLockOff']);
 
 // opts: dataDir, videoDir, audioDir (the audio library), port, host, engine ('mpv' | 'mock'), log, tvScreen / tvMusic / tvNow … (tests);
 // opts.audio: the audio side's own test hooks (engine factory, timers, hwVolume, probe, youtube, bt, btLinux, schedNow, backupNow …)
@@ -98,6 +101,7 @@ async function createApp(opts = {}) {
   player.resumeOnBoot = opts.resumeOnBoot !== false; player.resumeTick = opts.resumeTick;
   player.appVersion = VERSION;
   youtube.on('job', (j) => player.jobUpdate(j));
+  youtube.on('moved', (m) => { player.pathMoved(m.from, m.to); scheduler.pathMoved(m.from, m.to); });      // a download that waited for its folder: the queue and the schedules follow it to its place
   durations.onChange = () => player.changed(false);
   tv.on('saved', () => player.changed(false));
   // the video Scheduler: videos at set times — the audio player's scheduler.js with its own keys (vschedules …)
@@ -113,22 +117,53 @@ async function createApp(opts = {}) {
   tvNas.on('done', (kind, r) => player.toast(r.ok ? r.msg : r.error, !r.ok));
   let server = null;
   const getKey = () => cfg.get('remote', {}).key;
-  const setKey = (k) => { cfg.set({ remote: { ...cfg.get('remote', {}), key: k } }); cfg.saveNow(); setTimeout(() => server && server.dropClients(), 200); };
+  // the operator lock (audio/lock.js): there while the audio player is part of what this Pi does — it is set on its page
+  const opLock = () => (audio && audio.running && audio.lock) || null;
+  const setKey = (k) => { cfg.set({ remote: { ...cfg.get('remote', {}), key: k } }); cfg.saveNow(); setTimeout(() => { if (server) server.dropClients(); if (audio) audio.dropClients(); }, 200); };
   // the audio player: built when the profile has it on (audio-mount.js)
   audio = new AudioMount({ cfg, paths, dataDir, musicDir: audioDir, tvDir: path.join(videoDir, 'TV'), toolDir: path.join(dataDir, 'tools'), storage, system, tv, version: VERSION, port, engineKind, log,
+    saveAll: () => { if (videoOn) player.save(); },       // (a settings backup holds the video player's queue too: as it is now)
     getKey, setKey, opts: opts.audio || {}, webDir: path.join(ROOT, 'audio', 'web'), phoneDir: path.join(ROOT, 'audio', 'phone') });
   audio.on('change', () => player.emit('change'));
   let videoOn = false;
   const startVideo = () => { if (!videoOn) { videoOn = true; player.start(); if (opts.schedulerRun !== false) scheduler.start(); pendrive.look(); } };
   const stopVideo = async () => { if (videoOn) { videoOn = false; scheduler.stop(); await player.stop().catch(() => {}); player.close(); } };
   // an update restarts the player: the automatic one waits while a video or a song is playing (not while paused or dark)
-  system.busy = () => !!((videoOn && player.playing && !player.paused && !player.black) || audio.isPlaying());
+  // and while a YouTube download is running or the Recorder records (the restart would drop the one and cut the other)
+  system.busy = () => !!((videoOn && player.playing && !player.paused && !player.black) || audio.isPlaying()
+    || youtube.busy() || (audio.running && audio.youtube && audio.youtube.busy()) || (audio.running && audio.recorder && audio.recorder.job)
+    || (audio.running && audio.rack && audio.rack.recording()));
+  // "Restart player": what stopping the service saves is saved first — the queue and its place, the audio player's
+  // state, a recording that is running, the lengths, the settings
+  system.beforeExit = async () => {
+    try { if (videoOn) player.save(); } catch {}
+    // (all of them together: a restart waits 8 seconds at most)
+    if (audio.running) await Promise.all([audio.nowText, audio.rack, audio.recorder].filter(Boolean).map(async (x) => { try { await x.close(); } catch {} }));
+    try { if (audio.running && audio.player) audio.player.saveNow(); } catch {}
+    // (the last lines of the Play log and the Schedule log — what the recorders just saved — reach their files)
+    try { if (audio.running) await Promise.all([audio.ctx.logs.play, audio.ctx.logs.sched].map((l) => l.done())); } catch {}
+    try { durations.save(); } catch {}
+    cfg.saveNow();
+  };
+  // the audio player could not start (its sound engine was slow to answer at power-on): it is put away and tried
+  // again a few times, instead of staying half started until the next restart
+  let audioTries = 0, audioRetry = null;
+  async function startAudio() {
+    try { await audio.start(); audioTries = 0; }
+    catch (e) {
+      const again = audioTries++ < 5;
+      log(`audio player: could not start (${e.message || e})${again ? ' — trying again in a moment' : ''}`);
+      await audio.stop().catch(() => {});
+      clearTimeout(audioRetry);
+      if (again) { audioRetry = setTimeout(() => { if (pinfo().features.audio) applyProfile(); }, opts.audioRetryMs || 10000); audioRetry.unref?.(); }
+    }
+  }
   // switch the parts to the profile, live (idempotent): the audio player, the video player's queue, the TV's state and mode
   let applying = Promise.resolve();
   function applyProfile() {
     applying = applying.then(async () => {
       const d = pinfo(), f = d.features;
-      if (f.audio) await audio.start(); else await audio.stop();
+      if (f.audio) await startAudio(); else { clearTimeout(audioRetry); await audio.stop(); }
       if (f.video) startVideo(); else await stopVideo();
       const o = tv.opts();
       if (profile === 'audio') { if (o.enabled) { cfg.set({ tvBeforeAudio: true }); await tv.set({ enabled: false }); } }     // nothing on the HDMI port (remembered: it comes back with the next profile that has a screen)
@@ -169,14 +204,26 @@ async function createApp(opts = {}) {
     audioYtFolder: () => cfg.get('audio.ytFolder') || path.join(audioDir, 'YouTube'),   // Settings › YouTube › Audio player (also while the audio player is off)
     getKey, setKey,
     profile: () => profile, profileInfo: pinfo, setProfile, setDisplayModes, profileList: () => Profiles.all(picks()),
+    lock: opLock,
+  };
+  // the operator lock on this API too: the requests the audio page locks (the same names: the Scheduler, NAS, TV screen,
+  // Wi-Fi, network, updates, the remote key, restart …) and the Settings only this API has
+  const lockGate = (name, params, token) => {
+    const l = opLock();
+    if (!l || !l.active()) return null;
+    if (!MAIN_LOCKED.has(name)) return l.gate(name, params, token);
+    if (l.valid(token)) { l.touch(token); return null; }
+    return { ok: false, locked: true, error: LOCKED_MSG };
   };
   const { handlers, runCommand } = makeHandlers(ctx);
   const allowed = (p) => typeof p === 'string' && path.isAbsolute(p) && storage.allowedRoots(library.folders.map(f => f.path)).some(r => isInside(p, r));
   server = createServer({
     player, library, storage, system, tv, thumbs, youtube, handlers, runCommand, getKey: ctx.getKey, allowed, log, version: VERSION, audio, profileInfo: pinfo, pendrive,
+    lock: opLock, lockGate,
     playerName: () => cfg.get('playerName') || os.hostname(),          // this Pi's name (Settings › This Pi), in the pages' state
     clock12: () => (audio && audio.running ? !!audio.player.S.clock12 : !!cfg.get('audio.clock12')),   // the top bar's clock: 12-hour (one setting with the audio player)
     webDir: path.join(ROOT, 'web'), phoneDir: path.join(ROOT, 'phone'), iconFile: path.join(ROOT, 'web', 'icon.png'),
+    uploadIdleMs: opts.uploadIdleMs, wrongKeyLimit: opts.wrongKeyLimit, wrongKeyMs: opts.wrongKeyMs,      // (tests: short times)
   });
 
   storage.on('log', (msg) => log(msg));
@@ -210,6 +257,7 @@ async function createApp(opts = {}) {
       if (opts.tvNasBoot !== false) tvNas.boot().catch(() => {});      // new TV files from the NAS (it waits for the NAS)
       youtube.autoUpdate();
       youtube.scheduleMoves(20000);
+      youtube.resume();                                      // the downloads that were waiting or running when the player was stopped start again
       this.ytTimer = setInterval(() => youtube.autoUpdate(), 6 * 3600000);
       this.ytTimer.unref?.();
       if (opts.autoUpdate !== false) system.autoStart(opts.autoUpdateOpts);      // Settings › This Pi › Update automatically (the Pi only)
@@ -219,7 +267,7 @@ async function createApp(opts = {}) {
       return p;
     },
     async stop() {
-      clearInterval(nasRescan); clearInterval(this.ytTimer); clearTimeout(youtube.moveTimer); tvNas.stop(); system.autoStop();
+      clearInterval(nasRescan); clearInterval(this.ytTimer); clearTimeout(youtube.moveTimer); clearTimeout(audioRetry); tvNas.stop(); system.autoStop();
       scheduler.stop(); player.save(); cfg.saveNow(); player.close(); sound.stop(); await applying.catch(() => {}); await audio.stop().catch(() => {});
       storage.stop(); library.close();
       await tv.stop();

@@ -29,10 +29,18 @@ class AudioConfig {
     }
     return out;
   }
-  // a backup put back (in the audio view): the audio keys and the shared ones are replaced; the video player's stay
-  replaceAndFreeze(next) {
+  // every other key of the settings file (the video player's queue, playlists and schedules, the library folders, what
+  // this Pi does …): a copy, for backups
+  get rest() {
+    const out = {};
+    for (const [k, v] of Object.entries(this.real.data)) if (!k.startsWith(PREFIX) && !this.shared.has(k)) out[k] = v;
+    return out;
+  }
+  // a backup put back (in the audio view): the audio keys and the shared ones are replaced; the video player's stay —
+  // or, from a backup that holds them too (rest: the other keys of the settings file), they are replaced as well
+  replaceAndFreeze(next, rest = null) {
     const real = {};
-    for (const [k, v] of Object.entries(this.real.data)) if (!k.startsWith(PREFIX) && !this.shared.has(k)) real[k] = v;
+    for (const [k, v] of Object.entries(rest || this.real.data)) if (!k.startsWith(PREFIX) && !this.shared.has(k)) real[k] = v;
     for (const [k, v] of Object.entries(next || {})) real[this.key(k)] = v;
     this.real.replaceAndFreeze(real);
   }

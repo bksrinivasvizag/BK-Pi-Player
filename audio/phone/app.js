@@ -221,6 +221,7 @@
     if (tvOn() !== !!(prev.tv && prev.tv.on)) buildNav();
     renderTv();
     clockBanner();
+    keyBanner();
     renderNow();
     renderCue();
     renderTimer();
@@ -269,7 +270,9 @@
     $('#volNum').title = st.volSched ? `Scheduled songs: their own volume. Yours (${st.volOwn ?? ''}%) is back after them.` : '';
     $('#mute').innerHTML = ic(st.muted || st.volume === 0 ? 'mute' : 'vol');
     if (st.speed && $('#speed').options.length) $('#speed').value = String(st.speed);
-    $('#next').textContent = st.next ? `Next: ${st.next}` : '';
+    // (silent before a song with a set time — the song above is that one: until when)
+    const hold = st.wait && st.wait.kind === 'hold' ? st.wait : null;
+    $('#next').textContent = hold ? `Silence until ${hold.hm ? hm12(hold.hm) : 'its set time'} — press Play to start it now` : st.next ? `Next: ${st.next}` : '';
     $('#cueMini').hidden = !st.cue;
     if (st.cue) $('#cueMiniName').textContent = 'Pre-listen: ' + st.cue.name;
     // which player (its own name: Settings › This Pi) — not the song (it shows on the page)
@@ -296,7 +299,8 @@
   // ---------------- 1.3.0: the announcement button, the next "Stop at" time, the recording (its time, Marker, Stop) ----------------
   const hmOfMs = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   const srvMs = () => (typeof st.now === 'number' && st.now > 1e12 ? st.now + (performance.now() - stAt) : Date.now());
-  function recSecsNow(r) { return (+r.secs || 0) + (r.paused ? 0 : Math.max(0, r.secsAt ? (srvMs() - r.secsAt) / 1000 : (performance.now() - stAt) / 1000)); }
+  // (a recording in parts — “New file”: secs is the time in the file being written, allSecs the whole recording's: that is shown)
+  function recSecsNow(r) { return (r.allSecs > r.secs ? +r.allSecs : +r.secs || 0) + (r.paused ? 0 : Math.max(0, r.secsAt ? (srvMs() - r.secsAt) / 1000 : (performance.now() - stAt) / 1000)); }
   function renderExtras() {
     const ann = st.ann && st.ann.on ? st.ann : null, sa = st.stopAt && st.stopAt.time ? st.stopAt : null, rec = st.rec && st.rec.on ? st.rec : null;
     $('#extras').hidden = !ann && !sa;
@@ -318,7 +322,7 @@
     rn.hidden = !rec;
     if (rec) {
       rn.classList.toggle('paused', !!rec.paused);
-      $('#recT').textContent = (rec.paused ? 'Paused · ' : 'Recording · ') + fmt(recSecsNow(rec));
+      $('#recT').textContent = (rec.quiet ? 'No sound comes in · ' : rec.paused ? 'Paused · ' : 'Recording · ') + fmt(recSecsNow(rec));
       const left = rec.stopAt && rec.stopAt.at ? (rec.stopAt.at - srvMs()) / 1000 : null;
       $('#recLeft').hidden = !(left !== null && left > 0 && left <= 1800);
       if (left !== null && left > 0 && left <= 1800) $('#recLeft').textContent = '■ ' + fmt(left);
@@ -503,16 +507,42 @@
   // a folder in the queue (one entry: some of its songs play in turn) and the timing of an entry (set on the full page): shown, not edited here
   const isFolder = (t) => !!t && t.kind === 'folder';
   const hm12 = (hm) => { if (!st.clock12 || !/^\d\d:\d\d/.test(hm || '')) return hm || ''; const h = +hm.slice(0, 2); return `${h % 12 || 12}:${hm.slice(3, 5)} ${h < 12 ? 'AM' : 'PM'}`; };
+  const hms12 = (t) => { if (!st.clock12 || !/^\d\d:\d\d:\d\d/.test(t || '')) return t || ''; const h = +t.slice(0, 2); return `${h % 12 || 12}:${t.slice(3, 8)} ${h < 12 ? 'AM' : 'PM'}`; };
   function timingExtra(t) {
     const out = [];
-    if (t.at && t.at.hm) out.push('at ' + hm12(t.at.hm));
+    if (t.endAt && t.endAt.hm) out.push('ends ' + hm12(t.endAt.hm) + (t.endAt.hms ? ', starts ' + hms12(t.endAt.hms) : ''));      // (“End at a time…”: when it ends, and the start the Pi worked out)
+    else if (t.at && t.at.hm) out.push('at ' + hm12(t.at.hm));
+    if (t.hold && t.at) out.push('silence before it' + (t.holdSecs > 0 ? ' ' + fmt(t.holdSecs) : ''));      // (songs were put behind it: nothing plays until its time)
     if (isFolder(t) && t.pf && (t.pf.for || t.pf.until)) out.push(t.pf.until ? 'until ' + hm12(t.pf.until) : 'for ' + fmt(t.pf.for));
     else if (!isFolder(t) && t.cutEff && t.cutEff.secs) out.push('first ' + fmt(t.cutEff.secs));
     if (t.waitNext) out.push('wait for the next set time');
     else if (t.waitUntil) out.push('wait until ' + hm12(t.waitUntil));
     else if (t.waitAfter > 0) out.push('wait ' + fmt(t.waitAfter));
     if (t.stopAfter) out.push('stops after');
+    if (t.fill) out.push('default folder — the queue has ended');      // (Settings › Playback › default folder, on the full page)
     return out.join(' · ');
+  }
+  // “End at a time…” for one song of the queue: the Pi works out when it has to start (setEndAt — with preview it only
+  // says when that would be: the note under the time). Until then the queue passes the song over.
+  function endAtSheet(t) {
+    sheet('End at a time', [{ html: `<div class="inline-form"><input id="endAtIn" type="time" step="60" value="${esc((t.endAt && t.endAt.hm) || '')}" aria-label="The time it ends at"><button class="btn primary" id="endAtGo">Set</button></div><div class="sheet-sub" id="endAtNote"></div>` }], t.name);
+    let asked = null;
+    const say = (words, bad) => { const n = $('#endAtNote'); n.textContent = words; n.classList.toggle('bad', !!bad); };
+    const look = async () => {
+      const hm = $('#endAtIn').value.slice(0, 5);
+      if (!/^\d\d:\d\d$/.test(hm)) { asked = null; say('Choose the time the song should end — the Pi works out when it has to start.'); return; }
+      asked = hm; say('Reading the length of the song…');
+      const r = await q('setEndAt', { id: t.id, time: hm, preview: true }, true);
+      if (asked !== hm) return;                       // (another time was chosen meanwhile)
+      say(r.ok ? r.note || '' : r.error || 'Not connected to the Pi, or this Pi can’t do this yet', !r.ok);
+    };
+    $('#endAtIn').oninput = look;
+    $('#endAtGo').onclick = async () => {
+      const hm = $('#endAtIn').value.slice(0, 5); if (!/^\d\d:\d\d$/.test(hm)) return toast('Choose the time', true);
+      const r = await q('setEndAt', { id: t.id, time: hm });       // (the Pi says it: “Name” ends at 07:00 — it starts at 06:55:12)
+      if (r.ok) closeSheet();
+    };
+    look();
   }
   function songActions(t, where) {
     const path = t.path;
@@ -522,6 +552,7 @@
         { label: 'Play next', icon: 'playNext', run: () => q('nextAt', { id: t.id }) },
         { label: 'Move to the top', icon: 'top', run: () => q('moveAt', { id: t.id, to: 'top' }, true) },
         { label: 'Move to the bottom', icon: 'bottom', run: () => q('moveAt', { id: t.id, to: 'bottom' }, true) },
+        t.hold && { label: 'No silence before it — fill with songs', icon: 'list', run: () => q('atFill', { id: t.id }) },
         { label: 'Remove from the queue', icon: 'trash', danger: true, run: () => q('removeAt', { id: t.id }) },
       ], 'Folder — some of its songs play in turn');
       return;
@@ -537,6 +568,10 @@
       { label: 'Move down', icon: 'down', run: () => q('moveAt', { id: t.id, to: 'down' }, true) },
       { label: 'Move to the top', icon: 'top', run: () => q('moveAt', { id: t.id, to: 'top' }, true) },
       { label: 'Move to the bottom', icon: 'bottom', run: () => q('moveAt', { id: t.id, to: 'bottom' }, true) },
+      // (one song that has an end: not a live stream, not a scheduled song, not a song of a folder's turn)
+      !t.live && !t.sched && !t.ffg && { label: t.endAt && t.endAt.hm ? `Ends at ${hm12(t.endAt.hm)} — change…` : 'End at a time…', icon: 'timer', run: () => endAtSheet(t) },
+      t.hold && { label: 'No silence before it — fill with songs', icon: 'list', run: () => q('atFill', { id: t.id }) },
+      t.at && !t.sched && { label: 'Cancel the set time', icon: 'x', run: () => q('playAt', { ids: [t.id], time: '' }) },
     ] : [];
     const tail = [
       prefs.sections.playlists && { label: 'Add to playlist…', icon: 'save', run: () => choosePlaylist([path]) },
@@ -547,7 +582,7 @@
   }
   function songRow(t, i, cur) {
     const fold = isFolder(t), tm = timingExtra(t);
-    return `<div class="row${cur ? ' cur' : ''}${t.ffg ? ' kid' : ''}" data-i="${i}"${t.id ? ` data-id="${t.id}"` : ''}>
+    return `<div class="row${cur ? ' cur' : ''}${t.ffg ? ' kid' : ''}" data-i="${i}" data-n="${t.num ?? i + 1}"${fold ? ' data-fold="1"' : ''}${t.id ? ` data-id="${t.id}"` : ''}>
       <span class="num">${fold ? ic('folder') : cur && st.playing ? ic('vol') : (t.num ?? i + 1)}</span>
       <div class="t"><div class="name">${esc(t.name)}</div><div class="sub">${fold ? `Folder${t.finfo && t.finfo.total ? ` · ${t.finfo.played} of ${t.finfo.total} played` : ''}` : esc(t.sub)}${t.extra ? ' · ' + esc(t.extra) : ''}${tm ? ' · ' + esc(tm) : ''}</div></div>
       ${t.fav && !fold ? `<span class="dur" style="color:#ff5c9a">${ic('heartFill')}</span>` : ''}<span class="dur">${t.dur ? fmt(t.dur) : ''}</span>
@@ -576,7 +611,8 @@
     const rows = $$('#qList .row');
     for (const r of rows) {
       const cur = +r.dataset.id === st.currentId;
-      if (cur !== r.classList.contains('cur')) { r.classList.toggle('cur', cur); r.querySelector('.num').innerHTML = cur && st.playing ? ic('vol') : String(+r.dataset.i + 1); }
+      // (the number the row was drawn with: a folder keeps its icon, the songs a folder picked have none)
+      if (cur !== r.classList.contains('cur')) { r.classList.toggle('cur', cur); r.querySelector('.num').innerHTML = r.dataset.fold ? ic('folder') : cur && st.playing ? ic('vol') : r.dataset.n; }
     }
   }
   $('#qList').addEventListener('click', (e) => {
@@ -675,7 +711,7 @@
     pls = r.items || []; seen.pv = st.pv;
     $('#plList').innerHTML = pls.length ? pls.map((p, i) => `<div class="row" data-i="${i}"><span class="ico">${ic('save')}</span>
       <div class="t"><div class="name">${esc(p.name)}</div><div class="sub">${p.count} song${p.count === 1 ? '' : 's'}</div></div>
-      <button class="rbtn" data-pl="append">Append</button><button class="rbtn" data-pl="load">Load</button></div>`).join('') : '<div class="empty">No saved playlists yet.<br>Save the queue above to make one.</div>';
+      <button class="rbtn" data-pl="append">Append</button><button class="rbtn" data-pl="load">Load</button></div>`).join('') : r.offline && r.note ? `<div class="empty">${esc(r.note)}</div>` : '<div class="empty">No saved playlists yet.<br>Save the queue above to make one.</div>';      // (offline: the playlist folder is not connected)
   }
   $('#plList').addEventListener('click', (e) => {
     const row = e.target.closest('.row'); if (!row) return;
@@ -769,9 +805,11 @@
   }
   $('#sOut').addEventListener('change', (e) => q('setDevice', { which: 'out', id: e.target.value }).then(loadSound));
   $('#sCue').addEventListener('change', (e) => q('setDevice', { which: 'cue', id: e.target.value }).then(loadSound));
-  $('#sLevel').addEventListener('change', (e) => q('set', { what: 'leveling', value: e.target.checked }));
-  $('#sTrans').addEventListener('change', (e) => q('set', { what: 'transition', value: e.target.value }));
-  $('#sFade').addEventListener('change', (e) => q('set', { what: 'fadeLen', value: e.target.value }));
+  // a change the Pi did not take (the operator lock's PIN not typed, not connected): the controls go back to what the Pi has
+  const soundBack = (r) => { if (r && r.ok) return; $('#sLevel').checked = !!st.leveling; if (options) { $('#sTrans').value = st.transition; $('#sFade').value = String(st.fadeLen); } };
+  $('#sLevel').addEventListener('change', (e) => q('set', { what: 'leveling', value: e.target.checked }).then(soundBack));
+  $('#sTrans').addEventListener('change', (e) => q('set', { what: 'transition', value: e.target.value }).then(soundBack));
+  $('#sFade').addEventListener('change', (e) => q('set', { what: 'fadeLen', value: e.target.value }).then(soundBack));
 
   // ---------------- sleep timer ----------------
   async function loadTimer() { await loadOptions(); renderTimer(); }
@@ -903,11 +941,19 @@
     const b = $('#tvAdd'); b.disabled = true; b.textContent = 'Sending…';
     let r;
     try {
-      const res = await fetch(`/api/tvupload?k=${encodeURIComponent(K)}&name=${encodeURIComponent(f.name || (vids ? 'video.mp4' : 'picture.jpg'))}&date=custom&show=1${vids ? '&kind=video' : ''}`, { method: 'POST', body: f });
-      if (res.status === 403) { keyGone(); return; }
+      const send = () => fetch(`/api/tvupload?k=${encodeURIComponent(K)}&name=${encodeURIComponent(f.name || (vids ? 'video.mp4' : 'picture.jpg'))}&date=custom&show=1${vids ? '&kind=video' : ''}`, { method: 'POST', headers: unlock ? { 'x-bk-unlock': unlock } : {}, body: f });
+      let res = await send();
+      // the operator lock (a picture for the TV screen is Settings): the PIN, then once more — only a 403 without "locked" is a wrong key
+      for (let tries = 0; res.status === 403; tries++) {
+        let lj = null; try { lj = await res.json(); } catch {}
+        if (!(lj && lj.locked)) { keyGone(); return; }
+        setUnlock('');
+        if (tries || !(await askPin())) { toast(lj.error || 'Locked — enter the PIN', true); return; }
+        res = await send();
+      }
       r = await res.json();
     } catch { r = { ok: false, error: 'Not connected to BK Audio Player on the Pi' }; }
-    b.disabled = false; b.textContent = 'Add from this phone…';
+    finally { b.disabled = false; b.textContent = 'Add from this phone…'; }      // (on every way out: never left on "Sending…")
     toast(r.ok ? r.msg : r.error || 'Not added', !r.ok);
     if (r.ok) loadTvPics();
   });
@@ -925,6 +971,14 @@
   }
   $('#clockSet').addEventListener('click', async () => { const b = $('#clockSet'); b.disabled = true; await q('timeSet', { now: Date.now() }); b.disabled = false; });
   $('#clockLater').addEventListener('click', () => { clockLater = true; clockBanner(); });
+
+  // ---------------- the first remote key: every new player starts with the same one ----------------
+  // (the Pi says so — keyFirst — until it is changed; it is changed on the full page, Settings › Phone, tablet and Companion:
+  // the link opens it there. ✕ hides the strip for this visit only: nothing is kept)
+  let keyBannerOff = false;
+  function keyBanner() { const b = $('#keyBanner'), show = !!st.keyFirst && !keyBannerOff; if (b.hidden !== !show) b.hidden = !show; }
+  $('#keyBannerGo').href = FULL_URL + '#remote-key';
+  $('#keyBannerX').addEventListener('click', () => { keyBannerOff = true; keyBanner(); });
 
   // ---------------- the remote key, typed (a link or QR code without it) ----------------
   $('#keyForm').addEventListener('submit', async (e) => {

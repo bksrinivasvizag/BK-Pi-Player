@@ -1,0 +1,24 @@
+/* ================= ⓘ beside every option (info.js) ================= */
+/* a light blue of its own, readable on every theme (a browser that cannot mix colours: the theme's own colour) */
+#app { --info: var(--accent); }
+#app.theme-midnight { --info: #acd7ff; }
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  #app.theme-studio, #app.theme-serene-dark { --info: color-mix(in srgb, var(--accent) 45%, #fff); }
+  #app.theme-serene { --info: color-mix(in srgb, var(--accent) 88%, #000); }
+}
+/* the small ⓘ: no taller than the line of text it stands on (#app: stronger than the buttons of the row it stands in) */
+#app .icon-btn.info-i { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 1.3em; min-height: 18px; margin: 0 0 0 4px; padding: 0;
+  border: 0; border-radius: 4px; background: none; color: var(--info); vertical-align: middle; cursor: help; text-transform: none; }
+#app .icon-btn.info-i svg { width: 15px; height: 15px; pointer-events: none; }
+#app .icon-btn.info-i[hidden] { display: none; }
+#app .icon-btn.info-i:hover, #app .icon-btn.info-i.on { color: var(--info); background: var(--hover); background: color-mix(in srgb, var(--info) 18%, transparent); }
+#app .icon-btn.info-i:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }
+/* the box (above the windows and the right-click menu) */
+.info-pop { position: fixed; z-index: 80; overflow-y: auto; overscroll-behavior: contain; padding: 9px 12px; border: 1px solid var(--info); border-radius: 7px;
+  background: var(--panel2); color: var(--text); box-shadow: 0 14px 40px rgba(0,0,0,.45); font-family: var(--font); font-size: calc(12.5px * var(--fs)); font-weight: 400;
+  line-height: 1.42; letter-spacing: 0; text-align: left; text-transform: none; white-space: normal; cursor: default; user-select: text; -webkit-user-select: text; }
+.theme-midnight .info-pop { background: #171a23; } .theme-studio .info-pop { background: #242424; border-radius: 4px; }
+.theme-serene .info-pop { background: #fff; } .theme-serene-dark .info-pop { background: #20243a; }
+.info-line { margin-top: 6px; }
+.info-pop > .info-line:first-child { margin-top: 0; }
+.info-line b { font-weight: 600; }

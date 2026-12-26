@@ -263,7 +263,7 @@ $('#ytFolderChoose').onclick = async () => {
   const path = await pickFolder({ title: 'YouTube download folder', ok: 'Save downloads here', start: (YTT && YTT.folder) || '',
     note: 'Videos downloaded from YouTube are saved in this folder (on the Pi, a pendrive or a NAS). Add it to the library to see them as tiles.' });
   if (!path) return;
-  const r = await q('ytFolder', { path }, true);
+  const r = await q('ytFolder', { path });                 // (not quiet: a folder the Pi refuses is said)
   if (r.ok) loadYtTool();
 };
 $('#ytQualitySet').addEventListener('change', (e) => { $('#ytQuality2').value = e.target.value; q('ytQuality', { quality: e.target.value }, { okMsg: 'Download quality saved' }); });
@@ -293,7 +293,7 @@ $('#ytChForm').addEventListener('submit', async (e) => {
   const url = $('#ytChUrl').value.trim(), name = $('#ytChName').value.trim();
   if (!url) { toast('Paste the channel’s live page (youtube.com/@name/live)', true); return; }
   const b = $('#ytChAdd'); b.disabled = true;
-  const r = await q('ytChannelSave', { url, name }, true);
+  const r = await q('ytChannelSave', { url, name });       // (not quiet: "already in the list", "not a live page" are said)
   b.disabled = false;
   if (r.ok) { $('#ytChUrl').value = ''; $('#ytChName').value = ''; loadLive(); }
 });
@@ -301,11 +301,11 @@ $('#ytChList').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act]'), row = e.target.closest('.yt-ch'); if (!b || !row) return;
   const url = row.dataset.url, c = (LIVE || []).find(x => x.url === url); if (!c) return;
   let r = null;
-  if (b.dataset.act === 'up') r = await q('ytChannelMove', { url, to: 'up' }, true);
-  if (b.dataset.act === 'rm' && await confirmBox({ message: `Remove the live channel “${c.name}”?`, detail: 'It goes from both players.', ok: 'Remove', danger: true })) r = await q('ytChannelDelete', { url }, true);
+  if (b.dataset.act === 'up') r = await q('ytChannelMove', { url, to: 'up' });
+  if (b.dataset.act === 'rm' && await confirmBox({ message: `Remove the live channel “${c.name}”?`, detail: 'It goes from both players.', ok: 'Remove', danger: true })) r = await q('ytChannelDelete', { url });
   if (b.dataset.act === 'rename') {
     const name = prompt('Name of this live channel', c.name); if (name === null || !name.trim() || name.trim() === c.name) return;
-    r = await q('ytChannelSave', { url, name: name.trim(), old: url }, true);
+    r = await q('ytChannelSave', { url, name: name.trim(), old: url });
   }
   if (r && r.ok) loadLive();
 });
@@ -323,7 +323,7 @@ $('#ytAudioFolderChoose').onclick = async () => {
   const path = await pickFolder({ title: 'YouTube save folder (audio player)', ok: 'Save YouTube sound here', start: (YTA && YTA.folder) || '',
     note: 'The audio player saves the sound of YouTube links (MP3) in this folder — on the Pi, a pendrive or a NAS.' });
   if (!path) return;
-  const r = await q('ytAudioFolder', { path }, true);
+  const r = await q('ytAudioFolder', { path });            // (not quiet: a folder the Pi refuses is said)
   if (r.ok) loadYtAudio();
 };
 $('#ytAudioQualitySet').addEventListener('change', (e) => q('ytAudioQuality', { quality: e.target.value }, { okMsg: 'Sound quality saved' }));

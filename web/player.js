@@ -22,6 +22,7 @@ const curItem = () => Q.find(e => e.id === ST.q.curId) || null;
 // the queue is on the TV (a TV tab owns the screen: the queue waits)
 const qPlaying = () => !!ST.q.playing && ST.q.active !== false;
 const MODE_LABEL = { pictures: 'Pictures (picture of the day)', videos: 'Videos (loop)', youtube: 'a YouTube link', slideshow: 'the Slideshow' };
+let nowArt = '';       // the picture beside the title, as it was drawn last
 
 function renderPlayer() {
   const s = ST.q || {}, tv = ST.tv, cur = curItem();
@@ -41,7 +42,9 @@ function renderPlayer() {
   $('#nowSub').classList.toggle('gap-note', playing && s.gapLeft > 0);
   $('#nowErr').textContent = err; $('#nowErr').hidden = !err;
   const nowOn = !!(s.active && playing && cur);
-  $('#nowThumb').innerHTML = nowOn ? thumbBox(itemThumbSrc(cur), cur.kind) : `<span class="thumb k-tv">${icon('tv')}</span>`;
+  // (drawn again only when it changes: the state comes about once a second, and a picture the Pi could not make was asked for each time)
+  const art = nowOn ? thumbBox(itemThumbSrc(cur), cur.kind) : `<span class="thumb k-tv">${icon('tv')}</span>`;
+  if (art !== nowArt) { nowArt = art; $('#nowThumb').innerHTML = art; }
   $('#player').classList.toggle('is-playing', nowOn && !paused && !black);
   // ♡ Favourite: the item playing
   const fb = $('#favBtn'), fav = !!(nowOn && s.fav);
@@ -63,6 +66,7 @@ function renderPlayer() {
   // seek: only a video from the Pi can be moved around
   const seekable = playing && !black && s.kind === 'video' && s.dur > 0;
   $('#seek').disabled = !seekable;
+  if (!seekable) seeking = false;      // (switched off while it was dragged — the video ended: no "change" comes, and it would stay held)
   $('#blackBtn').classList.toggle('on', black); $('#blackBtn').setAttribute('aria-pressed', String(black));
   setSelect($('#speedSel'), s.speed);
   $('#speedSel').disabled = !(s.kind === 'video' || s.kind === 'url') && playing;
@@ -137,28 +141,39 @@ $('#picSecs').addEventListener('change', async (e) => {
 $('#picSecs').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
 
 // volume and mute: the TV's (HDMI) sound
-function tvVolume() { return TV && Number.isFinite(+TV.volume) ? +TV.volume : 100; }
+// (the live state has it: a volume set on another page, the phone or Companion shows here at once)
+function tvVolume() { return ST.tv && Number.isFinite(ST.tv.volume) ? ST.tv.volume : TV && Number.isFinite(+TV.volume) ? +TV.volume : 100; }
 function tvMuted() { return ST.tv && ST.tv.mute !== undefined ? !!ST.tv.mute : !!(TV && TV.mute); }
 function renderVolume() {
-  const v = tvVolume(), mute = tvMuted();
   const vol = $('#volume');
-  if (document.activeElement !== vol && !volDrag) { vol.value = v; vol.style.setProperty('--p', v + '%'); }
+  // held only while it is dragged (a slider that was clicked keeps the focus: it never followed the volume again)
+  const v = volDrag ? +vol.value : tvVolume(), mute = tvMuted();
+  if (!volDrag) { vol.value = v; vol.style.setProperty('--p', v + '%'); }
   $('#volN').textContent = mute ? 'Muted' : v + '%';
   const mb = $('#muteBtn'); setIcon(mb, mute || v === 0 ? 'mute' : v < 50 ? 'volLow' : 'vol');
   mb.classList.toggle('on', mute); mb.setAttribute('aria-pressed', String(mute));
   mb.title = mute ? 'Sound is off — click to switch it on (M)' : 'Mute (M)';
   const off = !!(TV && TV.sound === 'off');
   vol.disabled = off; $('#volume').title = off ? 'The TV sound is set to “No sound” (Settings › TV screen)' : 'TV volume';
+  if (off) volDrag = false;
 }
-let volDrag = false;
+let volDrag = false, volSent = 0;
 const sendVolume = throttle((v) => q('volume', { v }, true), 120);
 $('#volume').addEventListener('input', (e) => {
-  volDrag = true; const v = +e.target.value;
+  volDrag = true; volSent++; const v = +e.target.value;
   e.target.style.setProperty('--p', v + '%'); $('#volN').textContent = v + '%';
   if (TV) TV.volume = v;
   sendVolume(v);
 });
-$('#volume').addEventListener('change', (e) => { volDrag = false; q('volume', { v: +e.target.value }, true); });
+// let go: held until the Pi has taken it (a state sent a moment earlier still has the volume of a step before)
+$('#volume').addEventListener('change', async (e) => {
+  const v = +e.target.value, n = ++volSent;
+  const r = await q('volume', { v }, true);
+  if (n !== volSent) return;                                    // (moved again meanwhile)
+  volDrag = false;
+  if (r.ok !== false && ST.tv && ST.tv.volume !== undefined) ST.tv.volume = v;
+  renderVolume();
+});
 function toggleMute() {
   const on = !tvMuted();
   if (TV) TV.mute = on;

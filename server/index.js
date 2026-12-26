@@ -23,7 +23,11 @@ function args(argv) {
     // the phone link (used by the installer and `bk-player link`)
     const { Config, defaultDataDir } = require('./config');
     const { lanNets } = require('./system');
-    const c = new Config(a.data || defaultDataDir()); c.load();
+    const c = new Config(a.data || defaultDataDir());
+    // (the settings can be read by the player's own user only — bk-player asks for them as that user)
+    try { require('fs').accessSync(c.file, require('fs').constants.R_OK); }
+    catch (e) { if (e.code === 'EACCES') { console.error('Only the player’s own user can read its settings. Run:  bk-player link'); process.exitCode = 1; return; } }
+    c.load();
     const r = c.get('remote', {}); const port = a.port || r.port || 8081;
     const ip = (lanNets()[0] || {}).ip;
     console.log(!r.key ? '(start the player once to make its key)' : ip ? `http://${ip}:${port}/?k=${r.key}` : '(the Pi has no network address yet — connect the cable or Wi-Fi, then run: bk-player link)');

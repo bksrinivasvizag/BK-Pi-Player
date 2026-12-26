@@ -89,7 +89,7 @@ test('the picture of the day; the default picture on other days; black without o
   assert.equal(r.ok, true); assert.match(r.msg, /TV screen on/);
   assert.equal(e.shown(), '27-11-2026.jpg');
   assert.equal(e.screen.port.id, 'HDMI-A-1');
-  assert.deepEqual(e.T.brief(), { on: true, what: 'today', name: '27-11-2026.jpg', held: false, shown: true, error: '', v: 1, mode: 'pictures', base: 'pictures', sv: 0, video: false });
+  assert.deepEqual(e.T.brief(), { on: true, what: 'today', name: '27-11-2026.jpg', held: false, shown: true, error: '', v: 1, mode: 'pictures', base: 'pictures', sv: 0, video: false, volume: 100 });
   e.now.set(new Date(2026, 10, 28, 0, 0, 1)); await e.T.apply();
   assert.equal(e.shown(), '28-11-26.png');
   e.now.set(new Date(2026, 10, 29, 9, 0)); await e.T.apply();
@@ -522,6 +522,8 @@ test('the screen’s mpv: on the chosen HDMI port, no sound; pictures, black, th
   assert.ok(log.some(c => c[0] === 'set_property' && c[1] === 'keepaspect' && c[2] === false));
   assert.ok(log.some(c => c[0] === 'set_property' && c[1] === 'video-rotate' && c[2] === 180));
   assert.ok(log.some(c => c[0] === 'stop'));
+  // a video in a loop (Play videos)
+  await s.show('/srv/pi-audio/TV/Videos/Loops/video.mp4', { loop: true });
   // a YouTube playlist: again and again, the quality asked for; the sound turned on and muted live
   await s.show('https://www.youtube.com/playlist?list=PLx', { loop: 'playlist', format: 'bestvideo[height<=?720]' });
   await s.setSound({ device: 'alsa/default:CARD=Device', volume: 40, mute: true });
@@ -529,9 +531,10 @@ test('the screen’s mpv: on the chosen HDMI port, no sound; pictures, black, th
   for (const [k, v] of [['loop-playlist', 'inf'], ['loop-file', 'no'], ['ytdl-format', 'bestvideo[height<=?720]'], ['audio-device', 'alsa/default:CARD=Device'], ['aid', 'auto'], ['volume', 40], ['mute', true]]) {
     assert.ok(log2.some(c => c[0] === 'set_property' && c[1] === k && c[2] === v), `${k} = ${v}`);
   }
-  // the memory cache: a file on the Pi kept whole (400 MB each way); a YouTube link 75 MB ahead and 75 MB behind
+  // the memory cache: a video in a loop kept whole (400 MB each way); what plays once — the picture, the YouTube
+  // link — 75 MB ahead and 75 MB behind
   const caches = log2.filter(c => c[0] === 'set_property' && c[1] === 'demuxer-max-bytes').map(c => c[2]);
-  assert.deepEqual(caches, ['400MiB', '75MiB']);
+  assert.deepEqual(caches, ['75MiB', '400MiB', '75MiB']);
   assert.ok(log2.some(c => c[0] === 'set_property' && c[1] === 'demuxer-max-back-bytes' && c[2] === '75MiB'));
   // its numbers for the page (the pretend mpv has none of them: zeros, not an error)
   const st = await s.stats();

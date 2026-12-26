@@ -8,6 +8,7 @@ const { isFolderEntry, TL_EST, TL_HOURS } = require('./timing');
 // how long a schedule's songs play (its end time, if it has one, stops them). s.list: [{ k: the song's path, secs?, skipped? }]
 function schedLen(P, s) {
   if (s.timed) return { secs: s.len.secs === Infinity ? 3600 : s.len.secs, est: !!s.len.est };
+  if (s.finish && s.secs > 0) return { secs: s.secs, est: false };          // (“ends at”: its start was worked out from this)
   let secs = 0, est = false, live = false;
   const songs = Array.isArray(s.list) ? s.list.filter(x => !x.skipped) : null;
   if (songs && songs.length) {
@@ -30,6 +31,12 @@ function schedWords(s) {
   const names = (s.songs || []).slice(0, 3).join(' · ') + ((s.songs || []).length > 3 ? ` + ${(s.songs || []).length - 3} more` : '');
   return `${n} song${n === 1 ? '' : 's'}${names ? ': ' + names : ''}`;
 }
+// “ends at”: “ · ends 07:00 · starts 06:55:00” (else nothing)
+const finWords = (P, s) => (s.finish ? ` · ends ${P.hmShow(s.time)} · starts ${P.clockFmt(s.at, true)}` : '');
+// “when its time comes: after the playing song” (soft: -1, or the minutes it waits at most)
+const softWords = (s) => (s.soft ? ` · after the song playing then${s.soft > 0 ? ` (${s.soft} min later at most)` : ''}` : '');
+// …the latest it starts (ms; Infinity: however long the song is)
+const softLimit = (s) => (s.softUntil !== undefined ? s.softUntil || Infinity : s.soft > 0 ? s.at + s.soft * 60000 : Infinity);
 
 function buildTimeline(P, { hours = TL_HOURS, now = Date.now(), sched } = {}) {
   const S = P.S, until = now + hours * 3600000;
@@ -39,15 +46,26 @@ function buildTimeline(P, { hours = TL_HOURS, now = Date.now(), sched } = {}) {
   const tlSched = (sched || P.schedAhead(hours)).filter(s => s && s.at);
   const sch = tlSched.filter(s => !s.skipped && !s.allSkipped && s.at > now - 30000 && s.at < until).sort((a, b) => a.at - b.at);
   const mainS = sch.filter(s => s.main !== false && !s.card);
-  for (const x of S.queue) if (x.playAt && x.playAt < until && !x.ff) mainS.push({ at: Math.max(x.playAt, now), name: x.name, after: 'next', timed: x, len: isFolderEntry(x) ? P.tlFolderLen(x) : P.tlLen(x) });
+  // (schedules waiting right now for the playing song to end — they are not in Coming up any more)
+  for (const h of P.softList || []) {
+    mainS.push({ at: h.since, name: h.title, time: h.label, soft: +h.item.soft, softUntil: h.until, waiting: true, after: h.item.after || 'resume', main: true,
+      count: h.tracks.length, songs: h.tracks.map(x => x.name || ''), list: h.tracks.map(x => ({ k: x.path || '', secs: P.dur(x) || 0 })),
+      ...(h.endAt ? { until: new Date(h.endAt).toTimeString().slice(0, 5) } : {}) });
+  }
+  for (const x of S.queue) if (x.playAt && x.playAt < until && !x.ff) mainS.push({ at: Math.max(x.playAt, now), name: x.name, after: 'next', timed: x,
+    // (set to END at a time: as long as it plays by the clock — its start was worked out from that; the music fades out before it)
+    len: isFolderEntry(x) ? P.tlFolderLen(x) : x.endAt && P.endSecs(x) ? { secs: P.endSecs(x) } : P.tlLen(x), ...(x.endAt ? { pre: P.fadeNow() } : {}) });
   mainS.sort((a, b) => a.at - b.at);
   for (const s of sch.filter(s => s.main === false || s.card)) {
     const L = schedLen(P, s);
-    out.push({ kind: 'side', at: s.at, end: s.at + L.secs * 1000, est: L.est, name: s.name || 'Scheduled songs', sub: `${schedWords(s)} — on ${s.card || 'another sound card'}, alongside the music`, s });
+    out.push({ kind: 'side', at: s.at, end: s.at + L.secs * 1000, est: L.est, name: s.name || 'Scheduled songs', sub: `${schedWords(s)}${finWords(P, s)} — on ${s.card || 'another sound card'}, alongside the music`, s });
   }
   for (const s of tlSched.filter(s => s.skipped && s.at > now && s.at < until)) out.push({ kind: 'skip', at: s.at, end: s.at, name: s.name || 'Schedule', sub: 'skipped this time (Coming up › Skip)', s });
   let si = 0, t = now;
-  if (waiting) {
+  // an entry with a set time that is the current one but does not play: it is still to come — silence until its time, below
+  let toCome = S.queue[S.current] && S.queue[S.current].playAt && (!playing || P.gapWall === S.queue[S.current]) ? S.queue[S.current] : null;
+  if (waiting && P.gapWall && (!toCome || S.shuffle)) { out.push({ kind: 'wait', wall: P.gapWall, at: now, end: P.gapUntil, name: `Silence — until “${P.gapWall.name}” at its set time` }); t = P.gapUntil; }
+  else if (waiting && !P.gapWall) {
     const g = P.gapAfter;
     out.push({ kind: 'wait', at: now, end: P.gapUntil, name: !g ? 'Silence between songs' : g.waitUntil ? `Silence — until ${P.hmShow(g.waitUntil)} after “${g.name}”`
       : g.waitNext ? `Silence — until the next song’s set time, after “${g.name}”` : `Silence — waiting after “${g.name}”` });
@@ -62,8 +80,8 @@ function buildTimeline(P, { hours = TL_HOURS, now = Date.now(), sched } = {}) {
     : { kind: 'stop', name: 'The sleep timer stops the music' });
   const place = (s) => {
     const L = schedLen(P, s), start = Math.max(t, s.at);
-    out.push(s.timed ? { kind: 'timed', at: start, end: start + L.secs * 1000, est: L.est, name: s.name, sub: `set to play at ${P.atLabel(s.timed.playAt)}${isFolderEntry(s.timed) ? ' · folder' : ''}`, track: s.timed, qi: S.queue.indexOf(s.timed), s }
-      : { kind: 'sched', at: start, end: start + L.secs * 1000, est: L.est, name: s.name || 'Scheduled songs', sub: schedWords(s) + (s.pre ? ` · the music fades out ${s.pre} s before it` : ''), s, late: start > s.at + 30000 });
+    out.push(s.timed ? { kind: 'timed', at: start, end: start + L.secs * 1000, est: L.est, name: s.name, sub: s.timed.endAt ? `set to end at ${P.atLabel(s.timed.endAt)}` : `set to play at ${P.atLabel(s.timed.playAt)}${isFolderEntry(s.timed) ? ' · folder' : ''}`, track: s.timed, qi: S.queue.indexOf(s.timed), s }
+      : { kind: 'sched', at: start, end: start + L.secs * 1000, est: L.est, name: s.name || 'Scheduled songs', sub: schedWords(s) + finWords(P, s) + softWords(s) + (s.pre ? ` · the music fades out ${s.pre} s before it` : ''), s, late: !s.soft && start > s.at + 30000 });
     t = start + L.secs * 1000;
   };
   // a stretch of music: schedules due in it cut in → 'done' (go on with the next) | 'stop'
@@ -77,7 +95,17 @@ function buildTimeline(P, { hours = TL_HOURS, now = Date.now(), sched } = {}) {
       }
       const s = !noCut && si < mainS.length && mainS[si].at < t + left ? mainS[si] : null;
       if (!s) { out.push({ ...item, at: t, end: t + left, cont: !first }); t += left; return 'done'; }
-      const cutAt = Math.max(t, s.at);
+      // “after the playing song” (a song, not a live stream or a folder's turn): the song plays to its end, then the
+      // schedule, then the queue goes on (the song has finished) — unless that is later than it waits at most
+      const soft = !!(s.soft && !s.finish && item.kind === 'song' && !item.live && secs !== Infinity);
+      if (soft && t + left <= softLimit(s)) {
+        out.push({ ...item, at: t, end: t + left, cont: !first, then: s }); t += left;
+        si++; place(s);
+        while (si < mainS.length && mainS[si].at <= t) place(mainS[si++]);
+        if (s.after === 'stop') { out.push({ kind: 'stop', at: t, end: t, name: `The music stops — “${s.name || 'the schedule'}” says so` }); return 'stop'; }
+        return 'done';
+      }
+      const cutAt = Math.max(t, soft ? softLimit(s) : s.at);
       if (cutAt > t) out.push({ ...item, at: t, end: cutAt, cont: !first, cut: s });
       const before = cutAt === t && first;        // (due right when this one would start: it hasn't started yet)
       left -= cutAt - t; t = cutAt;
@@ -104,16 +132,33 @@ function buildTimeline(P, { hours = TL_HOURS, now = Date.now(), sched } = {}) {
     }
     return false;
   };
-  const songItem = (tr, k) => { const L = P.tlLen(tr); return { kind: tr.sched ? 'schedSong' : 'song', name: tr.name || 'Song', sub: tr.ff ? `from “${tr.ff.entry.name}”` : tr.sched ? `scheduled ${tr.sched.time} · ${tr.sched.name}` : (tr.rootName || ''), qi: k, track: tr, est: L.est, live: L.live }; };
+  // songs were put behind x, an entry with a set time (or the queue is silent for it already): silence until its time — a
+  // schedule due before then plays in it — and then it plays → false: the music stops before that (the sleep timer, a schedule)
+  const silence = (x) => {
+    while (t < until) {
+      const s = si < mainS.length ? mainS[si] : null, to = s ? s.at : Math.max(until, x.playAt);       // (none: its time is later than the Timeline looks)
+      const nt = mainS.slice(si).find(y => y.timed), wall = nt ? nt.timed : x;       // (the next set time: x, or an entry on the way to it)
+      const row = (end) => { if (end > t) out.push({ kind: 'wait', wall, at: t, end, name: s && !s.timed ? `Silence — until “${s.name || 'the schedule'}” starts` : `Silence — until “${wall.name}” at its set time` }); t = Math.max(t, end); };
+      if (sleepAt && sleepAt > t && sleepAt < to) { row(sleepAt); out.push({ ...sleepRow(), at: t, end: t }); return false; }
+      row(to);
+      if (!s) return true;
+      si++; place(s);
+      if (s.timed === x) return true;
+      if (s.after === 'stop') { out.push({ kind: 'stop', at: t, end: t, name: `The music stops — “${s.name || 'the schedule'}” says so` }); return false; }
+    }
+    return true;
+  };
+  const songItem = (tr, k) => { const L = P.tlLen(tr); return { kind: tr.sched ? 'schedSong' : 'song', name: tr.name || 'Song', sub: tr.fill ? 'Default folder — the queue has ended' : tr.ff ? `from “${tr.ff.entry.name}”` : tr.sched ? `scheduled ${tr.sched.finish ? 'to end at ' : ''}${tr.sched.time} · ${tr.sched.name}` : (tr.rootName || ''), qi: k, track: tr, est: L.est, live: L.live }; };
   if (!playing && P.queueEnded) notes.push('The queue has played to its end — the times are as if you press Play now: it starts again from the top.');
   else if (!playing) notes.push(P.main.state.loaded ? 'Paused — the times are as if you press Play now.' : 'Nothing is playing — the times are as if you press Play now. The schedules play at their times anyway.');
   if (S.shuffle) notes.push('Shuffle is on: which song comes after this one isn’t known yet, so only the schedules are shown after it.');
-  let stopped = false;
+  let stopped = false, filled = false;       // (filled: the queue has ended and the default folder plays on)
+  const fillRow = () => ({ kind: 'fill', at: t, end: t, name: `Default folder “${P.fillName()}”`, sub: 'the queue has ended: its songs play on' });
   let cur = playing || !P.queueEnded ? S.queue[S.current] : null;     // (the queue has ended: Play starts it again)
   let k = S.current;
   // a folder waiting for Play (after a wait or a stop): its own folder row, not a song that is playing
   const folderWaits = !!cur && isFolderEntry(cur);
-  if (folderWaits) { cur = null; k = S.current - 1; }
+  if (folderWaits || toCome) { cur = null; k = S.current - 1; }
   if (cur) {
     const L = P.tlLen(cur);
     const left = L.live ? Infinity : Math.max(0, (L.part && P.cutFor === cur ? P.cutBase : 0) + L.secs - P.pos);
@@ -132,15 +177,16 @@ function buildTimeline(P, { hours = TL_HOURS, now = Date.now(), sched } = {}) {
       if (!stopped) {
         const back = run.interrupted && S.queue.includes(run.interrupted) ? run.interrupted : null;
         if (!run.wasPlaying || run.after === 'stop') { out.push({ kind: 'stop', at: t, end: t, name: run.wasPlaying ? 'The music stops — the schedule says so' : 'The music stays stopped (it wasn’t playing before the schedule)' }); stopped = true; }
+        else if (run.after === 'resume' && back && back === run.wallE && back.playAt) { toCome = back; k = S.queue.indexOf(back) - 1; }      // (silent again until its set time)
         else if (run.after === 'resume' && back) {
           out.push({ kind: 'back', at: t, end: t, name: `Back to “${back.name}”`, sub: `from ${fmtTime(run.position)}` });
           const bk = S.queue.indexOf(back);
           if (play(songItem(back, bk), Math.max(0, P.tlLen(back).secs - run.position)) === 'stop') stopped = true;
           k = bk;
-        } else { const nx = S.queue.findIndex((x, j) => j >= run.at && !(x.sched && x.sched.run === run.id)); k = nx < 0 ? S.queue.length - 1 : nx - 1; }
+        } else { const nx = S.queue.findIndex((x, j) => j >= run.at && !(x.sched && x.sched.run === run.id)); k = nx < 0 ? S.queue.length - 1 : nx - 1; if (nx >= 0 && S.queue[nx] === run.wallE && run.wallE.playAt) toCome = run.wallE; }
       }
     }
-  } else if (!folderWaits) k = -1;
+  } else if (!folderWaits && !toCome) k = -1;
   // the songs after it (not with shuffle, nor "loop one", nor "stop after each song")
   if (!stopped && S.loopMode === 'one' && cur) { notes.push('Loop one: this song plays again and again.'); stopped = true; }
   if (!stopped && S.stopEach && cur) { out.push({ kind: 'stop', at: t, end: t, name: 'Stops after this song (Stop after each song is on)' }); stopped = true; }
@@ -159,10 +205,16 @@ function buildTimeline(P, { hours = TL_HOURS, now = Date.now(), sched } = {}) {
     for (let j = k + 1; t < until && steps < 400; j++, steps++) {
       if (j >= S.queue.length) {
         if (S.loopMode === 'all' && S.queue.length && !wrapped) { j = -1; wrapped = true; continue; }
+        // (with a default folder — Settings — its songs play on from here; which ones is not known)
+        if (P.fillReady()) { filled = true; out.push(fillRow()); break; }
         out.push({ kind: 'end', at: t, end: t, name: 'End of the queue' }); break;
       }
       const x = S.queue[j];
       if (x.sched) continue;                                  // (scheduled songs: only while their run plays)
+      if (x.playAt && !x.ff && (x.atHold || x === toCome) && (x.playAt >= until || mainS.findIndex(s => s.timed === x) >= si)) {
+        if (!silence(x) || (t < until && tlWait(x))) { stopped = true; break; }
+        continue;
+      }
       if (x.playAt) continue;                                 // (it plays at its set time)
       if (x.ff && x.ff.g !== curG) continue;                  // (songs of another folder turn)
       if (pfE && x.ff && x.ff.g === curG) continue;           // (a folder playing up to a time: its time, above)
@@ -191,27 +243,36 @@ function buildTimeline(P, { hours = TL_HOURS, now = Date.now(), sched } = {}) {
       }
     }
   }
-  // schedules after the music: they play by themselves (nothing starts after them)
-  while (si < mainS.length) { const s = mainS[si++]; t = Math.max(t, s.at); if (s.at >= until) break; place(s); out.push({ kind: 'stop', at: t, end: t, name: 'Then silence (no music was playing)' }); }
+  // schedules after the music: they play by themselves (nothing starts after them — but the default folder goes on
+  // after them, unless the schedule says “stop”)
+  while (si < mainS.length) {
+    const s = mainS[si++]; t = Math.max(t, s.at); if (s.at >= until) break; place(s);
+    if (filled && s.after === 'stop') { filled = false; out.push({ kind: 'stop', at: t, end: t, name: `The music stops — “${s.name || 'the schedule'}” says so` }); }
+    else out.push(filled ? fillRow() : { kind: 'stop', at: t, end: t, name: 'Then silence (no music was playing)' });
+  }
   out.sort((a, b) => a.at - b.at || (a.kind === 'side') - (b.kind === 'side'));
   return { now, until, items: out, notes, playing, cur, ended: !playing && !!P.queueEnded };
 }
 
-const KIND = { timed: 'at' };       // (rows: song | schedSong | folder | wait | sched | at | side | skip | stop | stopAt | back | end)
+const KIND = { timed: 'at' };       // (rows: song | schedSong | folder | wait | sched | at | side | skip | stop | stopAt | back | end | fill)
 // the page's answer: rows with the entry's id, the header ("Playing X · ends 2:50:17 PM (0:27 left)"), the notes
 function timelineJson(P, data) {
   const rows = data.items.map(x => {
     const len = x.end > x.at ? (x.end - x.at) / 1000 : 0;
     return {
       kind: KIND[x.kind] || x.kind, at: x.at, end: x.end, len, est: !!x.est, name: x.cont ? `…${x.name} (the rest)` : x.name, sub: x.sub || '',
-      id: x.track && !x.cont ? P.entryId(x.track) : x.wfor ? P.entryId(x.wfor) : 0, current: !!x.cur, cont: !!x.cont, live: !!x.live, late: !!x.late, skipped: x.kind === 'skip',
+      id: x.track && !x.cont ? P.entryId(x.track) : x.wfor ? P.entryId(x.wfor) : x.wall ? P.entryId(x.wall) : 0, current: !!x.cur, cont: !!x.cont, live: !!x.live, late: !!x.late, skipped: x.kind === 'skip',
       part: !!(x.track && x.kind !== 'wait' && !x.cont && P.cutPart(x.track)),
       // (a schedule that fades the music out before its time: the fade starts pre seconds earlier)
       text: x.cut && typeof x.cut === 'object' ? (x.cut.pre ? `fades out from ${P.clockFmt(x.end - x.cut.pre * 1000)} — “${x.cut.name || 'Schedule'}” starts at ${P.clockFmt(x.end)}`
-        : `fades out at ${P.clockFmt(x.end)} — “${x.cut.name || 'Schedule'}” cuts in`) : x.cutBy === 'stopAt' ? `fades out — stops at ${P.clockFmt(x.end)}` : '',
+        : `fades out at ${P.clockFmt(x.end)} — “${x.cut.name || 'Schedule'}” cuts in`) : x.cutBy === 'stopAt' ? `fades out — stops at ${P.clockFmt(x.end)}`
+        : x.then ? `plays to its end — “${x.then.name || 'Schedule'}”${x.then.time ? ` (${P.hmShow(x.then.time)})` : ''} follows` : '',
       cutAt: x.cut && typeof x.cut === 'object' ? x.end : 0,
       ...(x.cut && typeof x.cut === 'object' && x.cut.pre ? { pre: x.cut.pre, fadeAt: x.end - x.cut.pre * 1000 } : {}),
       ...(x.stopAtId ? { stopAtId: x.stopAtId } : {}),
+      ...(x.s && x.s.finish ? { finish: true, ends: x.s.time } : {}),          // (a schedule set to END at that time)
+      ...(x.kind === 'timed' && x.track && x.track.endAt ? { endsAt: x.track.endAt } : {}),      // (a song of the queue set to end at a time)
+      ...(x.s && x.s.soft && x.kind === 'sched' ? { soft: x.s.soft, ...(x.s.waiting ? { waiting: true } : {}) } : {}),      // (…or to wait for the playing song)
     };
   });
   const cur = data.cur;

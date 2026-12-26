@@ -5,7 +5,8 @@
 #   start:   nohup setsid bash soak-test.sh >/dev/null 2>&1 &
 #   report:  bash soak-test.sh report
 DIR="$HOME/bk-soak"; CSV="$DIR/soak.csv"; mkdir -p "$DIR"
-KEY=$(python3 -c "import json;print(json.load(open('/var/lib/bk-video-player/config.json'))['remote']['key'])" 2>/dev/null)
+# (only the player's own user can read its settings: read with sudo)
+KEY=$(sudo -n cat /var/lib/bk-video-player/config.json 2>/dev/null | python3 -c "import json,sys;print(json.load(sys.stdin)['remote']['key'])" 2>/dev/null)
 PORT=$(sed -n 's/^BKP_PORT=//p' /etc/default/bk-video-player 2>/dev/null); PORT=${PORT:-8081}
 
 if [ "${1:-}" = report ]; then

@@ -1,5 +1,7 @@
 // A pretend mpv for the tests: opens the --input-ipc-server socket and answers the JSON IPC protocol the way
 // mpv does (loadfile → start-file / file-loaded, pause / duration property changes, end-file at the end).
+// In a file's name: "__300ms" its length · "__err" it does not open · "__breaks" it opens and stops with an error
+// at its end (mpv is idle then) · "__skips" one video of a playlist does not play: the next one goes on (not idle)
 const net = require('net');
 const fs = require('fs');
 
@@ -12,6 +14,7 @@ const props = { pause: false, volume: +arg('volume') || 0, speed: 1, 'loop-file'
 // Otherwise like the real one run as a service (Pi 4, mpv 0.40): first its notes about the text console, then
 // the screen opens a moment later.
 props['vo-configured'] = false;
+props['idle-active'] = true;         // nothing is loaded
 if (arg('vo') === 'fail') process.stderr.write('[vo/drm] Failed to open DRM device: Permission denied\n');
 else if (arg('vo')) {
   process.stderr.write("[vo/drm/drm] Can't open TTY for VT control: No such device or address\n[vo/drm/drm] Failed to set up VT switcher. Terminal switching will be unavailable.\n");
@@ -42,7 +45,7 @@ const server = net.createServer((c) => {
         case 'set_property': case 'set': ok(); setProp(a[0], a[1]); break;
         case 'change-list': if (a[1] === 'clr') props[a[0]] = []; else props[a[0]].push(a[2]); ok(); break;
         case 'seek': props['time-pos'] = +a[0]; ok(); break;
-        case 'stop': clearTimeout(timer); ok(); send({ event: 'end-file', reason: 'stop', playlist_entry_id: entry }); break;
+        case 'stop': clearTimeout(timer); ok(); props['idle-active'] = true; send({ event: 'end-file', reason: 'stop', playlist_entry_id: entry }); break;
         case 'quit': ok(); process.exit(0); break;
         case 'loadfile': {
           const prev = entry; entry++;
@@ -51,7 +54,24 @@ const server = net.createServer((c) => {
           send({ event: 'start-file', playlist_entry_id: entry });
           const file = a[0];
           clearTimeout(timer);
-          if (/__err/.test(file)) { setTimeout(() => send({ event: 'end-file', reason: 'error', file_error: 'unrecognized file format', playlist_entry_id: entry }), 10); break; }
+          props['idle-active'] = false;
+          if (/__err/.test(file)) { setTimeout(() => { props['idle-active'] = true; send({ event: 'end-file', reason: 'error', file_error: 'unrecognized file format', playlist_entry_id: entry }); }, 10); break; }
+          // "__deadN": a playlist whose first N videos do not play, one after the other; "__deadall": none of them does
+          const dead = /__dead(\d+|all)/.exec(file);
+          if (dead) {
+            const me = entry, all = dead[1] === 'all', n = all ? 3 : +dead[1]; let k = 0;
+            send({ event: 'end-file', reason: 'redirect', playlist_entry_id: me }); send({ event: 'start-file', playlist_entry_id: me });
+            const step = () => {
+              if (me !== entry) return;
+              if (k++ === n) { send({ event: 'file-loaded' }); return; }
+              if (all && k === n) props['idle-active'] = true;
+              send({ event: 'end-file', reason: 'error', file_error: 'loading failed', playlist_entry_id: me });
+              if (all && k === n) return;
+              send({ event: 'start-file', playlist_entry_id: me }); setTimeout(step, 350);
+            };
+            setTimeout(step, 50);
+            break;
+          }
           const m = /__(\d+)ms/.exec(file); const len = m ? +m[1] : 60000;
           setTimeout(() => {
             props.duration = len / 1000; props['time-pos'] = props.start && props.start !== 'none' ? +props.start : 0;
@@ -60,7 +80,12 @@ const server = net.createServer((c) => {
             setProp('duration', props.duration);
             const me = entry;
             // (keep-open=yes: at the end mpv stays on the last picture and eof-reached turns true)
-            timer = setTimeout(() => { if (me === entry && !props.pause) { setProp('eof-reached', true); send({ event: 'end-file', reason: 'eof', playlist_entry_id: me }); } }, len);
+            timer = setTimeout(() => {
+              if (me !== entry || props.pause) return;
+              if (/__breaks/.test(file)) { props['idle-active'] = true; send({ event: 'end-file', reason: 'error', file_error: 'loading failed', playlist_entry_id: me }); }
+              else if (/__skips/.test(file)) { send({ event: 'end-file', reason: 'error', file_error: 'loading failed', playlist_entry_id: me }); send({ event: 'start-file', playlist_entry_id: me }); send({ event: 'file-loaded' }); }
+              else { setProp('eof-reached', true); send({ event: 'end-file', reason: 'eof', playlist_entry_id: me }); }
+            }, len);
           }, 10);
           break;
         }

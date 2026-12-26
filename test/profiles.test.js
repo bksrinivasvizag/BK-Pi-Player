@@ -338,9 +338,9 @@ test('config namespacing: audio and video settings do not overwrite each other; 
 
 test('a backup of the audio player put back keeps the video player\'s settings', async () => {
   const env = await make(ALL);
-  env.app.cfg.set({ vq: { queue: [], index: 0, loop: 'one' } });
   env.app.audio.acfg.set({ schedules: [{ id: 'a' }] });
   const snap = env.app.audio.backup.snapshot();
+  env.app.cfg.set({ vq: { queue: [], index: 0, loop: 'one' } });       // (after the backup: it saves the video queue as it is now)
   assert.deepEqual(snap.config.schedules, [{ id: 'a' }]); assert.equal(snap.config.vq, undefined);
   env.app.audio.acfg.replaceAndFreeze({ schedules: [{ id: 'b' }], remote: { key: 'bkpi' } });
   const disk = JSON.parse(fs.readFileSync(path.join(env.root, 'data', 'config.json'), 'utf8'));

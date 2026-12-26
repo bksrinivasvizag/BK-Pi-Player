@@ -8,6 +8,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BK (Pi) Player">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://i.ytimg.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'">
+<!-- the page's address (it carries the remote key) is told to the Pi only, never to another site -->
+<meta name="referrer" content="same-origin">
 <title>BK (Pi) Player</title>
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
@@ -22,8 +24,8 @@
 
   <header class="toolbar">
     <div class="brand" id="tbBrand"><img src="/icon.png" alt="" class="brand-logo" width="28" height="28"><span class="brand-name">BK (Pi) Player</span><span class="brand-pi" id="tbName" hidden title="This player’s name — change it in Settings › This Pi"></span></div>
-    <!-- the Pi's clock, with seconds (yellow), as on the audio page; right-click: 24-hour / 12-hour, check again, hide -->
-    <span class="tb-clock-box" id="tbClockBox"><span id="tbClock" class="tb-clock" title="The Pi’s time now — right-click for 12-hour or 24-hour">--:--:--</span><button id="clockSync" class="icon-btn small tb-sync" type="button" title="Check the Pi’s clock with internet time again" aria-label="Check the Pi’s clock with internet time again"><i data-icon="refresh"></i></button></span>
+    <!-- the Pi's clock, with seconds (yellow), as on the audio page; click or right-click: 24-hour / 12-hour, check again, hide -->
+    <span class="tb-clock-box" id="tbClockBox"><span id="tbClock" class="tb-clock" title="The Pi’s time now — click for 12-hour or 24-hour">--:--:--</span><button id="clockSync" class="icon-btn small tb-sync" type="button" title="Check the Pi’s clock with internet time again" aria-label="Check the Pi’s clock with internet time again"><i data-icon="refresh"></i></button></span>
     <span class="tv-dot" id="tvDot" data-st="unknown" role="status" title="TV"><i></i><span id="tvDotText">TV</span></span>
     <button id="updateBtn" class="update-pill" hidden></button>
     <label class="theme-pick" title="Change the look of the player">
@@ -36,11 +38,15 @@
       </select>
     </label>
     <button id="phoneBtn" class="icon-btn" title="Open the phone remote (the same screen)" aria-label="Open the phone remote"><i data-icon="phone"></i></button>
+    <!-- the operator lock (set on the audio player's page) is on: changes in Settings and the Scheduler ask for the PIN; click to unlock / lock -->
+    <button id="lockBtn" class="icon-btn" hidden title="Operator lock" aria-label="Operator lock"><i data-icon="lock"></i></button>
     <button id="settingsBtn" class="icon-btn" title="Settings" aria-label="Settings"><i data-icon="gear"></i></button>
   </header>
   <div class="conn-bar" id="connBar" hidden>Connection lost — reconnecting…</div>
   <!-- no internet time: the Pi doesn't know today's date — set its clock from this computer / phone -->
   <div class="clock-bar" id="clockBar" hidden></div>
+  <!-- the remote key is still the one every new player starts with: said on every screen until it is changed (✕: not again on this visit) -->
+  <div class="key-bar" id="keyBar" role="status" hidden></div>
   <!-- the TV screen is switched off -->
   <div class="strip off-strip" id="offBar" hidden role="status"><i data-icon="tv"></i><span><b>TV screen is off</b> — nothing shows on the HDMI port.</span><button type="button" class="primary" id="offBtn">Turn on</button></div>
 
@@ -326,6 +332,8 @@
         <div class="set-note flush">Choose which parts of BK (Pi) Player run on this Pi. Only what is on shows on the Home screen and in Settings.</div>
         <div id="profileBox" class="prof-cards" role="radiogroup" aria-label="What this Pi does"><div class="sub">Reading…</div></div>
         <div id="profLockBox" class="set-row prof-lock"></div>
+        <!-- the operator lock belongs to the audio player: it is set on its page, and said here (only while this Pi has the audio player) -->
+        <div class="set-note flush" id="opLockNote" hidden>The <b>operator lock</b> — a PIN for changes in Settings and the Scheduler, on this page too — is <b id="opLockNow">off</b>. It is turned on and off, and its PIN is changed, on the audio player’s page: Settings › Operator lock.</div>
 
         <h4>Theme</h4>
         <div class="theme-cards" id="themeCards">
@@ -686,7 +694,7 @@
     <div class="sub" id="upFile"></div>
     <div class="up-bar" id="upBarWrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="upBar"></i></div>
   </div>
-  <input type="file" id="upFiles" multiple accept="video/*,image/*,.mp4,.m4v,.mov,.mkv,.webm,.avi,.wmv,.mpg,.mpeg,.ts,.m2ts,.flv,.3gp,.jpg,.jpeg,.png,.webp,.bmp,.gif,.tif,.tiff,.heic" hidden>
+  <input type="file" id="upFiles" multiple accept="video/*,image/*,.mp4,.m4v,.mov,.mkv,.webm,.avi,.wmv,.flv,.mpg,.mpeg,.ts,.mts,.m2ts,.vob,.3gp,.ogv,.jpg,.jpeg,.png,.webp,.bmp,.gif,.avif,.tif,.tiff" hidden>
 
   <!-- dropping a link or files anywhere on the page -->
   <div class="drop-hint" aria-hidden="true"><div>Drop videos or pictures to upload them to the Pi<br><small>or a YouTube link to add it to the queue</small></div></div>

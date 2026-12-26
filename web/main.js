@@ -78,19 +78,22 @@ async function boot() {
   }
   // (except "#settings": the audio page's "What this Pi does" button — Settings opens here, to change the profile back)
   const wantSettings = location.hash === '#settings';
-  if (directTo() === 'audio' && !wantSettings) { location.replace(audioUrl()); return; }
+  // ("#remote-key": the phone remote's strip about the first remote key — Settings opens where the key is changed)
+  const wantKey = location.hash === '#remote-key';
+  if (directTo() === 'audio' && !wantSettings) { location.replace(audioUrl() + (wantKey ? '#remote-key' : '')); return; }
   renderLibrary();
   renderQueue();
   renderYtList();
   renderPlayer();
   if (typeof applyProfileUi === 'function') applyProfileUi();
   showRoute();
-  if (wantSettings && KEY) {
-    openSettings('What this Pi does');
+  if ((wantSettings || wantKey) && KEY) {
+    openSettings(wantKey ? KEY_SECTION : 'What this Pi does');
     try { history.replaceState(null, '', location.pathname + location.search + '#home'); } catch {}   // (used once, at the start)
   }
+  keyBar();
   if (!KEY) { $('#keyGone').hidden = false; setTimeout(() => $('#kgKey')?.focus(), 50); }
-  else { connect(); loadTv(); pollAudio(true); }
+  else { connect(); loadTv(); pollAudio(true); lockRead(); }      // (lockRead: the operator lock's padlock — core.js)
 }
 boot();
 // back from the background: the TV's volume may have been changed on another page

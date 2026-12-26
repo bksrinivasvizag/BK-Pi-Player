@@ -3,6 +3,7 @@
 // put in place — and the last good file is kept as config.json.bak (renewed at most every 10 minutes, when a change is
 // saved). A file that can't be read at start-up is never saved over: it is set aside (config.json.damaged-<time>) and
 // the .bak copy is used instead (cfg.note says which, for the log). (As in the BK Audio Player.)
+// Only the player's own user may read these files (PRIVATE): the remote key and the phone hotspot's password are in them.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -19,6 +20,8 @@ function defaultMusicDir(dataDir) {
   return path.join(dataDir, 'videos');
 }
 
+const PRIVATE = 0o600;
+
 class Config {
   constructor(dataDir) {
     this.dir = dataDir;
@@ -26,8 +29,16 @@ class Config {
     this.data = {};
     this.timer = null;
   }
+  // files an older version wrote could be read by every user of the Pi (also the copies set aside)
+  // (`bk-player link` run by another user reads nothing here: not its file, nothing is changed)
+  lockDown() {
+    let names = [];
+    try { names = fs.readdirSync(this.dir).filter(f => /^config\.json(\.bak|\.tmp|\.damaged-\d+)?$/.test(f)); } catch {}
+    for (const f of names) { try { fs.chmodSync(path.join(this.dir, f), PRIVATE); } catch {} }
+  }
   load() {
     fs.mkdirSync(this.dir, { recursive: true });
+    this.lockDown();
     const read = (f) => { const o = JSON.parse(fs.readFileSync(f, 'utf8')); if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('not settings'); return o; };
     const bak = this.file + '.bak';
     const mtime = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
@@ -35,7 +46,12 @@ class Config {
     if (!fs.existsSync(this.file)) {               // the first start — or the file is gone: the last good copy, if there is one
       try { this.data = read(bak); this.note = { how: 'missing', from: mtime(bak), aside: '' }; } catch { this.data = {}; }
     } else {
-      try { this.data = read(this.file); return this.data; } catch {}
+      try { this.data = read(this.file); return this.data; }
+      catch (e) {
+        // there, but another user's (copied here from another Pi): not damaged — nothing is changed, and the player does
+        // not start with empty settings
+        if (e.code === 'EACCES') throw new Error(`the settings cannot be read: ${this.file} belongs to another user of the Pi. Run:  sudo chown bkplayer: ${this.file}*   and then:  bk-player restart`);
+      }
       // a damaged file is kept aside, never silently overwritten
       let aside = this.file + '.damaged-' + Date.now();
       try { fs.renameSync(this.file, aside); } catch { aside = ''; }
@@ -64,11 +80,11 @@ class Config {
   // of one); the file in place before it — a good one: read at start-up or flushed when written — becomes the .bak
   write(json) {
     const tmp = this.file + '.tmp';
-    const fd = fs.openSync(tmp, 'w');
-    try { fs.writeFileSync(fd, json); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    const fd = fs.openSync(tmp, 'w', PRIVATE);
+    try { fs.fchmodSync(fd, PRIVATE); fs.writeFileSync(fd, json); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     if (Date.now() - (this.bakAt || 0) > 600000) {
       this.bakAt = Date.now();
-      try { if (fs.existsSync(this.file)) fs.copyFileSync(this.file, this.file + '.bak'); } catch {}
+      try { if (fs.existsSync(this.file)) { fs.copyFileSync(this.file, this.file + '.bak'); fs.chmodSync(this.file + '.bak', PRIVATE); } } catch {}
     }
     fs.renameSync(tmp, this.file);
   }

@@ -7,7 +7,8 @@
   const KEY_LS = 'bkap-pi-key';
   const K = (() => {
     let k = new URLSearchParams(location.search).get('k') || '';
-    try { if (k) localStorage.setItem(KEY_LS, k); else k = localStorage.getItem(KEY_LS) || ''; } catch {}
+    // ('bkvp-pi-key': the name the full page at / keeps it under)
+    try { if (k) localStorage.setItem(KEY_LS, k); else k = localStorage.getItem(KEY_LS) || localStorage.getItem('bkvp-pi-key') || ''; } catch {}
     return k;
   })();
   const KQ = encodeURIComponent(K);
@@ -74,7 +75,8 @@
   }
   (() => {
     let t = store.get(THEME_LS);
-    if (!THEMES[t]) { try { t = JSON.parse(store.get('bkap-pi-page-v1') || '{}').theme; } catch { t = ''; } }   // the full page's choice
+    if (!THEMES[t]) { try { t = JSON.parse(store.get('bkvp-pi-page-v1') || '{}').theme; } catch { t = ''; } }   // the full page's choice
+    if (!THEMES[t]) { try { t = JSON.parse(store.get('bkap-pi-page-v1') || '{}').theme; } catch { t = ''; } }   // (the audio player's page)
     applyTheme(t);
     $('#theme').addEventListener('change', (e) => { store.set(THEME_LS, e.target.value); applyTheme(e.target.value); });
   })();
@@ -90,10 +92,26 @@
     t.textContent = msg; t.classList.toggle('bad', !!bad); t.classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
   }
-  async function q(name, params = {}, quiet = false) {
+  // the operator lock (the audio player's: its full page, Settings › Operator lock): while it is on, the Pi refuses what
+  // changes Settings or the Scheduler — here: the TV's mode, its YouTube link and quality — with 403 { locked: true }. The PIN
+  // is asked, then the request is sent again with the unlock token (header x-bk-unlock; it lasts two minutes after its last
+  // use). Kept for this tab only, under the audio pages' name: one unlock serves them all.
+  const UNLOCK_SS = 'bkap-pi-unlock';
+  let unlock = ''; try { unlock = sessionStorage.getItem(UNLOCK_SS) || ''; } catch {}
+  const setUnlock = (t) => { unlock = String(t || ''); try { if (unlock) sessionStorage.setItem(UNLOCK_SS, unlock); else sessionStorage.removeItem(UNLOCK_SS); } catch {} };
+  async function q(name, params = {}, quiet = false, pinned = false) {
     try {
-      const r = await fetch(`/api/q/${name}?k=${KQ}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) });
-      if (r.status === 403) { keyGone(); return { ok: false }; }
+      const r = await fetch(`/api/q/${name}?k=${KQ}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(unlock ? { 'x-bk-unlock': unlock } : {}) }, body: JSON.stringify(params) });
+      if (r.status === 403) {
+        let lj = null; try { lj = await r.json(); } catch {}
+        if (lj && lj.locked) {                       // (locked, not a wrong key)
+          setUnlock('');
+          if (!pinned && name !== 'lockUnlock' && await askPin()) return q(name, params, quiet, true);
+          if (!quiet) toast(lj.error || 'Locked — enter the PIN', true);
+          return { ok: false, locked: true, error: lj.error || 'Locked — enter the PIN' };
+        }
+        keyGone(); return { ok: false };
+      }
       const j = await r.json();
       if (!quiet) { if (j.msg) toast(j.msg, j.ok === false); else if (j.ok === false && j.error) toast(j.error, true); }
       return j;
@@ -103,6 +121,27 @@
     }
   }
   const cmd = (name, arg) => q('cmd', { name, arg }, true);
+  // the PIN, asked in the action sheet (checked on the Pi: lockUnlock → the unlock token) → true: the right PIN was typed
+  let pinWait = null;
+  function askPin() {
+    if (pinWait) return pinWait.promise;
+    let resolve; const promise = new Promise((res) => { resolve = res; });
+    sheet('Operator lock', [{ html: `<div class="pin-form"><input id="pinIn" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="PIN" aria-label="PIN"><button type="button" class="btn primary" id="pinGo">Unlock</button></div><div class="sheet-sub pin-note" id="pinNote" role="alert"></div>` }],
+      'This is locked on the player. Type the PIN to go on.');
+    pinWait = { resolve, promise };
+    setTimeout(() => $('#pinIn')?.focus(), 60);
+    return promise;
+  }
+  function pinDone(ok) { const p = pinWait; pinWait = null; closeSheet(); if (p) p.resolve(!!ok); }
+  async function pinTry() {
+    const pin = ($('#pinIn')?.value || '').trim(); if (!pin) return;
+    const r = await q('lockUnlock', { pin }, true);
+    if (!pinWait) return;                            // (the sheet was closed meanwhile)
+    if (r && r.ok) { setUnlock(r.token); pinDone(true); return; }      // (ok without a token: the lock was turned off meanwhile)
+    $('#pinIn').value = ''; $('#pinNote').textContent = (r && r.error) || 'Wrong PIN.'; $('#pinIn').focus();
+  }
+  document.addEventListener('click', (e) => { if (e.target.closest('#pinGo')) pinTry(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'pinIn') { e.preventDefault(); pinTry(); } });
   function keyGone() { $('#gone').hidden = false; try { es && es.close(); } catch {} setTimeout(() => $('#keyIn')?.focus(), 50); }
   const thumbUrl = (p) => `/api/thumb?k=${KQ}&path=${encodeURIComponent(p)}`;
   const ytPic = (id) => (/^[\w-]{11}$/.test(String(id || '')) ? `https://i.ytimg.com/vi/${id}/mqdefault.jpg` : '');
@@ -166,7 +205,7 @@
     if (sig !== seen.tvSig) { seen.tvSig = sig; if (hasTv()) loadTvInfo(); }
     if (feat().video && st.q && st.q.qv !== seen.qv) loadQueue(); else markCurrent();
     if (st.lv !== undefined && st.lv !== seen.lv) { const first = seen.lv < 0; seen.lv = st.lv; if (!first && feat().video) libReload(); }
-    renderNow(); renderModes(); clockBanner();
+    renderNow(); renderModes(); clockBanner(); keyBanner();
   }
   const playerTitle = () => (st.name ? `${st.name} — ` : '') + 'BK (Pi) Player';
   const Q = () => st.q || {};
@@ -236,7 +275,7 @@
     for (const [id, on] of [['bShuffle', s.shuffle], ['bStopAfter', s.stopAfter]]) { const b = $('#' + id); b.classList.toggle('on', !!on); b.setAttribute('aria-pressed', String(!!on)); }
     if (s.speed && document.activeElement !== $('#speed')) $('#speed').value = String(s.speed);
     // the TV's sound
-    const muted = isMuted(), vol = Math.round(tvInfo.volume ?? 100);
+    const muted = isMuted(), vol = Math.round((st.tv && Number.isFinite(st.tv.volume) ? st.tv.volume : tvInfo.volume) ?? 100);   // (the live state has it: set on another page, it shows here at once)
     if (!dragVol) { $('#vol').value = String(vol); $('#vol').style.setProperty('--p', (muted ? 0 : vol) + '%'); $('#volNum').textContent = muted ? 'off' : String(vol); }
     $('#bMute').innerHTML = ic(muted || vol === 0 ? 'mute' : 'vol');
     $('#bMute').setAttribute('aria-pressed', String(muted)); $('#bMute').setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
@@ -249,6 +288,7 @@
     const s = Q(), d = s.dur || 0, vid = s.active && s.playing && !s.black && s.kind === 'video';
     const seek = $('#seek');
     seek.disabled = !(vid && d > 0);
+    if (seek.disabled) dragSeek = false;      // (switched off while it was dragged — the video ended: no "change" comes, and it would stay held)
     const p = vid ? livePos() : 0;
     if (!dragSeek) { setRange(seek, d && vid ? p / d : 0); $('#tCur').textContent = fmt(p); }
     $('#tLeft').textContent = vid && d ? '−' + fmt(d - p) : '';
@@ -280,8 +320,10 @@
   const sendVol = debounce((v) => { q('volume', { v }, true); setTimeout(() => { dragVol = false; }, 500); }, 120);
   $('#vol').addEventListener('input', (e) => {
     dragVol = true; const v = +e.target.value;
-    tvInfo.volume = v; e.target.style.setProperty('--p', v + '%'); $('#volNum').textContent = String(v);
-    if (isMuted() && v > 0) { tvInfo.mute = false; if (st.tv) st.tv.mute = false; q('volume', { v, mute: false }, true); } else sendVol(v);
+    tvInfo.volume = v; if (st.tv && st.tv.volume !== undefined) st.tv.volume = v;
+    e.target.style.setProperty('--p', v + '%'); $('#volNum').textContent = String(v);
+    if (isMuted() && v > 0) { tvInfo.mute = false; if (st.tv) st.tv.mute = false; q('volume', { v, mute: false }, true); }
+    sendVol(v);       // (always: it also ends the hold — one tap on a muted slider left the slider held, it no longer followed the volume)
   });
   $('#bMute').addEventListener('click', () => { const m = !isMuted(); tvInfo.mute = m; if (st.tv && st.tv.mute !== undefined) st.tv.mute = m; renderNow(); q('volume', { mute: m }, true); });
 
@@ -307,11 +349,15 @@
   function sheet(title, actions, sub) {
     $('#sheetTitle').innerHTML = esc(title) + (sub ? `<div class="sheet-sub">${esc(sub)}</div>` : '');
     sheetActions = actions.filter(Boolean);
-    $('#sheetBody').innerHTML = sheetActions.map((a, i) => `<button type="button" class="sheet-btn${a.danger ? ' danger' : ''}" data-i="${i}">${a.icon ? ic(a.icon) : ''}<span>${esc(a.label)}</span></button>`).join('');
+    // (an action with html: put in as it is — the PIN's box)
+    $('#sheetBody').innerHTML = sheetActions.map((a, i) => a.html ? a.html : `<button type="button" class="sheet-btn${a.danger ? ' danger' : ''}" data-i="${i}">${a.icon ? ic(a.icon) : ''}<span>${esc(a.label)}</span></button>`).join('');
     $('#sheet').hidden = false;
     const f = $('#sheetBody button'); if (f) f.focus();
   }
-  const closeSheet = () => { $('#sheet').hidden = true; };
+  const closeSheet = () => {
+    $('#sheet').hidden = true;
+    if (pinWait) { const p = pinWait; pinWait = null; p.resolve(false); }      // (the PIN sheet closed without the PIN)
+  };
   $('#sheet').addEventListener('click', (e) => {
     if (e.target === $('#sheet') || e.target.closest('[data-close]')) return closeSheet();
     const b = e.target.closest('[data-i]'); if (!b) return;
@@ -478,10 +524,13 @@
     else lib.key = lib.key.split('/').filter(Boolean).slice(0, +b.dataset.crumb).join('/');
     lib.show = 60; libRender();
   });
-  $('#libActions').addEventListener('click', (e) => {
-    const la = e.target.closest('[data-la]'), fa = e.target.closest('[data-fa]');
-    if (la) q('add', { paths: lib.items.filter(kindOk).map((t) => t.path), how: 'end' });
-    if (fa) q('addFolder', { root: lib.root, key: lib.key, how: fa.dataset.fa });
+  $('#libActions').addEventListener('click', async (e) => {
+    const la = e.target.closest('[data-la]'), fa = e.target.closest('[data-fa]'), b = la || fa;
+    if (!b || b.disabled) return;
+    b.disabled = true;                          // (a second tap while the first is on its way added everything twice)
+    if (la) await q('add', { paths: lib.items.filter(kindOk).map((t) => t.path), how: 'end' });
+    if (fa) await q('addFolder', { root: lib.root, key: lib.key, how: fa.dataset.fa });
+    b.disabled = false;
   });
   $('#libGrid').addEventListener('click', (e) => {
     const b = e.target.closest('[data-p]'); if (!b) return;
@@ -636,11 +685,17 @@
   // Home that nobody asked for — no tap on the Home button, and the screen opened less than 3 seconds ago — is ignored.
   let enteredAt = 0, homeTapAt = 0;
   const NAV_KEY = 'bkv-nav';
+  // Every entry of the browser's history that was shown here carries a mark ({ bk: 1 }). An ignored jump that landed on a
+  // marked entry came by the Back button (or a swipe back): the page goes forward again and the entry stays as it is — written
+  // over with this screen, as before, Home was gone from the history and the next Back left the page.
+  // Back pressed by a person is followed: it comes later than the jump on the iPad (that one: within a second), so a jump by
+  // the Back button is ignored only in the first 1.2 seconds, any other for 3.
   function showRoute(force) {
     const next = routeFromHash();
-    if (!force && next === 'home' && ROUTE !== 'home' && Date.now() - enteredAt < 3000 && Date.now() - homeTapAt > 3000) {
+    const byBack = !!(history.state && history.state.bk);
+    if (!force && next === 'home' && ROUTE !== 'home' && Date.now() - enteredAt < (byBack ? 1200 : 3000) && Date.now() - homeTapAt > 3000) {
       nlog('ignored a jump to Home (nobody tapped Home) — staying on ' + ROUTE);
-      try { history.replaceState(null, '', location.pathname + location.search + '#' + ROUTE); } catch {}
+      try { if (byBack) history.forward(); else history.replaceState(null, '', location.pathname + location.search + '#' + ROUTE); } catch {}
       return;
     }
     if (next !== ROUTE) enteredAt = Date.now();
@@ -657,7 +712,7 @@
     // the app's name on every screen, the Video player's too (no song name in the tab of the Video player screen)
     const br = $('.top .brand'); if (br) br.textContent = 'BK (Pi) Player';
     document.title = ROUTE === 'player' ? playerTitle() : m ? `${m.label} — BK (Pi) Player` : 'BK (Pi) Player';
-    if (location.hash !== '#' + ROUTE) { try { history.replaceState(null, '', location.pathname + location.search + '#' + ROUTE); } catch {} }
+    try { history.replaceState({ bk: 1 }, '', location.pathname + location.search + '#' + ROUTE); } catch {}      // (the address says the screen; the entry is marked)
     extDismissed = '';
     document.documentElement.style.setProperty('--toph', $('.top').offsetHeight + 'px');
     renderModeBar(); renderModes();
@@ -675,7 +730,7 @@
   function chooseFromLink() {
     if (chooseDone) return; chooseDone = true;
     const c = new URLSearchParams(location.search).get('choose'); if (!c) return;
-    try { const u = new URL(location.href); u.searchParams.delete('choose'); history.replaceState(null, '', u.pathname + u.search + u.hash); } catch {}
+    try { const u = new URL(location.href); u.searchParams.delete('choose'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch {}
     const m = modeById(c); if (!m || !modeOn(m)) return;
     Promise.resolve(hasTv() ? loadTvInfo() : null).catch(() => {}).then(() => chooseMode(c));
   }
@@ -983,6 +1038,14 @@
   }
   $('#clockSet').addEventListener('click', async () => { const b = $('#clockSet'); b.disabled = true; await q('timeSet', { now: Date.now() }); b.disabled = false; });
   $('#clockLater').addEventListener('click', () => { clockLater = true; clockBanner(); });
+
+  // ---------------- the first remote key: every new player starts with the same one ----------------
+  // (the Pi says so — keyFirst — until it is changed; it is changed on the full page, Settings › Phone, tablet and Companion:
+  // the link opens it there. ✕ hides the strip for this visit only: nothing is kept)
+  let keyBannerOff = false;
+  function keyBanner() { const b = $('#keyBanner'), show = !!st.keyFirst && !keyBannerOff; if (b.hidden !== !show) b.hidden = !show; }
+  $('#keyBannerGo').href = '/?k=' + KQ + '#remote-key';
+  $('#keyBannerX').addEventListener('click', () => { keyBannerOff = true; keyBanner(); });
 
   // ---------------- the remote key, typed (a link or QR code without it) ----------------
   $('#keyForm').addEventListener('submit', async (e) => {

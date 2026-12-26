@@ -46,15 +46,17 @@ test('requests and Stream Deck commands; live state over SSE', async () => {
     let buf = '';
     res.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n\n')) >= 0) { const block = buf.slice(0, i); buf = buf.slice(i + 2); const ev = /event: (\w+)/.exec(block); const data = /data: (.*)/.exec(block); if (ev && data) events.push({ ev: ev[1], data: JSON.parse(data[1]) }); } });
   }));
-  await wait(100);
+  // (what must come is waited for: a fixed wait is too short on a busy computer)
+  const until = async (cond) => { const t = Date.now(); while (!cond() && Date.now() - t < 5000) await wait(10); };
+  await until(() => events.length);
   assert.equal(events[0].ev, 'state');
   const r = await q(env, 'add', { paths: env.files, how: 'play' });
   assert.equal(r.json.ok, true);
-  await wait(200);
+  await until(() => events.some(e => e.ev === 'toast' && /Playing “a__30s”/.test(e.data.msg)) && events.some(e => e.ev === 'state' && e.data.title === 'a__30s' && e.data.playing));
   assert.ok(events.some(e => e.ev === 'toast' && /Playing “a__30s”/.test(e.data.msg)));
   assert.ok(events.some(e => e.ev === 'state' && e.data.title === 'a__30s' && e.data.playing));
   assert.equal((await req(env.app.port, 'GET', `/api/next?k=${env.key}`)).json.command, 'next');
-  await wait(150);
+  await until(() => events.filter(e => e.ev === 'state').at(-1).data.title === 'b__30s');
   assert.equal(events.filter(e => e.ev === 'state').at(-1).data.title, 'b__30s');
   assert.equal((await req(env.app.port, 'GET', `/api/volume?v=40&k=${env.key}`)).status, 200);
   assert.equal(env.P.S.volume, 40);

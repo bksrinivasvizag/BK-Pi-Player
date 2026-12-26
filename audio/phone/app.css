@@ -191,6 +191,10 @@ textarea { resize: vertical; }
 @media (min-width: 740px) { .sheet { align-items: center; } .sheet-box { border-radius: 20px; } }
 .sheet-title { font-weight: 700; padding: 6px 6px 10px; word-break: break-word; }
 .sheet-sub { color: var(--muted); font-size: .8rem; font-weight: 400; padding: 4px 0 0; }
+/* “End at a time…”: the time, and under it what the Pi worked out (in red: why it can't be done) */
+#endAtIn { flex: 1; min-width: 0; font: inherit; font-size: 1.2rem; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--chip); color: inherit; }
+#endAtNote { padding: 10px 2px 2px; line-height: 1.45; }
+#endAtNote.bad { color: var(--danger); }
 .sheet-body { display: flex; flex-direction: column; gap: 4px; }
 .sheet-btn { display: flex; align-items: center; gap: 12px; padding: 13px 12px; border-radius: 12px; background: var(--card2); text-align: left; font-size: .95rem; }
 .sheet-btn svg { color: var(--accent); }
@@ -290,6 +294,10 @@ body.cue-off .cue-field, body.cue-off #cueMini { display: none !important; }
 .banner.clock .clock-btns { display: flex; gap: 8px; }
 .banner.clock .btn { background: rgba(255,255,255,.2); color: #fff; }
 .banner.clock .btn.primary { background: #fff; color: #7a4a00; }
+/* the remote key is still the first one (the same on every new player): a thin strip in the page's flow — it covers nothing */
+.banner.key { background: #7a5210; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 10px; padding: 4px 10px; font-size: .8rem; line-height: 1.35; }
+.banner.key .key-go { color: #5c3d08; background: #fff; border-radius: 999px; padding: 1px 10px; font-weight: 700; text-decoration: none; }
+.banner.key .key-x { background: none; border: 0; color: #fff; font-size: 1rem; line-height: 1; padding: 4px 8px; cursor: pointer; }
 .banner[hidden] { display: none; }
 
 /* ---- the remote key, typed (a link or QR code without it) */

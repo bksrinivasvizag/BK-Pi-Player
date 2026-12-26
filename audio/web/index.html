@@ -12,6 +12,10 @@
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/audio/meters.css">
+<link rel="stylesheet" href="/audio/recorders.css">
+<link rel="stylesheet" href="/audio/calendar.css">
+<link rel="stylesheet" href="/audio/info.css">
 <link rel="stylesheet" href="/storage-tabs.css">
 <link rel="stylesheet" href="/hotspot.css">
 </head>
@@ -28,6 +32,8 @@
     <!-- the Recorder (records on the Pi from a second sound card's input): the running time while it records, a marker button beside it -->
     <button id="recBtn" class="icon-btn rec-btn" title="Recorder — record from a microphone, a line input or a mixer on a second sound card of the Pi"><i data-icon="rec"></i><span id="recBtnTime" hidden></span><span id="recBtnLeft" class="rec-left" hidden></span></button>
     <button id="recMarkBtn" class="icon-btn rec-mark-btn" hidden title="Place a marker at this moment of the recording"><i data-icon="marker"></i></button>
+    <!-- Recorders 1, 2 and 3 (recorders.js): red = it records, orange = something is wrong; 2 and 3 show when they are turned on in Settings › Recording -->
+    <button id="rackBtn" class="rack-btn" hidden><span>REC</span><b>1</b><b hidden>2</b><b hidden>3</b></button>
     <label class="theme-pick" title="Change the look of the player">
       <span>Theme</span>
       <select id="themeSelect">
@@ -45,6 +51,8 @@
   <div class="conn-bar" id="connBar" hidden>Connection lost — reconnecting…</div>
   <!-- no internet time: the Pi doesn't know today's date — set its clock from this computer / phone -->
   <div class="clock-bar" id="clockBar" hidden></div>
+  <!-- the remote key is still the one every new player starts with: a thin strip until it is changed (✕: not again on this visit) -->
+  <div class="key-bar" id="keyBar" hidden></div>
 
   <main id="split" class="split">
     <!-- shown only while the library panel is hidden -->
@@ -146,9 +154,12 @@
           </div>
         </div>
 
+        <!-- how loud the music is, left and right (meters.js; Settings › Show / hide › Player — off at first) -->
+        <div class="lvl" id="lvl" title="How loud the music is — left and right (before the volume)"><span class="lvl-b"><i></i><b></b></span><span class="lvl-b"><i></i><b></b></span></div>
         <div class="seek-row">
           <span id="curTime" class="time">0:00</span>
-          <input type="range" id="seek" class="range" min="0" max="1000" value="0" step="1" aria-label="Position">
+          <!-- the shape of the song behind the bar (meters.js; Settings › Show / hide › Player — off at first) -->
+          <span class="seek-wrap" id="seekWrap"><canvas id="waveBase"></canvas><canvas id="waveDone"></canvas><input type="range" id="seek" class="range" min="0" max="1000" value="0" step="1" aria-label="Position"></span>
           <span id="durTime" class="time time-toggle" title="Click to change how times are shown">0:00</span>
         </div>
 
@@ -307,6 +318,10 @@
         <div class="set-note flush">The theme, sizes and what is shown are kept in this browser only — every computer, tablet or phone can have its own. The 12-hour / 24-hour choice is kept on the Pi (every page shows the same).</div>
 
         <h4>Show / hide</h4>
+        <!-- views: which panels and buttons are shown, by name (each person their own) — kept in this browser, with Show / hide -->
+        <div class="set-row view-row" id="viewRow">View <select id="viewSel" aria-label="View"></select><button type="button" id="viewNew">New…</button><button type="button" id="viewRename">Rename…</button><button type="button" id="viewDel">Delete</button></div>
+        <div class="set-row view-row" id="viewNameRow" hidden><input type="text" id="viewName" maxlength="40" autocomplete="off" spellcheck="false" placeholder="A name, for example Ramesh or Evening"><button type="button" id="viewOk" class="primary">Save</button><button type="button" id="viewNo">Cancel</button></div>
+        <div class="set-note">Each person can have a view of their own: which panels and buttons are shown. “New…” makes one from what is shown now. While a view is chosen, everything you show or hide is kept in it. Change to another here, or right-click the gear at the top of the page. A view changes only what is on this page: the music, the queue and the other settings stay as they are. Views are kept in this browser — every computer, tablet or phone has its own.</div>
         <div class="show-checks">
           <div class="show-group">Panels</div>
           <label><input type="checkbox" id="pLeft"> Library panel (left side)</label>
@@ -350,6 +365,14 @@
         <div class="set-note">A song starts at its first sound, and the next one starts when its last sound has ended — the quiet seconds some recordings have at either end are passed over. Songs in your folders only (not YouTube streams, live streams or video files); the Pi measures each file once, before it first plays.</div>
         <label class="set-row check"><input type="checkbox" id="resumeLong" checked> Remember where I stopped in long tracks (10 min or more)</label>
         <label class="set-row check"><input type="checkbox" id="resumeOnBoot"> When the Pi starts, carry on playing if it was playing before</label>
+        <!-- running unattended: when the queue has ended, songs of a default folder play on (off at first) -->
+        <label class="set-row check"><input type="checkbox" id="fillOn"> When the queue ends, play on from a default folder (no silence)</label>
+        <div id="fillBox" class="now-box" hidden>
+          <div class="pl-folder"><i data-icon="folder"></i><div class="t"><div>Default folder</div><div class="sub" id="fillFolder"></div></div><button id="fillChoose" title="A folder on the Pi, a pendrive or a NAS">Choose…</button></div>
+          <label class="set-row">Its songs play <select id="fillOrder"><option value="random">At random</option><option value="name">By name (1, 2, 3…)</option></select></label>
+          <div class="set-note flush warn" id="fillWait" hidden></div>
+        </div>
+        <div class="set-note">When the last song of the queue is over, songs of this folder (and its subfolders) play one after another. No song plays twice until all of them have played. Add a song to the queue at any time: it plays after the song that is on. Stop, “Stop the music at a time”, the sleep timer and “Stop after each song” still stop the music. With Loop all the queue never ends, so this folder is not needed.</div>
 
         <h4>Folders in the queue</h4>
         <div class="set-note fo-intro">A folder can be one entry in the queue (or in a playlist): when its turn comes, some of its songs play, then the queue goes on. Add one by dragging a library folder into the queue, with right-click on a library folder › “Add to queue as a folder”, or the queue’s ⋯ menu › “Add a folder”. These options are for every folder without options of its own — right-click a folder in the queue › “Folder options…” to give it its own.</div>
@@ -368,6 +391,17 @@
           </select>
         </label>
         <label class="set-row check"><input type="checkbox" id="levelingSet"> Even out loudness (quiet and loud recordings play at a similar level)</label>
+        <!-- the song playing now as text, for OBS and other programs: the Pi gives it at an address of its own (off at first) -->
+        <label class="set-row check"><input type="checkbox" id="nowOn"> Give the song playing now as text (for OBS and other programs)</label>
+        <div id="nowBox" class="now-box" hidden>
+          <label class="set-row">It says <input type="text" id="nowText" maxlength="200" autocomplete="off" spellcheck="false" placeholder="{song}"></label>
+          <label class="set-row">When nothing plays <input type="text" id="nowIdle" maxlength="200" autocomplete="off" spellcheck="false" placeholder="(empty)"></label>
+          <div class="set-note flush" id="nowWords"></div>
+          <div class="rq-links now-links" id="nowLinks"></div>
+          <div class="pl-folder"><i data-icon="folder"></i><div class="t"><div>Also write it into a file</div><div class="sub" id="nowFile"></div></div><button id="nowChoose" title="A folder on the Pi, a pendrive or a NAS — the file “Now playing.txt” is written there">Choose…</button><button id="nowNoFile" title="Write no file (the addresses go on working)" hidden>No file</button></div>
+          <div class="set-note flush warn" id="nowBad" hidden></div>
+        </div>
+        <div class="set-note">The text changes the moment another song starts. In OBS: add a source “Browser” and give it the page’s address — or a source “Text”, tick “Read from file” and choose the file “Now playing.txt” on the NAS. In “It says” you can use {song} (the song’s name), {next} (the song after it), {folder} (its folder) and {start} (the time it started) — for example: Now: {song} · Next: {next}</div>
         <div class="set-row inline ann-row"><label class="check"><input type="checkbox" id="annOnSet"> Announcement button — lowers the music to</label>
           <select id="annLevelSet"><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option></select><span>of its volume</span></div>
         <div class="set-note">A button beside the volume (and the key <b>A</b>): press it before you speak into the microphone — the music goes down softly and keeps playing; press it again and it comes back up. Schedules, the queue and the timers go on as usual meanwhile. The phone remote has the button too.</div>
@@ -450,6 +484,19 @@
         <label class="set-row check"><input type="checkbox" id="recConfirmSet"> Ask before “Stop and save” ends a recording</label>
         <label class="set-row check"><input type="checkbox" id="recMarkListSet"> Also keep the markers as a list beside the recording (a .csv file: Excel opens it, Adobe Audition imports it)</label>
         <div class="set-note">Markers: while it records, click <b>Marker</b> in the Recorder (or press M there), or the small marker button beside the red time in the top bar. A WAV or MP3 file keeps its markers inside: Adobe Audition and other editors show them at their places, as Marker 01, Marker 02 … A FLAC file can’t hold them: it gets the list beside it.</div>
+        <!-- a long recording in parts (one file is the usual way), and a warning when it records but hears nothing -->
+        <label class="set-row">New file
+          <select id="recSplitSet">
+            <option value="0">One file for the whole recording</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour, on the hour</option><option value="120">Every 2 hours</option><option value="240">Every 4 hours</option>
+          </select>
+        </label>
+        <div class="set-note">A long recording is easier to use in parts. The new file begins by the clock (every hour: at 7:00, 8:00, 9:00 …), and nothing is lost between two files.</div>
+        <label class="set-row">Warn when no sound comes in
+          <select id="recSilenceSet">
+            <option value="0">Never</option><option value="30">After 30 seconds</option><option value="60" selected>After a minute</option><option value="120">After 2 minutes</option><option value="300">After 5 minutes</option>
+          </select>
+        </label>
+        <div class="set-note">It goes on recording, and says that it hears nothing: a cable is out, the mixer is off, or the wrong input is chosen. The drive is watched too: with less than 500 MB free the recording is stopped and saved, so the file is never broken.</div>
         <div class="set-row inline rec-name-row">File name starts with
           <input id="recPrefixSet" type="text" maxlength="60" spellcheck="false" autocomplete="off" placeholder="Recording">
         </div>
@@ -461,6 +508,16 @@
         <div class="set-row inline">
           <button id="recChooseSet" title="A folder on the Pi, a pendrive or a NAS">Choose folder…</button>
           <button id="recOpenWin"><i data-icon="rec"></i> Open the Recorder</button>
+        </div>
+        <!-- Recorders 1, 2 and 3 (recorders.js): only Recorder 1 is there at first -->
+        <div id="rackUseBox" hidden>
+          <div class="set-row inline" id="rackUseRow">Recorders with settings of their own
+            <label class="rk-f"><input type="checkbox" checked disabled> Recorder 1</label>
+            <label class="rk-f"><input type="checkbox" id="rackUse2"> Recorder 2</label>
+            <label class="rk-f"><input type="checkbox" id="rackUse3"> Recorder 3</label>
+            <button id="rackSetOpen"><i data-icon="rec"></i> Open them</button>
+          </div>
+          <div class="set-note">Beside the main Recorder there are up to three more, each with its own sound card, format, folder, name and times. They can all record at the same time — each from a sound input of its own: on the Pi one input goes to one recorder at a time. Recorder 1 is always there; turn 2 and 3 on when you need them. “REC” in the top bar opens them, and shows which one is recording. One that is turned off keeps its settings, but does not record.</div>
         </div>
         <div class="set-note" id="recSizeSetNote"></div>
         <div class="set-note">A change made while a recording is running counts from the next recording. The Recorder’s button can be hidden in Show / hide › Top bar (it shows again while a recording runs).</div>
@@ -586,6 +643,7 @@
             <ul>
               <li>Until then the queue <b>passes it over</b>; it moves to its place in time order, right after what is playing at that time. Its time shows in yellow.</li>
               <li>At its time the playing song fades out and it plays — also when nothing is playing then. Then the queue goes on after it. A schedule playing at that time goes first.</li>
+              <li><b>Want silence before it instead?</b> Drag the songs <b>below</b> it. They stay there: the queue plays up to it, then it is silent until its time, then it plays, and the songs below follow. A green row above it shows the silence and how long it is; <b>Fill with songs</b> in that row ends this. During the silence, <b>Play now</b>, Play or Next starts it at once. With Shuffle on there is no such silence.</li>
               <li><b>×</b> on its tag cancels it (it plays in its turn again). Starting it yourself cancels the time too.</li>
             </ul>
             <p><b>The clock</b> at the top is the Pi’s time, with seconds (Settings › Show / hide › Top bar). Right-click it: <b>24-hour</b>, <b>12-hour (AM/PM)</b> — that applies to every time shown — <b>Check again</b>, or <b>Hide the clock</b>. The ⟳ button asks the Pi to check its clock with internet time and reads it again. The schedules and set times follow the Pi’s clock.</p>
@@ -623,7 +681,7 @@
           </details>
           <details class="help-topic" id="help-play-log">
             <summary>History — the Play log and the Schedule log</summary>
-            <p><b>Queue › ⋯ › History — everything played…</b> (or <b>Scheduler › History</b>) has two tabs. <b>Play log</b> is a line for every song the Pi played — from the queue, folders and schedules — with from–to, how long it played and how it ended (to the end, faded out, another song started, a schedule cut in, stopped), and in between the folder turns, waits, set times and stops. <b>Schedule log</b> is what each schedule did. <b>Find</b> keeps the lines that match. Both are text files on the Pi, one per month, kept for two years; <b>Save as a text file</b> copies what is shown to this computer.</p>
+            <p><b>Queue › ⋯ › History — everything played…</b> (or <b>Scheduler › History</b>) has two tabs. <b>Play log</b> is a line for every song the Pi played — from the queue, folders and schedules — with from–to, how long it played and how it ended (to the end, faded out, another song started, a schedule cut in, stopped), and in between the folder turns, waits, set times and stops. <b>Schedule log</b> is what each schedule did. <b>Find</b> keeps the lines that match. Both are text files on the Pi, one per month, kept for two years; <b>Save as a text file</b> copies what is shown to this computer. <b>Print…</b> makes a page for paper — today, yesterday, a week, a month or the days you choose, with your name and logo at the top — and this browser prints it or saves it as a PDF.</p>
           </details>
           <details class="help-topic" id="help-stop-at">
             <summary>Stop the music at a time of day</summary>
@@ -896,6 +954,16 @@
   </div>
 
   <!-- the Recorder: a window you can move (it keeps going while you use the page; the recording itself runs on the Pi) -->
+  <!-- Recorders 1, 2 and 3: a row for each, and one recorder's settings (recorders.js fills both) -->
+  <div class="modal" id="rackModal" hidden>
+    <div class="dialog rack-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span id="rackTitle">Recorders</span><button class="icon-btn" data-close title="Close (a recording goes on)"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div id="rackListView"><div class="rack-list" id="rackList"></div><button id="rackMore" class="rack-more"><i data-icon="gear"></i> More recorders…</button></div>
+        <div id="rackEditView" hidden></div>
+      </div>
+    </div>
+  </div>
   <div class="modal floating" id="recModal" hidden>
     <div class="dialog rec-dialog">
       <div class="dlg-hdr" title="Drag to move"><span>Recorder<span class="drag-hint">drag to move</span></span><button class="icon-btn" data-close title="Close (a recording goes on — the red time in the top bar shows it)"><i data-icon="x"></i></button></div>
@@ -936,12 +1004,35 @@
     </div>
   </div>
 
+  <!-- Scheduler › History › Print… : the Pi makes a page made for paper, this browser prints it or saves it as a PDF -->
+  <div class="modal" id="printModal" hidden>
+    <div class="dialog fo-dialog tm-dialog pr-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Print a log</span><button class="icon-btn" data-close title="Back to the log"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div class="pr-grid">
+          <label for="prKind">Log</label><select id="prKind"><option value="play">Everything played</option><option value="sched">Schedule log</option></select>
+          <label for="prWhen">Days</label><select id="prWhen"><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="week">This week</option><option value="month">This month</option><option value="last">Last month</option><option value="own">From – to…</option></select>
+          <span id="prDatesGap" hidden></span><span class="pr-dates" id="prDates" hidden><input type="date" id="prFrom" aria-label="From"> – <input type="date" id="prTo" aria-label="To"></span>
+          <label for="prName">Name at the top</label><input type="text" id="prName" maxlength="120" placeholder="For example your centre or station" autocomplete="off" spellcheck="false">
+          <span>Logo at the top</span><span class="pr-logo"><img id="prLogo" alt="Your logo" hidden><span class="sub" id="prLogoNo">None</span><button type="button" id="prLogoPick">Choose…</button><button type="button" id="prLogoOff" hidden>Remove</button><input type="file" id="prLogoFile" accept="image/png,image/jpeg,image/gif,image/webp" hidden></span>
+        </div>
+        <div id="prPlayBox">
+          <label class="set-row check"><input type="checkbox" id="prSongs" checked> Only the songs that played (without notes and songs not played)</label>
+          <label class="set-row check"><input type="checkbox" id="prTotals"> Each song’s total at the end</label>
+        </div>
+        <div class="set-note">The days are the Pi’s days. The page opens in a new tab: in the print window choose your printer — or “Save as PDF”.</div>
+        <div class="set-note warn" id="prSay" hidden></div>
+        <div class="yt-actions"><span style="flex:1"></span><button id="prCancel">Cancel</button><button id="prPrint" class="primary">Print or save as PDF…</button></div>
+      </div>
+    </div>
+  </div>
+
   <!-- right-click › Play at a specific time… -->
   <div class="modal" id="atModal" hidden>
     <div class="dialog fo-dialog tm-dialog">
       <div class="dlg-hdr" title="Drag to move"><span id="atTitle">Play at a specific time</span><button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
       <div class="dlg-body">
-        <div class="tm-h">Play it at</div>
+        <div class="tm-h"><span id="atHead">Play it at</span></div>
         <div class="tm-line"><input type="time" id="atTime" class="at-time" step="60"></div>
         <div class="tm-quick" id="atQuick"><button type="button" data-in="5">in 5 min</button><button type="button" data-in="10">in 10 min</button><button type="button" data-in="15">in 15 min</button><button type="button" data-in="30">in 30 min</button><button type="button" data-in="60">in 1 hour</button></div>
         <div class="set-note" id="atNote"></div>
@@ -981,6 +1072,7 @@
           <div class="sched-foot">
             <button id="schedAddBtn" class="primary"><i data-icon="plus"></i><span>Add schedule</span></button>
             <button id="recSchedAddBtn" title="Record at set times: the Recorder starts by itself, and stops after a number of minutes or at a time"><i data-icon="rec"></i><span>Add recording schedule</span></button>
+            <button id="schedCalBtn" title="All schedules and recordings by week or month — add and change them there"><i data-icon="calendar"></i><span>Calendar</span></button>
             <button id="schedLogBtn" title="Everything the player played, and what each schedule did (the Play log and the Schedule log)"><i data-icon="list"></i><span>History</span></button>
             <span class="spacer"></span><span class="sub" id="schedClock"></span>
           </div>
@@ -996,7 +1088,7 @@
           <div class="set-note sched-log-note" id="schedLogNotePlay">♪ a song played: from–to, how long, and how it ended (to the end, ✂ faded out, another song started, stopped) · ⤼ not played · 📁 a folder’s turn · ⌛ a wait · ⏰ a set time · ■ the music stopped. The time in front is when it was written (when the song ended).</div>
           <div class="set-note sched-log-note" id="schedLogNoteSched" hidden>▶ a schedule started · ♪ a song played (from–to) · ⤼ skipped / not played (and why) · ■ how it ended · · Coming up changes.</div>
           <pre class="sched-log" id="schedLogText"></pre>
-          <div class="sched-foot"><button id="schedLogSave"><i data-icon="download"></i><span>Save as a text file</span></button><span class="play-export" id="playExport" hidden><select id="playExportMonth" title="The month to export" aria-label="The month to export"></select><button id="playExportBtn" title="Save that month of the Play log as a table (CSV) that opens in Excel — with a second file of each song’s total"><i data-icon="save"></i><span>Export to Excel…</span></button></span><span class="spacer"></span><span class="sub" id="schedLogInfo"></span></div>
+          <div class="sched-foot"><button id="schedLogSave"><i data-icon="download"></i><span>Save as a text file</span></button><button id="printBtn" title="Print the log, or save it as a PDF — today, a week, a month or the days you choose"><i data-icon="print"></i><span>Print…</span></button><span class="play-export" id="playExport" hidden><select id="playExportMonth" title="The month to export" aria-label="The month to export"></select><button id="playExportBtn" title="Save that month of the Play log as a table (CSV) that opens in Excel — with a second file of each song’s total"><i data-icon="save"></i><span>Export to Excel…</span></button></span><span class="spacer"></span><span class="sub" id="schedLogInfo"></span></div>
         </div>
         <!-- one recording schedule (the Pi starts and stops the Recorder by itself) -->
         <div id="recSchedEditView" hidden>
@@ -1046,8 +1138,9 @@
           <div class="set-note se-copy-note" id="seCopyNote">Songs from the NAS or a pendrive are copied to the Pi when you save, so they play even when the NAS is off.</div>
           <h4>Times</h4>
           <div class="se-times" id="seTimes"></div>
-          <div class="set-row inline se-time-row"><input id="seTime" type="time" value="07:00" step="60"><label class="se-until">until <input id="seUntil" type="time" step="60" title="Optional: the scheduled songs stop at this time — needed for a YouTube live"></label><button id="seTimeAdd">Add this time</button></div>
-          <div class="set-note">“until” is optional: the scheduled songs stop at that time, then what you choose below. A YouTube live needs it (a live stream never ends by itself); until then it reconnects by itself if it drops.</div>
+          <!-- each time is a start (“Starts at”, the default) or an end (“Ends at”: the Pi works the start out from the songs' lengths) -->
+          <div class="set-row inline se-time-row"><span class="seg se-seg" id="seTimeKind"><button type="button" data-k="start" class="on" title="The songs start at this time">Starts at</button><button type="button" data-k="end" title="The songs finish at this time — the start is worked out from their length">Ends at</button></span><input id="seTime" type="time" value="07:00" step="60"><label class="se-until" id="seUntilBox">until <input id="seUntil" type="time" step="60" title="Optional: the scheduled songs stop at this time — needed for a YouTube live"></label><button id="seTimeAdd">Add this time</button></div>
+          <div class="set-note" id="seTimeNote">“Starts at”: the songs start at this time. “until” is optional: the scheduled songs stop at that time, then what you choose below. A YouTube live needs it (a live stream never ends by itself); until then it reconnects by itself if it drops.</div>
           <h4>Play on</h4>
           <span class="seg se-seg" id="seRepeat"><button data-r="daily">Every day</button><button data-r="today">Today only</button><button data-r="date">A date</button><button data-r="days">Selected days</button></span>
           <div class="set-row" id="seDateRow" hidden><input id="seDate" type="date"></div>
@@ -1057,6 +1150,10 @@
           <div class="set-note" id="seCardNote"></div>
           <label class="set-row" id="seVolRow">Volume <input type="range" id="seVol" class="range vol" min="0" max="100" value="80"><span id="seVolNum" class="sub">80</span></label>
           <div id="sePreBox">
+            <!-- When its time comes: start at the time (as it always did), or let the playing song end first -->
+            <label class="set-row">When its time comes <select id="seSoft"><option value="0">Start at the time — the playing song fades out</option><option value="-1">Wait until the playing song has ended</option><option value="5">Wait for the playing song — 5 minutes at most</option><option value="10">Wait for the playing song — 10 minutes at most</option><option value="15">Wait for the playing song — 15 minutes at most</option><option value="30">Wait for the playing song — 30 minutes at most</option><option value="60">Wait for the playing song — an hour at most</option></select></label>
+            <div class="set-note">“Wait until the playing song has ended”: the song is not cut off; the scheduled songs play right after it, a little later than the time. With “… at most”, they cut in when the song is still playing after so many minutes. When nothing is playing, they start at the time. A YouTube live has no end: it is not waited for. An “Ends at” time always starts by itself, so that it can end on time.</div>
+            <div class="set-note" id="seSoftFin" hidden></div>
             <label class="set-row check se-pre"><input type="checkbox" id="sePreOn"> <span>Before its time, fade the playing song out — starting</span> <input type="number" id="sePreSecs" min="1" max="300" step="1" value="10" disabled title="How many seconds before the time the playing song starts to fade out (1 to 300)" aria-label="Seconds before the time"> <span>seconds before (the scheduled songs then start exactly at the time)</span></label>
           </div>
           <div id="seAfterBox">
@@ -1173,6 +1270,12 @@
   <div class="toast" id="toast"></div>
 </div>
 <script src="/app.js"></script>
+<script src="/audio/meters.js"></script>
+<script src="/audio/recorders.js"></script>
+<script src="/audio/calendar.js"></script>
+<script src="/audio/help-words.js"></script>
+<script src="/audio/help-places.js"></script>
+<script src="/audio/info.js"></script>
 <script src="/hotspot.js"></script>
 <script src="/storage-tabs.js"></script>
 <script src="/local-paths.js"></script>

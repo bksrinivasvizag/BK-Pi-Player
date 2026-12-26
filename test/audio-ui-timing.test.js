@@ -111,7 +111,7 @@ test('folders in the queue: drag from the Library, the row, the right-click item
   // drag a Library folder into the queue → a menu: as a folder / all songs
   assert.match(js, /\$\('#folderList'\)\.addEventListener\('dragstart'/);
   assert.match(js, /drag = \{ type: 'folder', full,/);
-  assert.match(js, /else if \(d\.type === 'folder'\) dropFolder\(e, d, to\)/);
+  assert.match(js, /else if \(d\.type === 'folder'\) dropFolder\(e, d, to, !!dropRow\(e\)\)/);
   assert.ok(js.includes('Add as a folder — plays some songs in turn'));
   assert.match(js, /Add all \$\{d\.n\} song/);
   assert.match(js, /q\('folderAdd', \{ path: folder, as: 'folder'/);

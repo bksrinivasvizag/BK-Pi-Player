@@ -21,7 +21,7 @@ class SoundCards {
     this.run = opts.run || null;
     this.enabled = opts.enabled !== undefined ? opts.enabled : process.platform === 'linux';
     this.list = [];
-    this.sig = null;
+    this.sig = null; this.at = 0;
     this.onChange = () => {};
   }
   cardsSig() { try { return fs.readFileSync(this.cardsFile, 'utf8'); } catch { return ''; } }
@@ -42,12 +42,13 @@ class SoundCards {
   async refresh(force = false) {
     if (!this.enabled && !this.run) return this.list;
     const sig = this.cardsSig();
-    if (!force && sig === this.sig && this.list.length) return this.list;
+    // (no card found: looked at again — mpv may not have been ready — but once a minute, not every 10 seconds)
+    if (!force && sig === this.sig && (this.list.length || Date.now() - this.at < 60000)) return this.list;
     // one entry per card (the first device type mpv lists for it, e.g. "alsa/default:CARD=vc4hdmi0")
     const list = (await this.help()).filter(d => /CARD=/.test(d.id));
     const seen = new Set();
     const uniq = list.filter(d => { const m = /CARD=([^,]+)/.exec(d.id); const k = m ? m[1] : d.id; if (seen.has(k)) return false; seen.add(k); return true; });
-    this.sig = sig;
+    this.sig = sig; this.at = Date.now();
     const changed = JSON.stringify(uniq) !== JSON.stringify(this.list);
     this.list = uniq;
     if (changed) this.onChange();

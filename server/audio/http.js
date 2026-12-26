@@ -8,6 +8,7 @@ const path = require('path');
 const media = require('./media');
 const { isInside } = require('./util');
 const playReport = require('./play-report');
+const { FIRST_KEY } = require('../first-key');
 
 const COMMANDS = ['playpause', 'play', 'pause', 'next', 'prev', 'stop', 'fade', 'volup', 'voldown', 'mute', 'shuffle', 'loop', 'stopeach', 'volume', 'seek', 'jump',
   // TV screen: the picture of the day · the default picture · black · black ⇄ picture · the start screen
@@ -20,7 +21,7 @@ const UPLOAD_LIMIT = 4 * 1024 ** 3;
 
 // ctx: { player, library, storage, handlers, runCommand, getKey, webDir, phoneDir, iconFile, log, lock (lock.js), logs (play-log.js), recorder (recorder.js) }
 // requests that only read (the Recorder's meters ask 8 times a second): no state is pushed to the pages after them
-const READ_ONLY = new Set(['recLevels', 'recInfo', 'recInputs', 'recFiles', 'recSchedList', 'lockState', 'lockKeep', 'stopAtList', 'playLogMonths', 'durWant']);
+const READ_ONLY = new Set(['recLevels', 'recInfo', 'recInputs', 'recFiles', 'recSchedList', 'lockState', 'lockKeep', 'stopAtList', 'playLogMonths', 'durWant', 'wave', 'levels', 'nowOut', 'printLog', 'printHead', 'rackInfo', 'rackLevels', 'rackFiles']);
 function createServer(ctx) {
   const clients = new Set();
   let lastJSON = '', pushTimer = null, pushAt = 0;
@@ -28,6 +29,8 @@ function createServer(ctx) {
   const state = () => ({ ...ctx.player.state(), sv: ctx.storage ? ctx.storage.version : 0, pd: ctx.pendrive ? ctx.pendrive.list() : [], pdAuto: ctx.pendrive ? ctx.pendrive.auto() : false, netPending: ctx.system ? ctx.system.pending() : null,
     backup: ctx.backup ? ctx.backup.brief() : null,        // a backup / SD card image running: { busy, image:{ pct, step } }
     lock: ctx.lock ? { on: ctx.lock.active() } : null,       // the operator lock is on (the pages' padlock follows it)
+    rack: ctx.rack ? ctx.rack.brief() : null,                // Recorders 1, 2 and 3 (rec-rack.js): [{ n, use, name, on, secs, file, until, state, bad … }]
+    keyFirst: ctx.getKey() === FIRST_KEY,                    // the remote key is still the one every new install has: the pages say so
     tv: ctx.tv ? ctx.tv.brief() : null,                     // TV screen: { on, what, name, held, shown, error, v }
     // no internet time (and no clock chip): the pages ask to set the Pi's clock from the phone / computer
     clockWait: ctx.tv ? ctx.tv.clockWaiting() : false,
@@ -63,7 +66,7 @@ function createServer(ctx) {
   const tick = setInterval(() => pushState(false), 1000);   // position, timers
 
   function send(res, code, body, type = 'application/json; charset=utf-8', extra = {}) {
-    res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra });
+    res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', ...extra });      // (Referrer-Policy: a page's address carries the remote key — it is told to the Pi only, never to another site)
     res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
   }
   function readBody(req, limit = 6e6) {
@@ -197,7 +200,15 @@ function createServer(ctx) {
       return send(res, 200, r.text, 'audio/x-mpegurl; charset=utf-8', { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.file)}` });
     }
     // a recording to download (the Recorder's last one: a plain link, the key in the address only — not locked)
+    // (&rack=0|1|2: a recording of Recorder 1, 2 or 3, from its own folder — rec-rack.js)
+    if (p === '/api/recording' && ctx.rack && url.searchParams.get('rack')) return ctx.rack.download(+url.searchParams.get('rack'), req, res, url.searchParams.get('name') || '');
     if (p === '/api/recording' && ctx.recorder) return ctx.recorder.recDownload(req, res, url.searchParams.get('name') || '');
+    // the song playing now as text, for OBS and other programs (now-text.js): the words, or a page that keeps itself up to
+    // date. Turned off: nothing is there
+    if ((p === '/api/now.txt' || p === '/api/now.html') && ctx.nowText) {
+      if (!ctx.nowText.settings().on) return send(res, 404, '', 'text/plain; charset=utf-8');
+      return p === '/api/now.txt' ? send(res, 200, ctx.nowText.words(), 'text/plain; charset=utf-8') : send(res, 200, ctx.nowText.page(), 'text/html; charset=utf-8');
+    }
     // the operator lock (lock.js): the page's unlock token
     const unlock = String(req.headers['x-bk-unlock'] || '');
     if (p === '/api/upload' && req.method === 'POST') return upload(req, res, url);
@@ -209,7 +220,7 @@ function createServer(ctx) {
     if (p === '/api/tvimg' && ctx.tv) return tvImage(res, url);
     // Settings › Backup › Export to this computer
     if (p === '/api/backup.json' && ctx.backup) {
-      const snap = ctx.backup.snapshot();
+      const snap = ctx.backup.snapshot({ download: true });       // (without the operator lock's PIN: backup.js)
       return send(res, 200, JSON.stringify(snap, null, 1), 'application/json; charset=utf-8', { 'Content-Disposition': `attachment; filename="bk-backup-${snap.host}-${snap.made.slice(0, 10)}.json"` });
     }
     // the Play log of a month as a table for Excel (play-report.js): ?month=YYYY-MM&kind=log (every line) | songs (each song's total)
@@ -217,6 +228,14 @@ function createServer(ctx) {
       const r = await playReport.report(ctx.logs && ctx.logs.play, url.searchParams.get('month'), url.searchParams.get('kind'));
       if (!r.ok) return send(res, 404, r);
       return send(res, 200, r.csv, 'text/csv; charset=utf-8', { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.file)}` });
+    }
+    // a log made ready for paper (log-print.js): the browser prints the page or saves it as a PDF.
+    // ?kind=play|sched &days=today|yesterday|week|month|last|own &from= &to= &songs=1 &totals=1 &print=1
+    if (p === '/api/logprint.html' && ctx.logPrint) {
+      const q = Object.fromEntries(url.searchParams);
+      const r = await ctx.logPrint.make(q, { auto: q.print === '1' });
+      if (!r.ok) return send(res, 400, r);
+      return send(res, 200, r.html, 'text/html; charset=utf-8');
     }
     if (p.startsWith('/api/q/')) {
       const name = p.slice(7);

@@ -10,7 +10,8 @@
 APP=/opt/bk-video-player
 DATA=/var/lib/bk-video-player
 PORT=$(sed -n 's/^BKP_PORT=//p' /etc/default/bk-video-player 2>/dev/null); PORT=${PORT:-8081}
-run_node() { BKP_DATA="$DATA" "$APP/node/bin/node" "$@"; }
+# as the player's own user: nobody else can read its settings (the remote key is in them)
+run_node() { sudo -u bkplayer env BKP_DATA="$DATA" "$APP/node/bin/node" "$@"; }
 case "${1:-link}" in
   link)
     L=$(run_node "$APP/current/server/index.js" --print-link --port "$PORT")
@@ -23,7 +24,7 @@ case "${1:-link}" in
   unlock)
     # the player keeps its settings in memory: stopped first, so it does not write the lock back
     sudo systemctl stop bk-video-player && \
-    sudo -u bkplayer env BKP_DATA="$DATA" "$APP/node/bin/node" "$APP/current/server/index.js" --unlock; \
+    run_node "$APP/current/server/index.js" --unlock; \
     sudo systemctl start bk-video-player && echo "The player is running again." ;;
   *) sed -n '2,10p' "$0" ;;
 esac

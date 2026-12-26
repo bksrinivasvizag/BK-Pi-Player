@@ -45,6 +45,7 @@ class VideoPlayer extends EventEmitter {
     this.playing = false; this.paused = false; this.black = false; this.blackPos = 0;
     this.seq = 0; this.startAt = 0; this.pos = 0; this.dur = 0;
     this.playedIds = new Set();
+    this.failN = 0; this.failSaid = {};     // items that did not play, one after the other (an item that opens starts the count again) · what was said about each
     this.picTimer = null; this.posTimer = null; this.qv = 1;
     // the Library's lists (like the audio player): Favourites, Recently played, Most played — cfg "vh"
     const h = this.cfg.get('vh', {}) || {};
@@ -54,6 +55,7 @@ class VideoPlayer extends EventEmitter {
     this.tv.queue = this;
     this.tv.on('finished', () => this.ended(this.seq));
     this.tv.on('opened', (seq) => this.opened(seq));
+    this.tv.on('failed', (seq, why) => this.failed(seq, why));
   }
   // a queue entry: { id, kind: video | picture | url, path (a file, or the link), name, ext, start }
   entry(e) {
@@ -78,6 +80,24 @@ class VideoPlayer extends EventEmitter {
       } else if (e.pct !== (j.pct || 0)) { e.pct = j.pct || 0; ch = true; }
     }
     if (ch) this.changed(false);
+  }
+  // a YouTube download that waited on the Pi reached its save folder (or went on to the NAS): the queue, the saved
+  // playlists and the Library's lists follow the file to its new place (the one before is gone)
+  pathMoved(from, to) {
+    from = String(from || ''); to = String(to || '');
+    if (!from || !to || from === to) return false;
+    const move = (list) => { let n = 0; for (const x of list) if (x && x.path === from) { x.path = to; n++; } return n; };
+    const q = move(this.S.queue);
+    if (this.undoSnap) move(this.undoSnap.queue);
+    if (this.places[from] !== undefined) { this.places[to] = this.places[from]; delete this.places[from]; this.cfg.set({ vplaces: this.places }); }
+    const lists = this.playlists();
+    const p = lists.reduce((n, l) => n + move(l.items), 0);
+    if (p) this.cfg.set({ vplaylists: lists });
+    let h = move(this.H.favs) + move(this.H.recent);
+    if (this.H.counts[from]) { this.H.counts[to] = { ...this.H.counts[from], path: to }; delete this.H.counts[from]; h++; }
+    if (h) this.saveHistory();
+    if (q) { this.durations.want([to]); this.changed(); } else if (p) this.emit('change');
+    return !!(q || p || h);
   }
   cur() { return this.index >= 0 ? this.S.queue[this.index] || null : null; }
 
@@ -163,16 +183,20 @@ class VideoPlayer extends EventEmitter {
     const e = this.cur();
     if (!e) return null;
     if (this.black || this.gapUntil) return { black: true };
-    return { file: e.path, name: e.name, kind: e.kind === 'url' ? 'url' : e.kind, seq: this.seq, start: this.startAt, speed: this.S.speed, paused: this.paused,
+    // start: where it is now — the same as its start point until it plays; shown again (mpv started again, the TV
+    // plugged in again, back from another tab or a TV Scheduler time) it carries on from there. A live stream, or a
+    // link whose length is not known: as it comes
+    const from = e.kind === 'url' && (e.live || !(this.dur > 0)) ? this.startAt : this.pos;
+    return { file: e.path, name: e.name, kind: e.kind === 'url' ? 'url' : e.kind, seq: this.seq, start: from, speed: this.S.speed, paused: this.paused,
       loop: this.S.loop === 'one' && !this.sleepEnd && !e.sched && e.kind === 'video' };
   }
   changed(save = true) { this.qv++; if (save) this.save(); this.keepResume(); this.emit('change'); }
   save() {
-    // (scheduled videos are not kept: they come back at their time)
-    const keep = this.S.queue.filter(e => !e.wait && !e.sched), cur = this.cur();
+    // (scheduled videos are not kept: they come back at their time; a download's place is: the download starts again)
+    const keep = this.S.queue.filter(e => !e.sched), cur = this.cur();
     const run = this.schedRun, back = cur && cur.sched && run && run.interrupted ? keep.findIndex(e => e.id === run.interrupted) : -1;
     const index = cur && !cur.sched ? keep.indexOf(cur) : back >= 0 ? back : Math.min(this.index, keep.length - 1);
-    this.cfg.set({ vq: { queue: keep.map(e => ({ id: e.id, kind: e.kind, path: e.path, name: e.name, start: e.start, ...(e.yt ? { yt: e.yt } : {}), ...(e.d ? { d: e.d } : {}) })), index,
+    this.cfg.set({ vq: { queue: keep.map(e => ({ id: e.id, kind: e.kind, path: e.path, name: e.name, start: e.start, ...(e.yt ? { yt: e.yt } : {}), ...(e.d ? { d: e.d } : {}), ...(e.wait ? { wait: true } : {}) })), index,
       loop: this.S.loop, shuffle: this.S.shuffle, stopAfter: this.S.stopAfter, removePlayed: this.S.removePlayed, clearAtEnd: this.S.clearAtEnd, picSecs: this.S.picSecs, speed: this.S.speed,
       gap: this.S.gap, placeLong: this.S.placeLong } });
   }
@@ -198,14 +222,15 @@ class VideoPlayer extends EventEmitter {
     if (this.active()) return;
     await this.tv.set({ enabled: true, mode: 'queue' });
   }
-  async play(i, from) {
+  // auto: the queue goes on by itself (the end of a gap, of a schedule): the TV is not switched to the queue when it
+  // shows something else by now — the item plays when the queue is on the TV again
+  async play(i, from, auto = false) {
     const e = this.S.queue[i];
     if (!e) return false;
     // something that is not part of the scheduled videos playing now: the schedule is over (its other videos leave)
     if (this.schedRun && !(e.sched && e.sched.run === this.schedRun.id)) { this.schedEnd(); i = this.S.queue.indexOf(e); if (i < 0) return false; }
     if (e.wait) { this.toast(`“${e.name}” is still being saved (${e.pct || 0}%)`, true); return false; }
-    await this.ensureActive();
-    this.tv.endStart();
+    if (!auto) { await this.ensureActive(); this.tv.endStart(); }
     clearTimeout(this.picTimer); clearTimeout(this.gapTimer); this.gapUntil = 0;
     if (this.playing && this.cur() !== e) this.rememberPlace();
     const place = from === undefined && !e.start && e.kind === 'video' && this.S.placeLong ? Math.round(+this.places[e.path] || 0) : 0;
@@ -223,6 +248,7 @@ class VideoPlayer extends EventEmitter {
   opened(seq) {
     if (seq !== this.seq) return;
     const e = this.cur();
+    this.failN = 0; if (e) delete this.failSaid[e.id];
     if (e && e.kind === 'picture') this.armPicture();
   }
   armPicture() {
@@ -233,10 +259,33 @@ class VideoPlayer extends EventEmitter {
     this.picTimer = setTimeout(() => this.ended(seq), this.S.picSecs * this.msPerSec);
     this.picTimer.unref?.();
   }
-  // the item played to its end (a video's end, a picture's time)
+  // the queue's item is what the TV shows now (not another tab, a TV Scheduler time, the start screen, the TV off)
+  onTv() { const c = this.tv.cur; return !!(c && c.queue && c.seq === this.seq && this.tv.screen.queueFile); }
+  // the item played to its end (a video's end, a picture's time) — while the TV shows something else the queue
+  // waits: it does not go on (and take the TV back) by itself
   ended(seq) {
-    if (seq !== this.seq || !this.playing || this.black) return;
+    if (seq !== this.seq || !this.playing || this.black || !this.onTv()) return;
     this.advance(false).catch((e) => this.log(`video: ${e.stack || e}`));
+  }
+  // the item did not open, or stopped with an error (a file that is gone or damaged, a link that does not play):
+  // the pages say so and the queue goes on with its next item, like Next (nothing is removed, its place is kept) —
+  // a scheduled video the schedule's way. Once everything in the queue failed in a row, the queue stops
+  failed(seq, why) {
+    const e = this.cur();
+    if (seq !== this.seq || !this.playing || this.black || !e) return;
+    const last = !e.sched && ++this.failN >= this.S.queue.filter(x => !x.wait).length;
+    // (said once for an item, until it plays again: a queue that loops, a scheduled live stream that has not started
+    // yet and is tried again every 30 seconds)
+    if (last || this.failSaid[e.id] !== why) {
+      this.failSaid[e.id] = why;
+      this.toast(`“${e.name}” could not be played: ${why}${last ? ' — stopped: nothing in the queue plays' : ''}`, true);
+      this.log(`video: “${e.name}” could not be played — ${why}`);
+    }
+    if (last) { this.failN = 0; this.failSaid = {}; }
+    // (shuffle with loop off: it was the last one of the round — the end of the queue, not a new round as with Next)
+    const over = !e.sched && this.S.shuffle && this.S.loop !== 'all' && !this.S.queue.some(x => !x.wait && !this.playedIds.has(x.id));
+    if (over) this.playedIds = new Set();
+    (last || over ? this.stop() : this.advance(!e.sched, false, true)).catch((x) => this.log(`video: ${x.stack || x}`));
   }
   pickNext(manual, back = false) {
     const all = this.S.queue, e = this.cur();
@@ -265,12 +314,15 @@ class VideoPlayer extends EventEmitter {
     return this.S.loop === 'all' ? q[0] : null;
   }
   // manual: Next / Previous pressed (nothing is removed, Stop after does not apply)
-  async advance(manual, back = false) {
-    if (this.schedRun && (manual || !this.sleepEnd)) { const r = await this.schedAdvance(manual, back); if (r !== null) return r; }
+  // failed: the item did not play (see failed) — a scheduled live stream is then tried again
+  async advance(manual, back = false, failed = false) {
+    if (this.schedRun && (manual || !this.sleepEnd)) { const r = await this.schedAdvance(manual, back, failed); if (r !== null) return r; }
     const fin = this.cur();
     if (!manual && fin) this.forgetPlace(fin);           // played to its end: from the start next time
-    const nxt = this.pickNext(manual, back);
+    let nxt = this.pickNext(manual, back);
+    if (!nxt) this.playedIds = new Set();                // the end of the queue (shuffle: everything has played): Play starts a new round
     if (!manual && this.S.removePlayed && fin && this.S.loop !== 'one') this.drop([fin.id]);
+    if (nxt && !this.S.queue.includes(nxt)) nxt = null;  // (loop all + Remove played: the last one left has played and is gone — the end)
     if (!manual && (this.S.stopAfter || this.sleepEnd)) {
       if (this.sleepEnd) this.toast('Sleep timer: stopped after the video');
       this.sleepEnd = false;
@@ -306,7 +358,9 @@ class VideoPlayer extends EventEmitter {
     if (this.gapUntil) return on ? false : this.play(this.index);          // Play during the gap: the next one now
     if (this.black) return false;
     this.paused = !!on;
-    await this.tv.screen.setPause(this.paused).catch(() => {});
+    // (while the TV shows something else — another tab's video, a TV Scheduler time — that is not paused, moved or made
+    // faster: the queue's item takes it over when it is on the TV again, see current)
+    if (this.onTv()) await this.tv.screen.setPause(this.paused).catch(() => {});
     if (this.paused) clearTimeout(this.picTimer); else this.armPicture();
     this.changed(false);
     return true;
@@ -315,7 +369,7 @@ class VideoPlayer extends EventEmitter {
   async seek(s) {
     if (!this.playing || this.black || !this.cur() || this.cur().kind !== 'video') return false;
     const to = Math.max(0, this.dur > 0 ? Math.min(+s || 0, this.dur) : +s || 0);
-    await this.tv.screen.seekTo(to);
+    if (this.onTv()) await this.tv.screen.seekTo(to);
     this.pos = to; this.changed(false);
     return true;
   }
@@ -324,7 +378,7 @@ class VideoPlayer extends EventEmitter {
     const v = SPEEDS.includes(+x) ? +x : null;
     if (!v) return false;
     this.S.speed = v;
-    await this.tv.screen.setSpeed(v).catch(() => {});
+    if (this.onTv()) await this.tv.screen.setSpeed(v).catch(() => {});
     this.changed();
     return true;
   }
@@ -351,9 +405,11 @@ class VideoPlayer extends EventEmitter {
   async pollPosition() {
     const e = this.cur();
     if (!this.playing || this.black || this.gapUntil || !e || e.kind === 'picture' || !this.tv.cur || !this.tv.cur.shown || !this.tv.screen.running()) return;
+    // (only while the queue's item is what the screen plays: another tab's video has its own place and length)
+    if (!this.onTv()) return;
     const seq = this.seq;
     const p = await this.tv.screen.position();
-    if (!p || this.seq !== seq) return;
+    if (!p || this.seq !== seq || !this.onTv()) return;
     this.pos = p.pos; this.lines = p.lines || 0;
     if (p.dur > 0) { this.dur = p.dur; if (e.kind === 'video') this.durations.set(e.path, p.dur); }
     this.keepResume();          // (written every 15 s of the video)
@@ -384,11 +440,13 @@ class VideoPlayer extends EventEmitter {
   drop(ids) {
     const set = new Set(ids), cur = this.cur();
     const before = this.S.queue.length;
+    const earlier = this.S.queue.slice(0, Math.max(0, this.index)).filter(e => set.has(e.id)).length;
     this.S.queue = this.S.queue.filter(e => !set.has(e.id));
     if (this.S.queue.length === before) return 0;
     if (cur && set.has(cur.id)) {
-      // the playing one is removed: the screen goes on with the one that took its place (or stops)
-      this.index = Math.min(this.index, this.S.queue.length - 1);
+      // the playing one is removed: the screen goes on with the one that took its place (or stops) — its place moved
+      // up by the ones removed before it
+      this.index = Math.min(this.index - earlier, this.S.queue.length - 1);
       this.removedPlaying = true;
     } else this.index = cur ? this.S.queue.indexOf(cur) : Math.min(this.index, this.S.queue.length - 1);
     if (!this.S.queue.length) this.index = -1;
@@ -402,7 +460,11 @@ class VideoPlayer extends EventEmitter {
     const n = this.drop(ids);
     if (!n) { this.undoSnap = earlier; return { ok: false, error: 'Not in the queue' }; }      // (nothing went: the last real removal can still be undone)
     this.changed();
-    if (wasPlaying) { if (this.S.queue.length && this.index >= 0) await this.play(this.index); else await this.stop(); }
+    if (wasPlaying) {
+      // (a place that is still being downloaded can't play: the next one that can — none: the screen stops)
+      const i = this.index < 0 ? -1 : this.S.queue.findIndex((e, k) => k >= this.index && !e.wait);
+      if (i >= 0) await this.play(i); else await this.stop();
+    }
     return { ok: true, removed: n };
   }
   move(ids, to) {
@@ -481,7 +543,7 @@ class VideoPlayer extends EventEmitter {
     this.changed();
     await this.tv.apply();
     clearTimeout(this.gapTimer);
-    this.gapTimer = setTimeout(() => { if (this.seq === seq && this.gapUntil) this.play(this.index).catch((e) => this.log(`video: ${e.message}`)); }, this.S.gap * this.msPerSec);
+    this.gapTimer = setTimeout(() => { if (this.seq === seq && this.gapUntil) this.play(this.index, undefined, true).catch((e) => this.log(`video: ${e.message}`)); }, this.S.gap * this.msPerSec);
     this.gapTimer.unref?.();
     return true;
   }
@@ -489,7 +551,7 @@ class VideoPlayer extends EventEmitter {
   // ---- the sleep timer: minutes, or "end" (after the video that plays now) ----
   updateScreenLoop() {
     const item = this.current();
-    if (item?.kind === 'video') this.tv.screen.setLoop?.(item.loop);
+    if (item?.kind === 'video' && this.onTv()) this.tv.screen.setLoop?.(item.loop);      // (not another tab's video: it keeps its own loop)
   }
   setSleep(v) {
     if (v !== 'end' && !(+v >= 0 && +v <= 600)) return { ok: false, error: 'unknown setting' };
@@ -668,7 +730,7 @@ class VideoPlayer extends EventEmitter {
       this.schedEndTimer = setTimeout(() => {
         if (this.schedRun !== run) return;
         this.toast(`Schedule “${title}” ended at ${until}`); this.log(`schedule: “${title}” — its end time (${until})`);
-        this.schedFinish().catch((e) => this.log(`schedule: ${e.message}`));
+        this.schedFinish(true).catch((e) => this.log(`schedule: ${e.message}`));
       }, Math.max(0, endAt - Date.now()));
       this.schedEndTimer.unref?.();
     }
@@ -677,17 +739,18 @@ class VideoPlayer extends EventEmitter {
   }
   // a scheduled video ended (or Next / Previous): the next scheduled one, or what the schedule says afterwards.
   // null: the playing one is not a scheduled one (the queue goes on as usual)
-  async schedAdvance(manual, back) {
+  async schedAdvance(manual, back, failed = false) {
     const run = this.schedRun, fin = this.cur();
     if (!fin || !fin.sched || fin.sched.run !== run.id) return null;
     if (back) return this.play(this.index, 0);
-    // a live stream that stopped before its end time: tried again in 30 seconds (black meanwhile)
-    if (!manual && fin.sched.live && run.endAt && Date.now() < run.endAt - 5000) {
+    // a live stream that stopped before its end time: tried again in 30 seconds (black meanwhile) — without an end
+    // time: one that did not play (not on yet, the internet away), until it does
+    if (!manual && fin.sched.live && (run.endAt ? Date.now() < run.endAt - 5000 : failed)) {
       this.gapUntil = Date.now() + 30000; this.seq++;
       const seq = this.seq;
       this.changed(false); await this.tv.apply();
       clearTimeout(this.gapTimer);
-      this.gapTimer = setTimeout(() => { if (this.seq === seq && this.gapUntil && this.schedRun === run) this.play(this.index, 0).catch(() => {}); }, 30 * this.msPerSec);
+      this.gapTimer = setTimeout(() => { if (this.seq === seq && this.gapUntil && this.schedRun === run) this.play(this.index, 0, true).catch(() => {}); }, 30 * this.msPerSec);
       this.gapTimer.unref?.();
       return true;
     }
@@ -707,18 +770,21 @@ class VideoPlayer extends EventEmitter {
     return run;
   }
   // the schedule is over: then what it says — resume · next · stop (nothing was playing before: stop)
-  async schedFinish() {
+  // (auto: at its end time — see play)
+  async schedFinish(auto = false) {
+    const held = auto && this.paused;             // (paused by hand when its end time came: nothing starts by itself)
     const run = this.schedEnd(); if (!run) return false;
     clearTimeout(this.gapTimer); this.gapUntil = 0;
     const i = run.interrupted ? this.indexOfId(run.interrupted) : -1;
-    if (run.after === 'stop' || !run.wasPlaying) { if (i >= 0) this.index = i; return this.stop(); }
+    if (run.after === 'stop' || !run.wasPlaying || held) { if (i >= 0) this.index = i; return this.stop(); }
     if (run.after === 'next') {
-      const j = i >= 0 ? i + 1 : this.index;
-      if (j >= 0 && j < this.S.queue.length) return this.play(j);
+      let j = i >= 0 ? i + 1 : this.index;
+      while (j >= 0 && j < this.S.queue.length && this.S.queue[j].wait) j++;       // (still being downloaded: passed over, as with Next)
+      if (j >= 0 && j < this.S.queue.length) return this.play(j, undefined, auto);
       if (i >= 0) this.index = i;
       return this.stop();
     }
-    if (i >= 0) return this.play(i, run.pos > 0 ? run.pos : 0);
+    if (i >= 0) return this.play(i, run.pos > 0 ? run.pos : 0, auto);
     return this.stop();
   }
   async schedStop() { if (!this.schedRun) return false; await this.schedFinish(); return true; }

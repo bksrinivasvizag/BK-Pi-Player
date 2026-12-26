@@ -751,6 +751,10 @@ button, .row, .splitter, .tw, .chk { touch-action: manipulation; }
 .theme-serene-dark .set-row input[type=text], .theme-serene-dark .set-row input[type=password] { border-radius: 10px; }
 .set-row input:disabled { opacity: .45; }
 .set-row > button:not(.link-btn) { flex: none; }
+/* Settings › Show / hide › View: the view chosen, New… / Rename… / Delete; while a name is typed the three buttons make room */
+.view-row { flex-wrap: wrap; gap: 8px; }
+.view-row select, .view-row input[type=text] { flex: 1; min-width: 120px; max-width: 260px; }
+#viewRow.naming button { display: none; }
 
 #app.hide-upload #uploadBtn { display: none !important; }
 
@@ -764,6 +768,14 @@ button, .row, .splitter, .tw, .chk { touch-action: manipulation; }
 .clock-bar button { padding: 3px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.75); background: #fff; color: #7a4a00; font-weight: 700; cursor: pointer; }
 .clock-bar button.cb-later { background: transparent; color: #fff; font-weight: 600; }
 .clock-bar[hidden] { display: none; }
+/* the remote key is still the first one (the same on every new player): a thin strip under the top bar, in the page's flow — it covers nothing */
+.key-bar { flex: none; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px 10px; padding: 3px 12px;
+  font-size: calc(12px * var(--fs)); line-height: 1.35; background: #7a5210; color: #fff; }
+.key-bar b { font-weight: 700; }
+.key-bar button { padding: 1px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.75); background: #fff; color: #5c3d08; font-weight: 700; cursor: pointer; }
+.key-bar button.kb-x { display: inline-flex; align-items: center; padding: 2px; border-color: transparent; background: transparent; color: #fff; }
+.key-bar button.kb-x svg { width: 14px; height: 14px; }
+.key-bar[hidden] { display: none; }
 #app.offline .split { opacity: .6; }
 
 /* number of YouTube downloads waiting / running, on the YouTube button */
@@ -824,6 +836,13 @@ button, .row, .splitter, .tw, .chk { touch-action: manipulation; }
 .rq-link { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--input); font-size: calc(12px * var(--fs)); line-height: 1.5; }
 .rq-link b { display: block; }
 .rq-link a { color: var(--accent); word-break: break-all; }
+/* Settings › the song playing now as text: its rows (under the tick), and the two addresses, each with Copy
+   (the default folder's rows under its tick, in Playback, sit the same way) */
+.now-box { margin: 0 0 8px 26px; }
+.now-box[hidden] { display: none; }
+.now-links .rq-link { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; }
+.now-links .rq-link b { grid-column: 1 / -1; }
+.now-links code { font-family: var(--mono); font-size: calc(12px * var(--fs)); user-select: all; word-break: break-all; }
 .rq-seg { margin: 4px 0 0; }
 
 /* Settings: pendrives and NAS, this Pi */
@@ -907,6 +926,15 @@ button, .row, .splitter, .tw, .chk { touch-action: manipulation; }
 .sched-next { white-space: nowrap; }
 .sched-en { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
 .sched-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+/* History › Print… : the log, the days, the name and the logo at the top of the page */
+.pr-grid { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; align-items: center; margin-bottom: 10px; }
+.pr-grid select, .pr-grid input[type=text], .pr-grid input[type=date] { padding: 6px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); font: inherit; min-width: 0; }
+.pr-dates { display: flex; align-items: center; gap: 8px; }
+.pr-dates input { flex: 1; color-scheme: dark; }
+.theme-serene .pr-dates input { color-scheme: light; }
+.pr-logo { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.pr-logo img { max-height: 40px; max-width: 130px; background: #fff; border-radius: 4px; padding: 3px; }
+.pr-dates[hidden], #prDatesGap[hidden], .pr-logo img[hidden], #prLogoOff[hidden], #prLogoNo[hidden], #prPlayBox[hidden] { display: none; }
 .sched-now { display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin-bottom: 10px; border-radius: var(--radius);
   background: rgba(239, 159, 39, .16); border: 1px solid rgba(239, 159, 39, .55); font-size: calc(12.5px * var(--fs)); line-height: 1.45; }
 .sched-now svg { width: 18px; height: 18px; flex: none; color: #EF9F27; }
@@ -936,6 +964,8 @@ button, .row, .splitter, .tw, .chk { touch-action: manipulation; }
 /* start … until (end, optional) */
 .se-time-row { flex-wrap: wrap; gap: 6px; }
 .se-until { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.se-until[hidden] { display: none; }                 /* (“Ends at”: such a time has no “until”) */
+.se-chip small { color: var(--muted); font-size: calc(12px * var(--fs)); }      /* (an end time: “· starts 06:55:00”) */
 .se-seg { flex-wrap: wrap; max-width: 100%; }
 .se-seg button { white-space: nowrap; }
 .se-days { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
@@ -1706,6 +1736,9 @@ details.bk-list[open] > summary::after { content: "Hide \25B4"; background: var(
 .rec-btn.rec-on.rec-paused { background: rgba(245, 166, 35, .26); box-shadow: 0 0 0 1px rgba(245, 166, 35, .9); color: #f5a623; animation: recFlashPill 1s steps(2, start) infinite; }
 .rec-btn.rec-on.rec-paused i { animation: none; opacity: 1; }
 .theme-serene .rec-btn.rec-on.rec-paused { color: #8a5a00; }
+/* it records, but no sound comes in (Settings › Recording › Warn when no sound comes in): amber, as a warning */
+.rec-btn.rec-on.rec-quiet { background: rgba(245, 166, 35, .26); box-shadow: 0 0 0 1px rgba(245, 166, 35, .9); color: #f5a623; }
+.theme-serene .rec-btn.rec-on.rec-quiet { color: #8a5a00; }
 @keyframes recFlashPill { to { background: rgba(245, 166, 35, .04); box-shadow: 0 0 0 1px rgba(245, 166, 35, .3); } }
 .rec-mark-btn { color: #f5a623; }
 #recMarkBtn[hidden] { display: none; }

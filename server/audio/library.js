@@ -117,7 +117,7 @@ const pathKey = (p) => (isWin ? String(p).toLowerCase() : String(p));
 class Library extends EventEmitter {
   constructor(opts = {}) {
     super();
-    this.folders = [];            // { path, enabled, tracks, tree, scanning, missing }
+    this.folders = [];            // { path, enabled, tracks, tree, scanning, missing, again }
     this.version = 0;
     this.index = new Map();       // path key → track
     this.tail = new Map();        // "parent/file" (lower case) → track, to find songs of playlists made on another computer
@@ -126,6 +126,7 @@ class Library extends EventEmitter {
     this.remoteRoots = opts.remoteRoots || (() => []);   // NAS mount points: no file watching there, rescanned now and then
     this.scanTimeoutMs = opts.scanTimeoutMs || 10 * 60000;
     this.cacheDir = opts.cacheDir || '';       // the last scans (none: not kept)
+    this.watchMs = opts.watchMs || 2500;       // how long after the last change a folder is read again
   }
   bump() { this.version++; this.emit('change', this.version); }
   load(list) {
@@ -172,6 +173,8 @@ class Library extends EventEmitter {
     try { ok = await withTimeout(fsp.stat(f.path).then(st => st.isDirectory(), () => false), 15000, false); } catch {}
     const wasMissing = f.missing;
     f.missing = !ok;
+    // (watched from before it is read: a song put there while the folder is being read is noticed too — see below)
+    if (ok) this.watch(f.path);
     // (a scan that takes too long — a slow NAS at power-on: the songs of the last scan stay, and its cache is not emptied)
     const TOO_LONG = {};
     const found = ok ? await withTimeout(scanFolder(f.path), this.scanTimeoutMs, TOO_LONG) : [];
@@ -186,6 +189,9 @@ class Library extends EventEmitter {
       if (text !== f.cacheText && await cacheSave(this.cacheDir, f.path, text)) f.cacheText = text;
     }
     if (wasMissing && ok) this.emit('available', f);
+    // songs were added or removed while the folder was being read: the reading may have passed their place already, so
+    // they would stay missing until something else changed — the folder is read once more
+    if (f.again) { f.again = false; if (ok && !this.closed && this.folders.includes(f)) this.scan(f); }
   }
   rescanAll() { return Promise.all(this.folders.map(f => this.scan(f))); }
   // folders that went missing (pendrive pulled out, NAS off) come back by themselves
@@ -210,7 +216,8 @@ class Library extends EventEmitter {
         const name = file ? String(file) : '';
         if (name && path.extname(name) && !media.isMedia(name)) return;
         clearTimeout(this.watchTimers.get(root));
-        this.watchTimers.set(root, setTimeout(() => { this.watchTimers.delete(root); const f = this.find(root); if (f && !f.scanning) this.scan(f); }, 2500));
+        // (it is being read at this moment: noted, and read again when that reading is done — scan())
+        this.watchTimers.set(root, setTimeout(() => { this.watchTimers.delete(root); const f = this.find(root); if (f && f.scanning) f.again = true; else if (f) this.scan(f); }, this.watchMs));
       });
       w.on('error', () => this.unwatch(root));
       this.watchers.set(root, w);
