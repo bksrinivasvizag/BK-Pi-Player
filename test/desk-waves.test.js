@@ -117,7 +117,9 @@ test('one song at a time; of those that wait only the newest is read; two pages 
   const a = w.get(A), a2 = w.get(A);
   assert.equal(a, a2, 'the same song asked by two pages: one answer');
   await until(() => gates.length === 1);
-  const b = w.get(B), c = w.get(C), c2 = w.get(C);
+  const b = w.get(B);
+  await until(() => w.waiter);                         // (b waits for its turn: both asked at the same moment, the disk may answer for c first)
+  const c = w.get(C), c2 = w.get(C);
   assert.equal(c, c2);
   assert.equal(await b, null, 'skipped past: the song asked for after it took its place');
   await wait(40);
