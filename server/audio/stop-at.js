@@ -138,9 +138,10 @@ class StopAt {
       return 'fade';
     }
     if (P.gapUntil > Date.now()) {
-      const w = P.gapWall; P.clearGap();
+      const w = P.gapWall, mus = P.gapMus.on() || P.gapMus.busy();
+      P.gapMus.end(Math.max(0.2, (due.end - now) / 1000), `stopped at ${time}`); P.clearGap();      // (music fills it: it fades out by the time)
       if (w && w.playAt) {             // (silence before a set time: that song still plays at its time)
-        P.plog(`■ Stopped at ${time} (${why}) — it was silent already; “${w.name}” still plays at its set time, ${P.atLabel(w.playAt)}`);
+        P.plog(`■ Stopped at ${time} (${why}) — ${mus ? 'the music in the silence fades out' : 'it was silent already'}; “${w.name}” still plays at its set time, ${P.atLabel(w.playAt)}`);
         P.toast(`Stop at ${time}: “${w.name}” still plays at ${P.atLabel(w.playAt)} (its set time)`);
       } else {
         P.plog(`■ Stopped at ${time} (${why}) — the next song did not start`);

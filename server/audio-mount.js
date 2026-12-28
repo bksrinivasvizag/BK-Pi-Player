@@ -277,7 +277,7 @@ class AudioMount extends EventEmitter {
   // sound cards for the TV's sound choice: the audio player's list while it runs
   devices() { return this.on_ ? this.player.devList : null; }
   soundInUse() { return this.on_ ? this.player.cardsInUse() : []; }
-  isPlaying() { return !!(this.on_ && this.player && this.player.playing); }
+  isPlaying() { return !!(this.on_ && this.player && (this.player.playing || this.player.gapMus.playing)); }      // (also music in a silence)
 
   // ---- HTTP: /audio/… ----
   offPage(res) {

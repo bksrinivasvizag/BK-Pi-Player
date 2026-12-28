@@ -1,5 +1,6 @@
 // One sound output = one mpv process (no window, no video), controlled over its JSON IPC socket.
-// BK Audio Player for Pi runs two: "main" (the speakers) and "cue" (pre-listen on the headphones card).
+// BK Audio Player for Pi runs two: "main" (the speakers) and "cue" (pre-listen on the headphones card) — and, only once they
+// are needed, "sched" (scheduled songs on another card) and "gap" (music in the silences, on the main card: gap-fill.js).
 //
 // The player core treats an engine like the desktop app treats its <audio> element:
 //   load(src, { paused, startAt }) · play() · pause() · stop() · seek(s) · setVolume(gain) · setSpeed(x)
@@ -240,6 +241,18 @@ class MpvEngine extends EventEmitter {
     if (this.loadWait) { this.loadWait.reject(new Error('stopped')); this.loadWait = null; }
     this.state.loaded = false; this.state.position = 0; this.syncPoll();
     this.fire(['stop']);
+  }
+  // stop, and wait until the sound card is closed (mpv closes it when it is idle): an HDMI card plays one sound at a time,
+  // so another engine can open it only then. Never waits longer than ms
+  async letGo(ms = 1500) {
+    this.stop();
+    const end = Date.now() + ms;
+    while (this.conn && Date.now() < end) {
+      let ao = null;
+      try { ao = await Promise.race([this.send(['get_property', 'current-ao']), new Promise((r) => { const t = setTimeout(r, Math.max(1, end - Date.now())); t.unref?.(); })]); } catch { return; }      // (“property unavailable”: no card is open)
+      if (!ao || this.state.loaded || this.loadWait) return;                  // (…or another song was opened meanwhile)
+      await new Promise((r) => { setTimeout(r, 30); });
+    }
   }
   seek(s) { if (!this.state.loaded) return; this.state.position = Math.max(0, s); this.fire(['seek', Math.max(0, s), 'absolute']); }
   setVolume(gain) { if (Math.abs(gain - this.want.volume) < 1e-4) return; this.want.volume = gain; this.fire(['set_property', 'volume', volumeOf(gain)]); }

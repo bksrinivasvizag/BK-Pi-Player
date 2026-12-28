@@ -452,13 +452,13 @@ test('an option this page does not have: no ⓘ, nothing breaks, and the check l
   const missing = p.InfoHelp.missing;
   const gone = (re) => PLACES.map(x => x[0]).filter(w => re.test(w)).map(w => `${w} · no place`);
   assert.equal(gone(/#rk[A-Z]/).length, 8); assert.equal(gone(/#sa[A-Z]/).length, 4);
-  assert.deepEqual(missing, ['dir:#fillFolder · no place', 'row:#fillOrder · no place',
+  assert.deepEqual(missing, ['dir:#fillFolder · no place', 'row:#fillSoft · no place', 'row:#fillOrder · no place',
     'row:#clearEndChk · no words: settings#Extra features › Clear the queue list | No such line',
     'row:#removePlayedChk · no words: nothing › Remove each song',
     ...gone(/#rk[A-Z]/), ...gone(/#sa[A-Z]/),
     'row:#notThere · no place', '#app >>> p · no place',
     'row:#uiZoom2 · no place', 'row:#uiZoom2 · no words: settings#Nowhere › Anything']);
-  assert.equal(p.all().length, PLACES.length - 14 - 2, 'the others are all there (two of the page’s own places were given no words)');
+  assert.equal(p.all().length, PLACES.length - 15 - 2, 'the others are all there (two of the page’s own places were given no words)');
   assert.equal(infoOf(p.$('#clearEndChk').closest('label')).length, 0, 'half the words: no ⓘ, not half a box');
   assert.equal(infoOf(p.$('#fillOn').closest('label')).length, 1, 'the option beside the ones that went');
   // said once in the console when the page loads, for whoever looks

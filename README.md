@@ -1,6 +1,6 @@
 # BK (Pi) Player
 
-## Download BK (Pi) Player 1.5.0
+## Download BK (Pi) Player 1.6.0
 
 On the Raspberry Pi, run this one command (it downloads and installs the newest version):
 
@@ -12,9 +12,9 @@ Or download the files yourself and copy them to the Pi:
 
 | File | What it is |
 |---|---|
-| [bk-pi-player-1.5.0.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.5.0/bk-pi-player-1.5.0.tar.gz) | the player |
-| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.5.0/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.5.0.tar.gz` |
-| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.5.0/SHA256SUMS) | checksums to check the download |
+| [bk-pi-player-1.6.0.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.6.0/bk-pi-player-1.6.0.tar.gz) | the player |
+| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.6.0/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.6.0.tar.gz` |
+| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.6.0/SHA256SUMS) | checksums to check the download |
 
 Step by step: [INSTALL.md](INSTALL.md). The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest).
 
@@ -151,6 +151,24 @@ open page and the phone remote see the same thing):
   sound the same every day wherever the volume slider was left. The slider turns amber while they play and is back at
   yours after them. The Pi also keeps the sound card's own volume at full (it checks before every song).
 
+**New in 1.6.0** (the same rules as the BK Audio Player for Windows):
+
+- **A song with a set time keeps its place in the queue.** The songs above it play first, the songs below it play after it.
+  When the songs above it are over before its time, it is silent until then. Setting a time no longer moves a song.
+  *Fill with songs* on the silence's row still gives the earlier way: the songs below it play on, and it cuts in at its time.
+  Songs that already have a set time when the Pi is updated keep the earlier way.
+- **Music in the silences:** songs of a folder can play until the set time. They start softly and fade out so the next song
+  starts at its time. Press *Music…* on the silence's row (or right-click it) for one silence or all of them, also for the wait
+  after a song; Settings › Playback turns it on for every silence before a set time. It is on together with the default folder
+  until you choose. On an HDMI sound output, which plays one sound at a time, the two sounds take turns.
+- **A set time that passed while the Pi was off** plays when the Pi starts, if "When the Pi starts, carry on playing" is on.
+- **Fixed:** the music stopped, or songs were skipped, when the interrupted or the waiting song was removed or moved while a
+  schedule played; a set time that came during a schedule let another song sound for a moment first; a set time played
+  songs again from the top after the playing song had been removed.
+- **Fixed:** songs were passed over when the queue was changed (*Play next*, a song dragged or removed, a set time given) in a
+  wait between two songs, while the music faded out for a set time, or while scheduled songs played; "Stop after this song" and
+  *Loop one* were forgotten when the song ended just as a schedule began.
+
 **New in 1.5.0** (mostly from the BK Audio Player for Windows, December 2026 — every new choice is off, or on its old value,
 until you choose it):
 
@@ -162,7 +180,7 @@ until you choose it):
 - **Silence before a song with a set time:** drag a song below a song with a set time (or that one up) and it stays there. The
   queue plays up to the song with the set time, then it is silent until its time; the songs below it play after it. A row shows
   the silence and how long it is; *Fill with songs* on it goes back to the usual way (the songs play on, and it cuts in at its
-  time). Play, Next or *Play now* in the silence starts it at once. Without a drag nothing changes. Not with Shuffle.
+  time). Play, Next or *Play now* in the silence starts it at once. Not with Shuffle. (Since 1.6.0 no drag is needed.)
 - **Default folder** (Settings › Playback): when the queue ends, songs of a folder play on, so there is no silence.
 - **Recorders 1, 2 and 3** (REC in the top bar): each with its own sound input, name, format, folder and times; they and the
   Recorder can record at once, each from its own sound input. Only Recorder 1 is there at first (Settings › Recording).
@@ -264,7 +282,7 @@ See **[INSTALL.md](INSTALL.md)** for the step by step. On the Pi, once a release
 curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
-Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.5.0.tar.gz`.
+Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.6.0.tar.gz`.
 Options: `--port 8081`, `--uninstall`. The audio player is part of the app (no second install, no second port). The
 installer also sets up Bluetooth sound (BlueALSA, a pairing agent) — it stays off until turned on in Settings › Bluetooth.
 

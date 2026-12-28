@@ -93,11 +93,11 @@ test('song timing: the dialogs, tags, strip and right-click items', () => {
   // row tags (✂ part, ⌛ wait, stop, ⏰ time with ×) and the strip with Play now / Change; a double-click on a tag opens its dialog
   assert.match(js, /function timingTags\(t\)/);
   assert.match(js, /class="qat" data-tm="at"[\s\S]*?data-act="atx"/);
-  assert.match(js, /class="qwait\$\{on \? ' on' : ''\}"/);
+  assert.match(js, /class="qwait\$\{on \? ' on' : ''\}\$\{mus \? ' mus' : ''\}"/);
   assert.match(js, /data-wact="now"[^`]*Play now/);
   assert.match(js, /data-wact="edit"[^`]*Change/);
   assert.match(js, /qList\.addEventListener\('dblclick', \(e\) => \{\s*const g = e\.target\.closest\('\[data-tm\]'\)[\s\S]*?\}, true\);/);
-  assert.match(js, /Wait <b>\$\{fmtTime\(secs\)\}<\/b>, then the next song/);
+  assert.match(js, /Wait <b>\$\{fmtTime\(secs\)\}<\/b>\$\{mus\}, then the next song/);
   // the strip counts down by itself
   assert.match(js, /querySelector\('\.qwait\.on'\)[\s\S]*?\.qw-left/);
   // the wait shows above the player too
@@ -237,6 +237,6 @@ test('12-hour mode redraws every time text and tells the Pi', () => {
 
 test('review fixes: a folder row\'s tags wrap instead of being clipped; the Timeline header says Waiting during a wait; the phone does not number folder-picked songs', () => {
   assert.match(read('audio/web/app.css'), /\.row\.q\.qfolder \.t > \.sub \{ white-space: normal; overflow: visible;/);
-  assert.match(read('audio/web/app.js'), /ST && ST\.wait && ST\.wait\.until > srvNow\(\) \? ST\.wait : null[\s\S]{0,200}Waiting · <b>/);
+  assert.match(read('audio/web/app.js'), /ST && ST\.wait && ST\.wait\.until > srvNow\(\) \? ST\.wait : null[\s\S]{0,260}'Waiting'\} · <b>/);
   assert.match(read('audio/phone/app.js'), /songRow\(t\.ffg \? \{ \.\.\.t, num: '' \} : \{ \.\.\.t, num: \+\+c \}/);
 });

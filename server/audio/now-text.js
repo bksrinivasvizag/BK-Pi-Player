@@ -38,12 +38,13 @@ class NowText {
   file(s = this.settings()) { return s.folder ? path.join(s.folder, FILE_NAME) : ''; }
   // the words at this moment
   words(s = this.settings()) {
-    const P = this.player, S = P.S, t = S.queue[S.current];
-    const on = !!t && !P.phone && !!(P.playing || (P.loading && P.wantPlay) || P.reconnecting);
+    const P = this.player, S = P.S, gm = P.gapMus && P.gapMus.playing ? P.gapMus : null, t = gm ? gm.t : S.queue[S.current];      // (gm: music fills the silence — its song is what plays, the entry that waits comes next)
+    const on = !!t && !P.phone && !!(gm || P.playing || (P.loading && P.wantPlay) || P.reconnecting);
     if (!on) return s.idle;
     let n = null;
-    if (!(S.shuffle && !t.ff)) { try { const j = P.nextIndex(true, true); n = j >= 0 ? S.queue[j] : P.atWaited ? P.atWaited() : null; } catch {} }      // (at random: the next one is not known yet)
-    const at = new Date(P.plogCur && P.plogCur.t === t ? P.plogCur.at : this.now()), hm = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+    if (gm) n = S.queue[S.current];
+    else if (!(S.shuffle && !t.ff)) { try { const j = P.nextIndex(true, true); n = j >= 0 ? S.queue[j] : P.atWaited ? P.atWaited() : null; } catch {} }      // (at random: the next one is not known yet)
+    const at = new Date(gm ? gm.at || this.now() : P.plogCur && P.plogCur.t === t ? P.plogCur.at : this.now()), hm = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
     const name = (e) => (e ? e.name || (e.yt ? 'YouTube video' : '') : '');
     const v = { song: name(t), next: name(n), folder: t.yt ? 'YouTube' : t.rel ? String(t.rel).split(/[\\/]/).filter(Boolean).pop() || '' : t.rootName || '',
       start: P.hmShow ? P.hmShow(hm) : hm };

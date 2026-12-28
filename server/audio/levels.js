@@ -104,9 +104,19 @@ class Levels {
 
 // the audio player's own meters (ctx: what the requests get — handlers.js): the speakers' engine
 //   POST /api/q/levels { rest? } → Levels.ask
+// (music in a silence has an engine of its own — gap-fill.js: while it plays, that one is measured)
 function makeLevels(ctx, opts = {}) {
-  const P = ctx.player;
-  return new Levels({ engine: P.main, rest: () => !!P.S.muted, log: ctx.log || P.log || (() => {}), ...opts });
+  const P = ctx.player, make = (engine) => new Levels({ engine, rest: () => !!P.S.muted, log: ctx.log || P.log || (() => {}), ...opts });
+  const main = make(P.main), ask = main.ask.bind(main); let gap = null;
+  main.ask = (p) => {
+    const g = P.gapMus, eng = g && g.eng;
+    if (!eng || main.why) return ask(p);
+    if (!gap || gap.engine !== eng) gap = make(eng);
+    gap.askedAt = gap.now();                            // (ready for when its next song is opened)
+    if (!g.on()) return ask(p);
+    main.askedAt = main.now(); return gap.ask(p);
+  };
+  return main;
 }
 
 module.exports = { Levels, makeLevels, parse, FILTER, LABEL };

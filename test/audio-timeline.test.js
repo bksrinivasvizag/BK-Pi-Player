@@ -428,7 +428,7 @@ test('times written inside the Timeline\'s words follow the 12 / 24 hour clock (
   await H.clock12({ on: true });
   r = await row();
   assert.equal(r.sub, 'folder · plays until 4:00 PM'); assert.match(r.at, /^set to play at (tomorrow )?\d{1,2}:\d\d (AM|PM)$/); assert.match(r.text, /^fades out at \d{1,2}:\d\d (AM|PM) — /);
-  assert.match((await H.setAt({ ids: [id(env, 2)], time: hmIn(40 * 60000) })).msg, /plays at (tomorrow )?\d{1,2}:\d\d (AM|PM)$/);
+  assert.match((await H.setAt({ ids: [id(env, 2)], time: hmIn(40 * 60000) })).msg, /plays at (tomorrow )?\d{1,2}:\d\d (AM|PM)\. The songs below play after it — \d+:\d\d of silence before it$/);
   await env.app.stop();
 });
 

@@ -27,15 +27,16 @@ const isM3U = (f) => /\.m3u8?$/i.test(f);
 const itemPath = (it) => (typeof it === 'string' ? it : it.path);
 const pathKey = (p) => (YT_WATCH.test(p) || fq.isFolderLine(p) ? p : isWin ? path.resolve(p).toLowerCase() : path.resolve(p));
 
-// a song's own timing kept with it: { cut, wait, wu, wn, stop, pf, pu } (seconds; cut -1 = always the whole song; wu 'HH:MM':
+// a song's own timing kept with it: { cut, wait, wu, wn, wf, stop, pf, pu } (seconds; cut -1 = always the whole song; wu 'HH:MM':
 // a wait until a time of day; wn 1: a wait until the next song's set time; pf / pu: a folder that plays for a length of
 // time / until 'HH:MM'). In an .m3u8 it is a line before the path:
-// #BKTIMING:cut=..,wait=..,stop=0|1,pf=..[,pu=HHMM][,wu=HHMM][,wn=1] (the same as the BK Audio Player on Windows; 00:00 is wu=0000)
+// #BKTIMING:cut=..,wait=..,stop=0|1,pf=..[,pu=HHMM][,wu=HHMM][,wn=1][,wf=1] (the same as the BK Audio Player on Windows; 00:00 is wu=0000)
+// wf: the music in the wait — '*' (wf=1) the default folder, else a folder, on a line of its own: #BKWAITFILL:<folder>
 const hasTiming = (it) => typeof it === 'object' && !!it && !!(it.cut || it.wait || it.stop || it.pf || it.pu || it.wu || it.wn);
 const timingObj = (it) => ({ ...(it.cut ? { cut: it.cut } : {}), ...(it.wait ? { wait: it.wait } : {}), ...(it.stop ? { stop: 1 } : {}), ...(it.pf ? { pf: it.pf } : {}), ...(it.pu ? { pu: it.pu } : {}),
-  ...(it.wu ? { wu: it.wu } : {}), ...(it.wn ? { wn: 1 } : {}) });
+  ...(it.wu ? { wu: it.wu } : {}), ...(it.wn ? { wn: 1 } : {}), ...(it.wf ? { wf: it.wf } : {}) });
 const timingLine = (it) => (hasTiming(it)
-  ? `#BKTIMING:cut=${Math.round(+it.cut || 0)},wait=${Math.round(+it.wait || 0)},stop=${it.stop ? 1 : 0},pf=${Math.round(+it.pf || 0)}${/^\d\d:\d\d$/.test(it.pu || '') ? `,pu=${it.pu.replace(':', '')}` : ''}${/^\d\d:\d\d$/.test(it.wu || '') ? `,wu=${it.wu.replace(':', '')}` : ''}${it.wn ? ',wn=1' : ''}\n` : '');
+  ? `#BKTIMING:cut=${Math.round(+it.cut || 0)},wait=${Math.round(+it.wait || 0)},stop=${it.stop ? 1 : 0},pf=${Math.round(+it.pf || 0)}${/^\d\d:\d\d$/.test(it.pu || '') ? `,pu=${it.pu.replace(':', '')}` : ''}${/^\d\d:\d\d$/.test(it.wu || '') ? `,wu=${it.wu.replace(':', '')}` : ''}${it.wn ? ',wn=1' : ''}${it.wf === '*' ? ',wf=1' : ''}\n${it.wf && it.wf !== '*' && !/[\r\n]/.test(it.wf) ? `#BKWAITFILL:${it.wf}\n` : ''}` : '');
 // a playlist file's text: UTF-8 — or Windows-1252, for a file another program saved in the Windows code page (names
 // with accents would otherwise come out broken)
 const m3uDecode = (buf) => {
@@ -70,6 +71,7 @@ function parseM3U(text, base) {
       }
       continue;
     }
+    if (l.startsWith('#BKWAITFILL:')) { if (timing && l.length > 12) timing.wf = l.slice(12); continue; }
     if (l.startsWith('#')) { const m = /^#EXTINF:[^,]*,(.*)$/.exec(l); if (m) title = m[1].trim(); continue; }
     const tm = timing; timing = null;
     const keep = tm ? { timing: tm } : {};

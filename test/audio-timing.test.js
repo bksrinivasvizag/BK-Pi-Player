@@ -359,26 +359,29 @@ test('a schedule playing at that time goes first: the entry plays after it (its 
   await env.app.stop();
 });
 
-test('an entry with a set time started by hand: its time is cancelled; the waiting entries stay right after the song playing', async () => {
+test('an entry with a set time started by hand: its time is cancelled; one above the song that is started stays where it is', async () => {
   const env = await setup(['a__30s.mp3', 'b__30s.mp3', 'c__30s.mp3', 'd__30s.mp3']);
   const { P, H } = env;
   P.S.queue[1].playAt = Date.now() + 3600000;
   await play(env, 2);
-  assert.deepEqual(P.S.queue.map(t => t.name), ['a__30s', 'c__30s', 'b__30s', 'd__30s'].slice(0, 4).map((n, i) => ['a__30s', 'c__30s', 'b__30s', 'd__30s'][i]), 'b (waiting for its time) moved down to stay right after c');
-  assert.equal(P.S.current, 1);
-  const b = P.S.queue[2];
-  await H.playAt({ id: id(env, 2) }); await settle();
+  assert.deepEqual(P.S.queue.map(t => t.name), ['a__30s', 'b__30s', 'c__30s', 'd__30s'], 'b (waiting for its time) keeps its place');
+  assert.equal(P.S.current, 2);
+  const b = P.S.queue[1];
+  await H.playAt({ id: id(env, 1) }); await settle();
   assert.equal(b.playAt, undefined, 'started by hand: its time is done with');
   assert.ok(env.toasts.some(m => /“b__30s”: plays now — its time is cancelled/.test(m)), env.toasts.join('|'));
   await env.app.stop();
 });
 
-test('entries with a set time stand where they play (in time order), and do not flip back and forth', async () => {
+test('entries passed over until their set time stand where they play (in time order), and do not flip back and forth; the others are never moved', async () => {
   const env = await setup(['a__30s.mp3', 'b__30s.mp3', 'c__30s.mp3', 'd__30s.mp3']);
   const { P } = env;
   await play(env, 0);
   const d = P.S.queue[3];
-  d.playAt = Date.now() + 40000;                              // during b: it stands after b, before c
+  d.playAt = Date.now() + 40000;
+  P.atTick();
+  assert.deepEqual(P.S.queue.map(t => t.name), ['a__30s', 'b__30s', 'c__30s', 'd__30s'], 'a set time moves nothing');
+  d.atPass = true;                                            // “Fill with songs” — during b: it stands after b, before c
   P.atTick();
   assert.deepEqual(P.S.queue.map(t => t.name), ['a__30s', 'b__30s', 'd__30s', 'c__30s']);
   assert.equal(P.atPlace(P.buildTimeline()), false, 'already in place: nothing to do');
@@ -386,7 +389,7 @@ test('entries with a set time stand where they play (in time order), and do not 
   d.playAt = Date.now() + 10 * 60000;
   assert.equal(P.atPlace(P.buildTimeline()), false);
   assert.deepEqual(P.S.queue.map(t => t.name), ['a__30s', 'b__30s', 'd__30s', 'c__30s']);
-  P.atPlaceWas = null;                                          // (after the 10 s it moves: it plays last now)
+  P.atPlaceWas = [];                                          // (after the 10 s it moves: it plays last now)
   assert.equal(P.atPlace(P.buildTimeline()), true);
   assert.deepEqual(P.S.queue.map(t => t.name), ['a__30s', 'b__30s', 'c__30s', 'd__30s']);
   await env.app.stop();

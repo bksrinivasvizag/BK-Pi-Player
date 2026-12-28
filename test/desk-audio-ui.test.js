@@ -938,7 +938,7 @@ function atPage(over = {}) {
   const f = run(grab(js, '// ================= PLAY AT A SPECIFIC TIME =================', '// double-click a tag in the queue') + '; return { openPlayAt, atMenu, atTag, atShow };', env);
   return { $, f, sent, toasts, calls, quick, greyed: () => quick.filter(b => b.disabled).map(b => +b.dataset.in), tick: () => new Promise((r) => setImmediate(r)) };
 }
-const NOTE = 'It plays for 4:48: it starts today at 06:55:12 and ends today at 07:00. The song playing then fades out just before, and the queue goes on after it. Until then the queue passes it over.';
+const NOTE = 'It plays for 4:48: it starts today at 06:55:12 and ends today at 07:00. The song playing then fades out just before. It stays in its place in the queue: the songs above it play until then, the songs below it play after it.';
 
 test('queue: “End at a specific time…” stands beside “Play at a specific time…” — for one song that has an end', () => {
   assert.match(html, /<div class="tm-h"><span id="atHead">Play it at<\/span><\/div>\s*<div class="tm-line"><input type="time" id="atTime" class="at-time" step="60"><\/div>/);
@@ -955,8 +955,10 @@ test('queue: “End at a specific time…” stands beside “Play at a specific
   assert.deepEqual(labels([{ ...song, at: { hm: '06:55', ms: 655 }, endAt: { hm: '07:00', ms: 700, hms: '06:55:12' } }]), ['Play at a specific time…', 'Ends at T700 — change…', 'Cancel the set time']);
   // the tag in the queue: when it ends; the start the Pi worked out is in its tooltip; × and a double-click as for any set time
   const tag = p.f.atTag({ ...song, at: { hm: '06:55', ms: 655 }, endAt: { hm: '07:00', ms: 700, hms: '06:55:12' } });
-  assert.match(tag, /^<span class="qat" data-tm="at" title="Ends at T700, so it starts at 06:55:12 — until then the queue passes it over \(double-click to change\)">ends T700<button class="qat-x" data-act="atx"/);
-  assert.match(p.f.atTag({ ...song, at: { hm: '18:00', ms: 18 } }), /^<span class="qat" data-tm="at" title="Plays at T18 — until then/, 'a start time: as before');
+  assert.match(tag, /^<span class="qat" data-tm="at" title="Ends at T700, so it starts at 06:55:12 — it keeps its place in the queue \(double-click to change\)">ends T700<button class="qat-x" data-act="atx"/);
+  assert.match(p.f.atTag({ ...song, at: { hm: '18:00', ms: 18 } }), /^<span class="qat" data-tm="at" title="Plays at T18 — it keeps its place/, 'a start time');
+  assert.match(p.f.atTag({ ...song, at: { hm: '18:00', ms: 18 }, hold: true }), /Plays at T18 — the songs below it play after it/); assert.match(p.f.atTag({ ...song, at: { hm: '18:00', ms: 18 }, pass: true }), /Plays at T18 — until then the queue passes it over/);
+  assert.ok(labels([{ ...song, at: { hm: '18:00', ms: 18 }, pass: true }]).includes('Keep its place — the songs below play after it')); assert.ok(!labels([{ ...song, at: { hm: '18:00', ms: 18 }, hold: true }]).includes('Keep its place — the songs below play after it'));
   assert.equal(p.f.atTag(song), '');
   assert.match(js, /if \(g\.dataset\.tm === 'at'\) openPlayAt\(\[t\], !!t\.endAt\); else openTiming\(\[t\], g\.dataset\.tm\);/);
   assert.match(js, /title="\$\{t\.endAt \? `Set to end at \$\{esc\(atLabel\(t\.endAt\.ms\)\)\} — it starts at \$\{esc\(hmsShow\(t\.endAt\.hms\)\)\}` : `Set to play at \$\{esc\(atLabel\(t\.at\.ms\)\)\}`\}/, 'the start time on the row says why');
@@ -1019,7 +1021,7 @@ test('“End at a specific time…”: the Pi works out the start as the time is
   p.f.openPlayAt([set]);
   assert.equal(p.$('#atHead').textContent, 'Play it at'); assert.equal(p.$('#atTitle').textContent, 'Play at a specific time — Morning Song'); assert.equal(p.$('#atTime').value, '12:00');
   assert.equal(p.sent.length, n, 'no question to the Pi for a start time'); assert.deepEqual(p.greyed(), []); assert.equal(p.$('#atNote').cls.has('warn'), false);
-  assert.match(p.$('#atNote').textContent, /^Today at 12:10 \(the Pi’s clock\) — in 600s\. Until then the queue passes it over/);
+  assert.match(p.$('#atNote').textContent, /^Today at 12:10 \(the Pi’s clock\) — in 600s\. It stays in its place in the queue: the songs above it play until then, the songs below it play after it\. /);
   // “End at” asked for a folder, or for several: it is the start-time dialog
   p.f.openPlayAt([{ id: 'f', name: 'Folder', kind: 'folder' }], true);
   assert.equal(p.$('#atHead').textContent, 'Play it at');

@@ -49,10 +49,12 @@ settings: { title: 'Settings', text: `
 **Long songs: play only the first** — off at first. On: a song longer than the second number of minutes plays only its first minutes, then fades out and the next song plays. 1 to 600 minutes. A song’s own choice (right-click › Play only part…) and a folder’s option come first.
 **Skip silence at the start and the end of songs** — a song starts at its first sound, and the next one starts when its last sound has ended. Songs in your folders only: not YouTube streams, live streams or video files.
 **Remember where I stopped in long tracks (10 min or more)** — a long track goes on from where you stopped it. On at first.
-**When the Pi starts, carry on playing if it was playing before** — off at first: after the Pi is switched on, nothing plays until you press Play.
+**When the Pi starts, carry on playing if it was playing before** — off at first: after the Pi is switched on, nothing plays until you press Play. On: a song whose set time passed while the Pi was off plays when the Pi starts, too.
 **When the queue ends, play on from a default folder (no silence)** — off at first. On: when the last song of the queue is over, songs of the default folder play one after another. Add a song to the queue at any time: it plays after the song that is on.
 **Default folder** — the folder those songs come from, with its subfolders: on the Pi, a pendrive or a NAS.
 **Its songs play** — at random or by name. No song plays twice until all of them have played.
+**In a silence, its music starts and ends softly, in** — how long the music takes to come up at the start of a silence, and to fade out before its end. 5 seconds at first.
+**Play its music in the silence before a song with a set time too** — on: when the queue waits for a song with a set time, songs of the default folder play until then. It is on together with the default folder until you choose. One silence can be different: right-click its green row in the queue. A silence under 15 seconds stays silent.
 
 # Extra features
 **Stop after each song (cue mode — press Play for the next one)** — the music stops at the end of every song, and Play starts the next one. Off at first.
@@ -232,7 +234,8 @@ stopAt: { title: 'Stop the music at a time', text: `
 at: { title: 'Play or end at a specific time', text: `
 **Play it at** — the time of day it plays at. The buttons under the time fill it in for you: in 5 minutes to in 1 hour.
 **End it at** — the song finishes at this time: the start is worked out from its length.
-**Fill with songs** — songs you drag below it in the queue play after it, with silence until its time. This button, in the green row above it, ends the silence: they play until its time.
+**Fill with songs** — the songs below it in the queue play after it; when the songs above it are over, it is silent until its time. This button, in the green row above it, ends the silence: the songs below it play until its time, then it cuts in.
+**Music…** — in the same row: music from the default folder, or from another folder, plays in the silence. It fades out so the song starts at its time.
 ` },
 
 playlists: { title: 'Playlists', text: `

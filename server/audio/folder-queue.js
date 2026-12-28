@@ -22,6 +22,7 @@ const { scanFolder, pickRotation, advanceRotation } = require('./rotation');
 const PREFIX = 'bkfolder:';
 const DEFAULTS = { how: 'count', n: 4, min: 10, cut: 'whole', cutMin: 3, order: 'random', rep: 'round', newSongs: 'join', done: 'again', then: 'next', sub: true };
 const N_MAX = 200, MIN_MAX = 600, KEEP = 300;
+const NEAR = 15, ASK_MS = 2500;          // a song for a silence (pickFit): this many seconds may be left over; lengths not known are read this long
 const pick1 = (v, list, d) => (list.includes(v) ? v : d);
 const int = (v, lo, hi, d) => { const n = Math.round(+v); return n >= lo ? Math.min(hi, n) : d; };
 function cleanOpts(o) {
@@ -57,7 +58,7 @@ class FolderQueue {
     this.cfg = opts.cfg; this.exts = new Set((opts.exts || []).map(e => String(e).toLowerCase()));
     this.measure = opts.measure || null; this.rand = opts.rand || Math.random; this.accept = opts.accept || null;
     this.mkTracks = opts.mkTracks || null;
-    this.chain = Promise.resolve();
+    this.chain = Promise.resolve(); this.noLen = new Set(); this.learning = new Set();
   }
   defaults() { return cleanOpts(this.cfg.get('folderDefaults', null)) || { ...DEFAULTS }; }
   setDefaults(o) { const d = cleanOpts(o); this.cfg.set({ folderDefaults: d }); return d || { ...DEFAULTS }; }
@@ -151,11 +152,60 @@ class FolderQueue {
         long: r.long, secs: Math.round(picks.reduce((t, f) => t + (r.len[f] || 0), 0)) };
     });
   }
+  // one song for a silence of `secs` seconds. First one that fits it: it fills the silence (at most NEAR seconds are left
+  // over), else the next of its order that is short enough. None fits: the next of its order, however long it is (the
+  // player fades it out at the end of the silence). Songs that have not played in this round go first.
+  pickFit(folder, o, secs) {
+    return this.serial(async () => {
+      o = this.optsFor(o);
+      const k = this.key(folder, o); let rot = this.getRot(k);
+      const files = await scanFolder(folder, this.exts, 20000, o.sub ? 6 : 0, this.accept), base = path.basename(folder);
+      if (!files) return { ok: false, away: true, error: `The folder “${base}” can’t be read now` };
+      if (!files.length) return { ok: false, error: `No songs in the folder “${base}”` };
+      const have = new Set(files), len = Object.fromEntries(Object.entries(rot.len || {}).filter(([f, d]) => have.has(f) && d > 0));
+      rot.played = (rot.played || []).filter(f => have.has(f));
+      if (rot.played.length >= files.length) rot = { ...rot, played: [], round: (rot.round || 1) + 1 };
+      const played = new Set(rot.played), last = new Set(rot.last || []);
+      const order = (list) => (o.order === 'name' ? list : shuffle(list.slice(), this.rand));
+      const turn = [...order(files.filter(f => !played.has(f) && !last.has(f))), ...order(files.filter(f => !played.has(f) && last.has(f)))];
+      // (lengths not known yet are read for a moment only — the silence is not kept waiting; the rest afterwards)
+      await this.lengths(folder, [...turn, ...files.filter(f => played.has(f))], len, Date.now() + ASK_MS);
+      const near = (list) => list.filter(f => len[f] <= secs && len[f] > secs - NEAR).sort((x, y) => len[y] - len[x])[0];
+      const hit = near(turn) || near(files.filter(f => played.has(f) && !last.has(f))) || turn.find(f => len[f] <= secs) || turn.find(f => len[f] > 0) || turn[0];
+      this.setRot(k, { ...advanceRotation(files, rot, [hit]), len, seen: files });
+      this.learn(folder, o, files, len);
+      return { ok: true, paths: [path.join(folder, hit)], played: rot.played.length, total: files.length, round: rot.round || 1, long: 0, secs: Math.round(len[hit] || 0), fits: len[hit] <= secs };
+    });
+  }
+  // reads the lengths that are missing in `len`, until the time `end` (ms) or for `most` songs → how many it asked for
+  async lengths(folder, files, len, end, most = Infinity) {
+    let n = 0;
+    for (const f of files) {
+      if (len[f] > 0 || !this.measure || this.noLen.has(path.join(folder, f))) continue;
+      const wait = end - Date.now(); if (wait <= 0 || n >= most) break;
+      n++;
+      let timer; const p = path.join(folder, f);
+      const d = await Promise.race([Promise.resolve().then(() => this.measure(p)).catch(() => 0), new Promise(r => { timer = setTimeout(() => r(-1), Math.min(wait, 30000)); timer.unref?.(); })]);
+      clearTimeout(timer);
+      if (d > 0) len[f] = Math.round(d * 10) / 10; else if (d === 0) this.noLen.add(p);      // (not asked again until the player is started again)
+    }
+    return n;
+  }
+  // the lengths of the folder's other songs, one after another while the music plays: the next choice knows them
+  async learn(folder, o, files, len) {
+    const k = this.key(folder, o); if (this.learning.has(k)) return;
+    this.learning.add(k);
+    try {
+      const more = { ...len };
+      if (await this.lengths(folder, files, more, Date.now() + 600000, 500)) await this.serial(async () => { const rot = this.getRot(k); this.setRot(k, { ...rot, len: { ...more, ...rot.len } }); });
+    } catch {} finally { this.learning.delete(k); }
+  }
   // pick(), and the picked songs as track objects (what the player puts in the queue): { …pick's answer, tracks }
+  // (o.fit: one song for a silence of that many seconds — pickFit)
   async pickTracks(folder, o) {
     folder = String(folder || '');
     if (!path.isAbsolute(folder)) return { ok: false, error: 'That folder was not found' };
-    const r = await this.pick(folder, o);
+    const r = await (o && o.fit > 0 ? this.pickFit(folder, o, +o.fit) : this.pick(folder, o));
     if (r.ok) r.tracks = this.mkTracks ? await this.mkTracks(r.paths, folder) : r.paths.map(p => ({ path: p, name: path.basename(p, path.extname(p)), ext: path.extname(p).slice(1).toUpperCase() }));
     return r;
   }

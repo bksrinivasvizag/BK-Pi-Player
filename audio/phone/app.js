@@ -270,9 +270,10 @@
     $('#volNum').title = st.volSched ? `Scheduled songs: their own volume. Yours (${st.volOwn ?? ''}%) is back after them.` : '';
     $('#mute').innerHTML = ic(st.muted || st.volume === 0 ? 'mute' : 'vol');
     if (st.speed && $('#speed').options.length) $('#speed').value = String(st.speed);
-    // (silent before a song with a set time — the song above is that one: until when)
-    const hold = st.wait && st.wait.kind === 'hold' ? st.wait : null;
-    $('#next').textContent = hold ? `Silence until ${hold.hm ? hm12(hold.hm) : 'its set time'} — press Play to start it now` : st.next ? `Next: ${st.next}` : '';
+    // (silent before a song with a set time — the song above is that one: until when · music fills the silence: the song above
+    // is the folder's, and Next plays another one of it)
+    const hold = st.wait && st.wait.kind === 'hold' ? st.wait : null, gm = st.gapMus;
+    $('#next').textContent = gm ? `Music from “${gm.folder}”${hold && hold.hm ? ` until ${hm12(hold.hm)}` : ''} — then ${(st.wait && st.wait.next) || 'the next song'}` : hold ? `Silence until ${hold.hm ? hm12(hold.hm) : 'its set time'} — press Play to start it now` : st.next ? `Next: ${st.next}` : '';
     $('#cueMini').hidden = !st.cue;
     if (st.cue) $('#cueMiniName').textContent = 'Pre-listen: ' + st.cue.name;
     // which player (its own name: Settings › This Pi) — not the song (it shows on the page)
@@ -512,12 +513,13 @@
     const out = [];
     if (t.endAt && t.endAt.hm) out.push('ends ' + hm12(t.endAt.hm) + (t.endAt.hms ? ', starts ' + hms12(t.endAt.hms) : ''));      // (“End at a time…”: when it ends, and the start the Pi worked out)
     else if (t.at && t.at.hm) out.push('at ' + hm12(t.at.hm));
-    if (t.hold && t.at) out.push('silence before it' + (t.holdSecs > 0 ? ' ' + fmt(t.holdSecs) : ''));      // (songs were put behind it: nothing plays until its time)
+    if (t.at && (t.hold || t.holdMus)) out.push((t.holdMus ? `music from “${t.holdMus}” before it` : 'silence before it') + (t.holdSecs > 0 && !t.holdIdle ? ' ' + fmt(t.holdSecs) : ''));      // (the songs below it wait for it)
     if (isFolder(t) && t.pf && (t.pf.for || t.pf.until)) out.push(t.pf.until ? 'until ' + hm12(t.pf.until) : 'for ' + fmt(t.pf.for));
     else if (!isFolder(t) && t.cutEff && t.cutEff.secs) out.push('first ' + fmt(t.cutEff.secs));
     if (t.waitNext) out.push('wait for the next set time');
     else if (t.waitUntil) out.push('wait until ' + hm12(t.waitUntil));
     else if (t.waitAfter > 0) out.push('wait ' + fmt(t.waitAfter));
+    if (t.waitMus) out.push(`music from “${t.waitMus}” in the wait`);
     if (t.stopAfter) out.push('stops after');
     if (t.fill) out.push('default folder — the queue has ended');      // (Settings › Playback › default folder, on the full page)
     return out.join(' · ');
@@ -544,6 +546,18 @@
     };
     look();
   }
+  // the silence before a set time, and the wait after a song: music from the default folder in it, or silent (another folder:
+  // on the full page)
+  const hasWait = (t) => t.waitAfter > 0 || !!t.waitUntil || !!t.waitNext;
+  function gapActions(t) {
+    const f = st.fill || {}, out = [], wall = t.gapFill !== undefined ? t.gapFill : f.gaps ? '*' : '';
+    if (t.at && !t.ffg && !t.pass && f.folder && wall !== '*') out.push({ label: `Music before it — from “${f.name}”`, icon: 'vol', run: () => q('gapFill', { id: t.id, kind: 'wall', with: '*' }) });
+    if (t.at && !t.ffg && !t.pass && wall) out.push({ label: 'No music before it — silence', icon: 'x', run: () => q('gapFill', { id: t.id, kind: 'wall', with: '' }) });
+    if (hasWait(t) && f.folder && t.waitFill !== '*') out.push({ label: `Music in the wait after it — from “${f.name}”`, icon: 'vol', run: () => q('gapFill', { id: t.id, kind: 'wait', with: '*' }) });
+    if (hasWait(t) && t.waitFill) out.push({ label: 'No music in the wait after it', icon: 'x', run: () => q('gapFill', { id: t.id, kind: 'wait', with: '' }) });
+    if (t.at && t.pass) out.push({ label: 'Keep its place — the songs below play after it', icon: 'list', run: () => q('atFill', { id: t.id, on: false }) });
+    return out;
+  }
   function songActions(t, where) {
     const path = t.path;
     if (isFolder(t)) {       // (nothing to pre-listen, favourite or put in a playlist: the full page has its options)
@@ -553,6 +567,7 @@
         { label: 'Move to the top', icon: 'top', run: () => q('moveAt', { id: t.id, to: 'top' }, true) },
         { label: 'Move to the bottom', icon: 'bottom', run: () => q('moveAt', { id: t.id, to: 'bottom' }, true) },
         t.hold && { label: 'No silence before it — fill with songs', icon: 'list', run: () => q('atFill', { id: t.id }) },
+      ...gapActions(t),
         { label: 'Remove from the queue', icon: 'trash', danger: true, run: () => q('removeAt', { id: t.id }) },
       ], 'Folder — some of its songs play in turn');
       return;
@@ -571,6 +586,7 @@
       // (one song that has an end: not a live stream, not a scheduled song, not a song of a folder's turn)
       !t.live && !t.sched && !t.ffg && { label: t.endAt && t.endAt.hm ? `Ends at ${hm12(t.endAt.hm)} — change…` : 'End at a time…', icon: 'timer', run: () => endAtSheet(t) },
       t.hold && { label: 'No silence before it — fill with songs', icon: 'list', run: () => q('atFill', { id: t.id }) },
+      ...gapActions(t),
       t.at && !t.sched && { label: 'Cancel the set time', icon: 'x', run: () => q('playAt', { ids: [t.id], time: '' }) },
     ] : [];
     const tail = [
@@ -583,7 +599,7 @@
   function songRow(t, i, cur) {
     const fold = isFolder(t), tm = timingExtra(t);
     return `<div class="row${cur ? ' cur' : ''}${t.ffg ? ' kid' : ''}" data-i="${i}" data-n="${t.num ?? i + 1}"${fold ? ' data-fold="1"' : ''}${t.id ? ` data-id="${t.id}"` : ''}>
-      <span class="num">${fold ? ic('folder') : cur && st.playing ? ic('vol') : (t.num ?? i + 1)}</span>
+      <span class="num">${fold ? ic('folder') : cur && st.playing && !st.gapMus ? ic('vol') : (t.num ?? i + 1)}</span>
       <div class="t"><div class="name">${esc(t.name)}</div><div class="sub">${fold ? `Folder${t.finfo && t.finfo.total ? ` · ${t.finfo.played} of ${t.finfo.total} played` : ''}` : esc(t.sub)}${t.extra ? ' · ' + esc(t.extra) : ''}${tm ? ' · ' + esc(tm) : ''}</div></div>
       ${t.fav && !fold ? `<span class="dur" style="color:#ff5c9a">${ic('heartFill')}</span>` : ''}<span class="dur">${t.dur ? fmt(t.dur) : ''}</span>
       <button class="dots" aria-label="More">${ic('more')}</button></div>`;
@@ -612,7 +628,7 @@
     for (const r of rows) {
       const cur = +r.dataset.id === st.currentId;
       // (the number the row was drawn with: a folder keeps its icon, the songs a folder picked have none)
-      if (cur !== r.classList.contains('cur')) { r.classList.toggle('cur', cur); r.querySelector('.num').innerHTML = r.dataset.fold ? ic('folder') : cur && st.playing ? ic('vol') : r.dataset.n; }
+      if (cur !== r.classList.contains('cur')) { r.classList.toggle('cur', cur); r.querySelector('.num').innerHTML = r.dataset.fold ? ic('folder') : cur && st.playing && !st.gapMus ? ic('vol') : r.dataset.n; }
     }
   }
   $('#qList').addEventListener('click', (e) => {

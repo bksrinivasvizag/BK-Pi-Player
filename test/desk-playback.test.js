@@ -667,7 +667,7 @@ test('end at: the request answers the worked-out start before saving; saved as e
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.secs, 300); assert.equal(r.end, T.ms); assert.equal(r.start, T.ms - 300000);
   assert.equal(r.endHm, T.hm); assert.equal(r.startHms, hmsOf(new Date(T.ms - 300000))); assert.equal(r.tomorrow, new Date(T.ms).getDate() !== new Date().getDate());
-  assert.match(r.note, /^It plays for 5:00: it starts (today|tomorrow) at \d\d:\d\d:\d\d and ends (today|tomorrow) at \d\d:\d\d\. The song playing then fades out just before, and the queue goes on after it\. Until then the queue passes it over\.$/);
+  assert.match(r.note, /^It plays for 5:00: it starts (today|tomorrow) at \d\d:\d\d:\d\d and ends (today|tomorrow) at \d\d:\d\d\. The song playing then fades out just before\. It stays in its place in the queue: the songs above it play until then, the songs below it play after it\.$/);
   assert.equal('msg' in r, false);
   assert.equal(c.playAt, undefined, 'the preview saves nothing'); assert.equal(c.endAt, undefined);
   // saved
@@ -805,8 +805,8 @@ test('end at: a schedule playing at its start — it waits and starts right afte
   await wait(400); P.atTick(); await settle();
   assert.equal(cur(P), 'tc1__60s', 'the scheduled song is not cut off');
   assert.ok(c.playAt && c.endAt, 'it waits');
-  env.main.advance(61); await settle(10);                 // the schedule ends: back to the music
-  assert.equal(cur(P), 'a__300s');
+  env.main.advance(61); await settle(10);                 // the schedule ends: it starts right then — not a moment of the old song first
+  assert.equal(cur(P), 'c__300s'); assert.equal(P.playing, true);
   assert.ok(await ticking(env, () => cur(P) === 'c__300s' && P.playing), 'it starts right after the schedule');
   assert.ok(env.toasts.some(t => /^“c__300s” starts, to end at /.test(t)));
   // the other one: its start was more than 2 minutes ago when the schedule is over
@@ -873,7 +873,7 @@ const quiet = async (env, ms = 250) => { await wait(ms); await settle(); };
 test('default folder: off at first; the setting — a folder the player may read, at random or by name — is kept and shown in the state', async () => {
   const env = await fillSetup({}, { on: false });
   const { P, H } = env;
-  assert.deepEqual(P.state().fill, { on: false, folder: '', name: '', order: 'random', playing: false, waiting: false });
+  assert.deepEqual(P.state().fill, { on: false, folder: '', name: '', order: 'random', gaps: false, soft: 5, playing: false, waiting: false });
   // off: the queue ends as it always did
   await endQueue(env);
   await quiet(env, 60);
@@ -886,22 +886,22 @@ test('default folder: off at first; the setting — a folder the player may read
   assert.deepEqual(H.fillFolder({ folder: 'Night' }), { ok: false, error: 'Choose a folder on the Pi, a pendrive or a NAS' });
   assert.equal(P.state().fill.on, false);
   let r = H.fillFolder({ folder: env.dir });
-  assert.deepEqual(r, { ok: true, on: false, folder: env.dir, name: 'Night', order: 'random', msg: 'Default folder: off' });
+  assert.deepEqual(r, { ok: true, on: false, folder: env.dir, name: 'Night', order: 'random', gaps: false, soft: 5, msg: 'Default folder: off' });
   r = H.fillFolder({ on: true });
   assert.equal(r.msg, 'When the queue ends, “Night” plays on (at random)');
   assert.equal(env.toasts.at(-1), r.msg);
   r = H.fillFolder({ order: 'name' });
   assert.equal(r.msg, 'When the queue ends, “Night” plays on (by name)');
-  assert.deepEqual(P.state().fill, { on: true, folder: env.dir, name: 'Night', order: 'name', playing: false, waiting: false });
+  assert.deepEqual(P.state().fill, { on: true, folder: env.dir, name: 'Night', order: 'name', gaps: true, soft: 5, playing: false, waiting: false });
   // turning it on starts nothing by itself
   await quiet(env, 60);
   assert.equal(P.playing, false);
   // kept
   P.saveNow(); env.app.cfg.saveNow();
-  assert.deepEqual(env.app.cfg.get('fillFolder'), { on: true, folder: env.dir, order: 'name' });
+  assert.deepEqual(env.app.cfg.get('fillFolder'), { on: true, folder: env.dir, order: 'name', gaps: null, soft: 5 });
   await env.app.stop();
   const env2 = await makeApp({ root: env.root });
-  assert.deepEqual(env2.P.state().fill, { on: true, folder: env.dir, name: 'Night', order: 'name', playing: false, waiting: false });
+  assert.deepEqual(env2.P.state().fill, { on: true, folder: env.dir, name: 'Night', order: 'name', gaps: true, soft: 5, playing: false, waiting: false });
   await quiet(env2, 60);
   assert.equal(env2.P.playing, false, 'nothing was playing: nothing starts');
   // the folder taken away: off again
@@ -945,15 +945,16 @@ test('default folder: when the queue ends its songs play on, one after another �
 });
 
 test('default folder: by name — in order; “Clear at end” takes the ended list out (a song waiting for its set time stays); Loop all: the queue never ends', async () => {
-  const env = await fillSetup({}, { order: 'name' });
+  const env = await fillSetup({}, { order: 'name', gaps: false });      // (gaps: its music in the silence before a set time — audio-gapfill.test.js)
   const { P, H } = env;
+  assert.equal(H.fillFolder({ gaps: false }).gaps, false);      // (its music in the silence before a set time: audio-gapfill.test.js)
   H.set({ what: 'clearEnd', value: true });
   await H.add({ paths: [env.odd] });
   const at = inMin(30);
   assert.equal(H.setAt({ ids: [idOf(env, 'odd__50s')], time: at.hm }).ok, true);
   await endQueue(env);
   assert.equal(await fillPlays(env), true);
-  assert.deepEqual(names(P), ['d1__40s', 'odd__50s'], 'the ended list is gone; the song with a set time waits for it (right after the song that is on, as always)');
+  assert.deepEqual(names(P), ['odd__50s', 'd1__40s'], 'the ended list is gone; the song with a set time waits for it, in its place');
   const seen = [cur(P)];
   for (let i = 0; i < 3; i++) seen.push((await fillNext(env)).name);
   assert.deepEqual(seen, ['d1__40s', 'd2__40s', 'd3__40s', 'd4__40s']);

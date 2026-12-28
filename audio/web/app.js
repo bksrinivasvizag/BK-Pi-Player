@@ -1086,6 +1086,8 @@ function curIndex() {
   if (ST.currentId) return Q.findIndex(t => t.id === ST.currentId);
   return Number.isInteger(ST.index) && ST.index >= 0 && ST.index < Q.length ? ST.index : -1;
 }
+// it plays now — not while music fills the silence before it (ST.gapMus: that song is no row of the queue)
+const curSounds = () => !!ST.playing && !ST.gapMus;
 const queueIndexOfPath = (p) => Q.findIndex(t => t.path === p);
 // (onRow: dropped beside a row of the queue — right under one with a set time they play after it)
 function addToQueue(tracks, at, onRow = false) {
@@ -1161,7 +1163,7 @@ function clearQueue() {
 }
 const EQ_HTML = '<span class="eq"><i></i><i></i><i></i></span>';
 function queueLead(i, studio, cur) {
-  if (i === cur) return `<span class="num">${ST.playing ? EQ_HTML : icon('pause')}</span>`;
+  if (i === cur) return `<span class="num">${curSounds() ? EQ_HTML : icon('pause')}</span>`;
   return `<span class="num">${qNumText(i, studio)}</span>`;
 }
 // the number of a row: the songs a folder picked are not counted (they come and go), so the numbers follow what the queue holds
@@ -1293,7 +1295,7 @@ qList.addEventListener('scroll', () => {
 }, { passive: true });
 // play / pause only changes the playing row's icon: no need to draw the list again
 function updateCurrentRowIcon() {
-  for (const num of qList.querySelectorAll('.row.q.cur .num, .row.q.fon .num')) num.innerHTML = ST.playing ? EQ_HTML : icon('pause');   // (a folder whose song plays, too)
+  for (const num of qList.querySelectorAll('.row.q.cur .num, .row.q.fon .num')) num.innerHTML = curSounds() ? EQ_HTML : icon('pause');   // (a folder whose song plays, too)
 }
 qList.addEventListener('click', (e) => {
   const row = e.target.closest('.q'); if (!row) return;
@@ -1304,7 +1306,7 @@ qList.addEventListener('click', (e) => {
   if (act === 'cue') return prelisten(t);
   if (act === 'fopts') return openFolderOptions(t);
   if (act === 'fopen') { if (!foOpen.delete(t.id)) foOpen.add(t.id); renderQueueRows(); return; }
-  if (act === 'atx') return void setPlayAt([t], '', 'The set time is cancelled — it plays in its turn');
+  if (act === 'atx') return void setPlayAt([t], '', 'The set time is cancelled');
   // update the selection without redrawing the list (a redraw would swallow double-clicks)
   selectQueueRow(i, e);
 });
@@ -1744,15 +1746,17 @@ function timingMenu(list) {
 const NO_WAIT = { wait: 0, waitUntil: '', waitNext: false };
 
 // ================= PLAY AT A SPECIFIC TIME =================
-// t.at = { hm, ms }: the time this queue entry — a song or a folder — plays. Until then the queue passes it over (the Pi
-// keeps it right after the song playing, in time order). At its time the playing song fades out and it plays — also when
+// t.at = { hm, ms }: the time this queue entry — a song or a folder — plays. It keeps its place: the songs above it play
+// first, the songs below it after it (t.hold) — or, with “Fill with songs”, the queue passes it over until then (t.pass: the
+// Pi keeps it where its time falls). At its time the playing song fades out and it plays — also when
 // nothing plays then; then the queue goes on after it. A schedule playing at that time goes first. In the queue: its
 // time in yellow, × cancels it.
+const atPlaceWords = (t) => (t.hold ? 'the songs below it play after it' : t.pass ? 'until then the queue passes it over' : 'it keeps its place in the queue');
 function atTag(t) {
   if (!t.at || !t.at.ms) return '';
   // (“End at a specific time…”: the tag says when it ends — its start, which the Pi worked out, is in the tooltip)
-  if (t.endAt && t.endAt.ms) return `<span class="qat" data-tm="at" title="Ends at ${esc(atLabel(t.endAt.ms))}, so it starts at ${esc(hmsShow(t.endAt.hms))} — ${t.hold ? 'the songs below it play after it' : 'until then the queue passes it over'} (double-click to change)">${icon('clock')}ends ${esc(atLabel(t.endAt.ms))}<button class="qat-x" data-act="atx" title="Cancel: play it in its turn again">${icon('x')}</button></span>`;
-  return `<span class="qat" data-tm="at" title="Plays at ${esc(atLabel(t.at.ms))} — ${t.hold ? 'the songs below it play after it' : 'until then the queue passes it over'} (double-click to change)">${icon('clock')}${esc(atLabel(t.at.ms))}<button class="qat-x" data-act="atx" title="Cancel: play it in its turn again">${icon('x')}</button></span>`;
+  if (t.endAt && t.endAt.ms) return `<span class="qat" data-tm="at" title="Ends at ${esc(atLabel(t.endAt.ms))}, so it starts at ${esc(hmsShow(t.endAt.hms))} — ${atPlaceWords(t)} (double-click to change)">${icon('clock')}ends ${esc(atLabel(t.endAt.ms))}<button class="qat-x" data-act="atx" title="Cancel: play it in its turn again">${icon('x')}</button></span>`;
+  return `<span class="qat" data-tm="at" title="Plays at ${esc(atLabel(t.at.ms))} — ${atPlaceWords(t)} (double-click to change)">${icon('clock')}${esc(atLabel(t.at.ms))}<button class="qat-x" data-act="atx" title="Cancel: play it in its turn again">${icon('x')}</button></span>`;
 }
 // “End at a specific time…” (atEnd): the time chosen is when ONE song ends. The Pi works out its start — its length, its
 // part, the speed and Skip silence counted in (setEndAt; with preview it only says when it would start: atLook).
@@ -1797,7 +1801,7 @@ function atShow() {
   $('#atQuick').querySelectorAll('[data-in]').forEach(b => { b.disabled = false; });
   if (!secs) { $('#atNote').textContent = 'Choose the time.'; return; }
   const at = srvNow() + secs * 1000, c = clockFmt(at);
-  $('#atNote').textContent = `${dayWord(at) === 'today' ? 'Today' : 'Tomorrow'} at ${c} (the Pi’s clock) — in ${fmtTime(secs)}. Until then the queue passes it over (it moves down, staying right after the song playing). At ${c} the playing song fades out and it plays — also if nothing is playing then — and the queue goes on after it. To have silence before it instead, drag the songs below it.`;
+  $('#atNote').textContent = `${dayWord(at) === 'today' ? 'Today' : 'Tomorrow'} at ${c} (the Pi’s clock) — in ${fmtTime(secs)}. It stays in its place in the queue: the songs above it play until then, the songs below it play after it. At ${c} the playing song fades out and it plays — also if nothing is playing then. When the songs above it are over before that, it is silent until then — or music from a folder plays (right-click the green row above it).`;
 }
 $('#atTime').addEventListener('input', atShow);
 $('#atTime').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#atSave').click(); });
@@ -1808,7 +1812,7 @@ async function setPlayAt(list, time, msg) {
   if (r.ok !== false) { loadQueue(); tlSoon(); }
   return r;
 }
-$('#atRemove').onclick = async () => { const r = await setPlayAt(atList, '', 'The set time is cancelled — it plays in its turn'); if (r.ok !== false) closeModal($('#atModal')); };
+$('#atRemove').onclick = async () => { const r = await setPlayAt(atList, '', 'The set time is cancelled'); if (r.ok !== false) closeModal($('#atModal')); };
 $('#atSave').onclick = async () => {
   const hm = $('#atTime').value; if (!/^\d\d:\d\d/.test(hm)) { toast('Choose the time'); return; }
   if (atEnd) {
@@ -1833,7 +1837,8 @@ function atMenu(list) {
     // (one song: a folder's songs are only chosen at its turn, and a live stream has no end)
     one && !isFolderEntry(t) && !t.live && { label: t.endAt ? `Ends at ${atLabel(t.endAt.ms)} — change…` : 'End at a specific time…', icon: 'clock', action: () => openPlayAt(items, true) },
     one && t.hold && { label: 'No silence before it — fill with songs', icon: 'list', action: () => q('atFill', { id: t.id }) },
-    items.some(x => x.at) && { label: 'Cancel the set time', icon: 'undo', reset: true, action: () => setPlayAt(items, '', 'The set time is cancelled — it plays in its turn') },
+    one && t.at && t.pass && { label: 'Keep its place — the songs below play after it', icon: 'list', action: () => q('atFill', { id: t.id, on: false }) },
+    items.some(x => x.at) && { label: 'Cancel the set time', icon: 'undo', reset: true, action: () => setPlayAt(items, '', 'The set time is cancelled') },
   ];
 }
 // double-click a tag in the queue: change it (instead of playing the song)
@@ -1848,13 +1853,13 @@ qList.addEventListener('dblclick', (e) => {
 // before the wait: while its song plays, how long until the wait starts; for a later song, its clock times; while it waits:
 // the time left, the bar and "Play now"
 function curLeft() {
-  const c = nowEntry(); if (!c || ST.live) return 0;
+  const c = nowEntry(); if (!c || ST.live || ST.gapMus) return 0;
   const d = ST.duration || 0, part = c.cutEff && c.cutEff.secs > 0 && (!d || c.cutEff.secs < d) ? c.cutEff.secs : 0;
   return Math.max(0, (part || d) - livePos());
 }
 function waitWhen(t) {
   const c = nowEntry();
-  if (c && c.id === t.id && ST.title) return ` · starts in <b class="qw-in">${fmtTime(curLeft())}</b>${ST.playing ? '' : ' (paused)'}`;
+  if (c && c.id === t.id && ST.title && !ST.gapMus) return ` · starts in <b class="qw-in">${fmtTime(curLeft())}</b>${ST.playing ? '' : ' (paused)'}`;
   return t.waitFrom && t.waitTo ? ` · <b>${esc(clockFmt(t.waitFrom))}</b> – <b>${esc(clockFmt(t.waitTo))}</b>` : '';
 }
 function waitStripHtml(t, i, lastSong) {
@@ -1864,33 +1869,82 @@ function waitStripHtml(t, i, lastSong) {
   const pct = on && w.secs ? clamp(100 - left / w.secs * 100, 0, 100) : 0;
   // (until a time of day / until the next song's set time: said in words; a set time to come is named)
   const nextAt = () => { const e = waitNextE(t); return e ? ` — ${esc(atLabel(e.at.ms))}, “${esc(e.name)}”` : ' — no song has a set time yet: the next plays at once'; };
-  const words = on ? '' : t.waitNext ? `Wait <b>until the next song’s set time</b>${nextAt()}${waitWhen(t)}` : t.waitUntil ? `Wait <b>${esc(waitWords(t))}</b>, then the next song${waitWhen(t)}` : `Wait <b>${fmtTime(secs)}</b>, then the next song${waitWhen(t)}`;
+  const mus = on ? gapSong() : t.waitMus ? `, “${esc(t.waitMus)}” plays` : '';
+  const words = on ? '' : t.waitNext ? `Wait <b>until the next song’s set time</b>${nextAt()}${mus}${waitWhen(t)}` : t.waitUntil ? `Wait <b>${esc(waitWords(t))}</b>${mus}, then the next song${waitWhen(t)}` : `Wait <b>${fmtTime(secs)}</b>${mus}, then the next song${waitWhen(t)}`;
   const onWhat = on && w.kind === 'next' ? ' (until its set time)' : on && w.kind === 'until' && w.until ? ` (at ${esc(clockFmt(w.until))})` : '';
-  return `<div class="qwait${on ? ' on' : ''}" title="${on ? 'Silence after the song — the next song starts when the time is up' : `After “${esc(t.name)}”: ${esc(waitSilence(t))}, then the next song (right-click the song › Wait after this song… to change it)`}">
-    <span class="qw-ic">${icon('hourglass')}</span>
-    <span class="qw-t">${on ? `Waiting — ${w.next ? `“${esc(w.next)}”` : 'the next song'} plays in <b class="qw-left">${fmtTime(left)}</b>${onWhat}` : words}</span>
+  return `<div class="qwait${on ? ' on' : ''}${mus ? ' mus' : ''}"${i >= 0 ? ` data-gap="${t.id}"` : ''} title="${on ? mus ? 'Music after the song — the next song starts when the time is up' : 'Silence after the song — the next song starts when the time is up' : `After “${esc(t.name)}”: ${esc(waitSilence(t))}, then the next song (right-click the song › Wait after this song… to change it)`}">
+    <span class="qw-ic">${icon(mus ? 'note' : 'hourglass')}</span>
+    <span class="qw-t">${on ? `${mus || 'Waiting'} — ${w.next ? `“${esc(w.next)}”` : 'the next song'} plays in <b class="qw-left">${fmtTime(left)}</b>${onWhat}` : words}</span>
     <span class="qw-bar"><i style="width:${pct.toFixed(1)}%"></i></span>
-    ${on ? '<button class="qw-btn" data-wact="now" title="End the wait: play the next song now">Play now</button>' : i >= 0 ? `<button class="qw-btn" data-wact="edit" data-i="${i}" title="Change the wait">Change</button>` : ''}
+    ${i >= 0 ? musBtn : ''}${on ? '<button class="qw-btn" data-wact="now" title="End the wait: play the next song now">Play now</button>' : i >= 0 ? `<button class="qw-btn" data-wact="edit" data-i="${i}" title="Change the wait">Change</button>` : ''}
   </div>`;
 }
-// the strip above an entry with a set time (t.at) that songs were put behind (t.hold): nothing plays before it — how long the
-// silence is and when; while it is silent: the time left, the bar and "Play now"
+// ---- music in the silences (the Pi: gap-fill.js) ----
+// ST.gapMus: the song that fills the silence now { name, folder, held, wait, busy } · t.holdMus / t.waitMus: the folder whose
+// music will play before / after it · t.gapFill / t.waitFill: what was chosen ('' silent, '*' the default folder, a folder)
+const musBtn = '<button class="qw-btn" data-wact="mus" title="Music in this silence — from the default folder or another one">Music…</button>';
+const gapSig = (st) => (st && st.gapMus ? `${st.gapMus.who}|${st.gapMus.name}|${st.gapMus.folder}|${st.gapMus.held ? 1 : 0}` : '');      // (a change of it draws the rows again)
+function gapSong() {
+  const g = ST.gapMus; if (!g) return '';
+  return g.name ? `“${esc(g.name)}” from “${esc(g.folder)}”${g.held ? ' (paused)' : ''}` : `Music from “${esc(g.folder)}”`;
+}
+async function gapSet(p) { const r = await q('gapFill', p); if (r && r.ok) tlSoon(); return r; }
+// the default folder, chosen first when there is none (a setting: the operator lock asks for the PIN)
+async function gapDefault() {
+  if (ST.fill && ST.fill.folder) return true;
+  return !!(await fillChoose(false));
+}
+function gapAllItem() {
+  const gaps = !!(ST.fill && ST.fill.gaps), l = [];
+  for (const t of Q) { if (t.at && !t.ffg && !t.pass) l.push(t.gapFill !== undefined ? !!t.gapFill : gaps); if (hasWait(t)) l.push(!!t.waitFill); }
+  if (l.length && l.every(Boolean)) return { label: 'Leave every silence in the queue silent', icon: 'undo', reset: true, action: () => gapSet({ all: true, with: '' }) };
+  return { label: 'Fill every silence in the queue', icon: 'folderOpen', disabled: !l.length, action: async () => { if (await gapDefault()) gapSet({ all: true, with: '*' }); } };
+}
+// kind: 'wall' the silence before t's set time · 'wait' the wait after it
+function gapMenu(e, t, kind) {
+  const f = ST.fill || {}, c = kind === 'wait' ? t.waitFill || '' : t.gapFill !== undefined ? t.gapFill : f.gaps ? '*' : '', def = c === '*', own = c && !def;
+  const base = (p) => String(p).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p, one = { id: t.id, kind };
+  showMenu(e, [
+    { label: kind === 'wait' ? `The wait after “${t.name}”` : `The silence before “${t.name}”`, icon: 'hourglass', disabled: true },
+    '-',
+    { label: f.folder ? `Fill with music from “${f.name || base(f.folder)}”` : 'Fill with music from the default folder…', icon: def ? 'check' : 'folderOpen', hl: def, action: async () => { if (await gapDefault()) gapSet({ ...one, with: '*' }); } },
+    { label: own ? `Music from “${base(c)}” — another folder…` : 'Fill from another folder…', icon: own ? 'check' : 'folder', hl: !!own, action: async () => {
+      const p = await pickFolder({ title: 'Music for this silence', ok: 'Play from this folder', note: 'Songs of this folder and its subfolders play until the silence is over. They do not go into the queue.', start: own ? c : f.folder || '' });
+      if (p) gapSet({ ...one, with: typeof p === 'string' ? p : p.path || '' });
+    } },
+    kind === 'wall' && t.hold && { label: 'Fill with the songs below it', icon: 'list', action: () => q('atFill', { id: t.id }) },
+    c && { label: 'Leave it silent', icon: 'undo', reset: true, action: () => gapSet({ ...one, with: '' }) },
+    '-',
+    gapAllItem(),
+    kind === 'wait' && { label: 'Change the wait…', icon: 'hourglass', action: () => openTiming([t], 'wait') },
+    { label: 'Settings…', icon: 'gear', action: () => openSettings('Playback') },
+  ]);
+}
+// a silence row → the entry it belongs to, and which of its silences it is
+const gapOfRow = (el) => { const s = el && el.closest('.qwait[data-gap]'), t = s && Q.find(x => x.id === +s.dataset.gap); return t ? { t, kind: s.classList.contains('hold') ? 'wall' : 'wait' } : null; };
+qList.addEventListener('contextmenu', (e) => { const g = gapOfRow(e.target); if (g) { e.stopPropagation(); gapMenu(e, g.t, g.kind); } });
+
+// the strip above an entry with a set time (t.at) that the queue waits for: how long the silence — or the music in it — is and
+// when; while it is on: the time left, the bar and "Play now"
 function holdStripHtml(t) {
   const w = ST.wait;
   if (w && w.kind === 'hold' && w.nextId === t.id && w.until > srvNow() - 600) {
     const left = Math.max(0, Math.ceil((w.until - srvNow()) / 1000)), pct = w.secs ? clamp(100 - left / w.secs * 100, 0, 100) : 0;
-    return `<div class="qwait hold on" title="Silence until “${esc(t.name)}” plays at its set time">
-    <span class="qw-ic">${icon('hourglass')}</span>
-    <span class="qw-t">Silence — “${esc(t.name)}” plays in <b class="qw-left">${fmtTime(left)}</b> (at ${esc(clockFmt(w.until, true))})</span>
+    const mus = gapSong();
+    return `<div class="qwait hold on${mus ? ' mus' : ''}" data-gap="${t.id}" title="${mus ? 'Music' : 'Silence'} until “${esc(t.name)}” plays at its set time">
+    <span class="qw-ic">${icon(mus ? 'note' : 'hourglass')}</span>
+    <span class="qw-t">${mus || 'Silence'} — “${esc(t.name)}” plays in <b class="qw-left">${fmtTime(left)}</b> (at ${esc(clockFmt(w.until, true))})</span>
     <span class="qw-bar"><i style="width:${pct.toFixed(1)}%"></i></span>
-    <button class="qw-btn" data-wact="now" title="End the silence: play it now (its set time is cancelled)">Play now</button>
+    ${musBtn}<button class="qw-btn" data-wact="now" title="End the silence: play it now (its set time is cancelled)">Play now</button>
   </div>`;
   }
   if (!t.at || !t.at.ms || !(t.holdSecs > 0)) return '';
-  return `<div class="qwait hold" title="The songs below “${esc(t.name)}” were put after it, so nothing plays until its set time">
-    <span class="qw-ic">${icon('hourglass')}</span>
-    <span class="qw-t">Silence <b>${fmtTime(t.holdSecs)}</b> · <b>${esc(clockFmt(t.holdFrom, true))}</b> – <b>${esc(clockFmt(t.holdTo, true))}</b>, then “${esc(t.name)}”</span>
-    <button class="qw-btn" data-wact="fill" data-id="${t.id}" title="No silence: the songs below it play until its time, then it cuts in">Fill with songs</button>
+  // (nothing plays now: how long it will be depends on when Play is pressed)
+  const what = t.holdMus ? `“${esc(t.holdMus)}” plays` : 'Silence', when = t.holdIdle ? `<b>until ${esc(clockFmt(t.holdTo, true))}</b>` : `<b>${fmtTime(t.holdSecs)}</b> · <b>${esc(clockFmt(t.holdFrom, true))}</b> – <b>${esc(clockFmt(t.holdTo, true))}</b>`;
+  return `<div class="qwait hold${t.holdMus ? ' mus' : ''}" data-gap="${t.id}" title="${t.hold ? `The songs below “${esc(t.name)}” play after it, so ${t.holdMus ? 'music from this folder plays' : 'nothing plays'} until its set time` : `${t.holdMus ? 'Music from this folder plays' : 'Nothing plays'} until the set time of “${esc(t.name)}”`} (right-click: what plays here)">
+    <span class="qw-ic">${icon(t.holdMus ? 'note' : 'hourglass')}</span>
+    <span class="qw-t">${what} ${when}, then “${esc(t.name)}”</span>
+    ${musBtn}${t.hold ? `<button class="qw-btn" data-wact="fill" data-id="${t.id}" title="No silence: the songs below it play until its time, then it cuts in">Fill with songs</button>` : ''}
   </div>`;
 }
 qList.addEventListener('click', (e) => {
@@ -1898,6 +1952,7 @@ qList.addEventListener('click', (e) => {
   e.stopPropagation();
   if (b.dataset.wact === 'now') q('waitNow', {}, true);
   else if (b.dataset.wact === 'fill') q('atFill', { id: +b.dataset.id });
+  else if (b.dataset.wact === 'mus') { const g = gapOfRow(b); if (g) gapMenu(e, g.t, g.kind); }
   else if (Q[+b.dataset.i]) openTiming([Q[+b.dataset.i]], 'wait');
 }, true);
 // the countdowns in the queue (the wait, the time until a wait starts, a folder's "left")
@@ -2215,6 +2270,8 @@ function updateGap() {
   const note = $('#gapNote'), g = +ST.gap || 0, w = ST.wait;
   if (w && w.until > srvNow()) {       // a wait after a song (set on the song): the strip in the queue has the same count
     note.hidden = false;
+    const gm = ST.gapMus, inS = () => fmtTime(Math.max(0, Math.ceil((w.until - srvNow()) / 1000)));
+    if (gm) { note.textContent = `Music from “${gm.folder}” until ${clockFmt(w.until)} — ${w.next ? `“${w.next}”` : 'the next song'} plays in ${inS()} — Next plays another song of the folder`; return; }
     if (w.kind === 'hold') { note.textContent = `Silence until ${clockFmt(w.until)} — “${w.next}” plays in ${fmtTime(Math.max(0, Math.ceil((w.until - srvNow()) / 1000)))} — press Play to start it now`; return; }
     const who = (Q.find(x => x.id === w.forId) || {}).name;
     note.textContent = `Waiting${who ? ` after “${who}”` : ''} — ${w.next ? `“${w.next}”` : 'the next song'} plays in ${fmtTime(Math.max(0, Math.ceil((w.until - srvNow()) / 1000)))}`;
@@ -2453,7 +2510,7 @@ function onState(s) {
     lastCurrentId = ST.currentId;
     statePart(renderQueueRows);
     requestAnimationFrame(scrollCurrentIntoView);
-  } else if (ST.playing !== lastPlaying || prev.shuffle !== ST.shuffle) statePart(renderQueueRows);
+  } else if (ST.playing !== lastPlaying || prev.shuffle !== ST.shuffle || gapSig(prev) !== gapSig(ST)) statePart(renderQueueRows);
   lastPlaying = ST.playing;
   statePart(showModes);
   statePart(showVolume);
@@ -2917,7 +2974,7 @@ const SET_FIND_WORDS = [
   ['#timeMode', 'counter elapsed remaining clock'], ['#fadeLen', 'fade out seconds'], ['#longCutOn', 'limit shorten cut minutes'],
   ['#trimSilenceSet', 'trim gap quiet blank'], ['#resumeLong', 'position continue bookmark resume'], ['#resumeOnBoot', 'autoplay auto play resume start startup start-up power cut restart boot'],
   ['#stopEachSet', 'pause manual one by one cue'], ['#clearEndChk', 'empty'], ['#removePlayedChk', 'delete played'],
-  ['#transitionSel', 'crossfade cross-fade gap silence pause mix'], ['#levelingSet', 'normalize normalise volume level loud quiet compressor'], ['#fillOn', 'default folder fallback filler silence empty queue ends unattended'], ['#nowOn', 'obs vmix now playing title txt stream text file browser source'],
+  ['#transitionSel', 'crossfade cross-fade gap silence pause mix'], ['#levelingSet', 'normalize normalise volume level loud quiet compressor'], ['#fillOn', 'default folder fallback filler silence empty queue ends unattended'], ['#fillGaps', 'silence music gap fill set time soft background filler'], ['#fillSoft', 'fade in out silence music soft'], ['#nowOn', 'obs vmix now playing title txt stream text file browser source'],
   ['#annOnSet', 'talk over talkover duck ducking microphone mic speak'],
   ['#ytQualitySet', 'bitrate kbps mp3'], ['#ytNasMode', 'network copy second folder'], ['#ytUpdateBtn', 'yt-dlp downloader'],
   ['#setSchedOn', 'timer automatic'], ['#schedWarnSet', 'clash conflict'], ['#setSchedFolder', 'offline copies nas usb pendrive'],
@@ -6535,7 +6592,7 @@ function tlRowsHtml() {
     const cut = x.text ? `<div class="tl-cutnote">${svg('clock')} ${esc(x.text)}</div>` : '';
     const playable = x.id && !x.cont && ['song', 'folder', 'at', 'schedSong'].includes(x.kind);
     return `<div class="tl-row k-${esc(x.kind)}${x.current ? ' cur' : ''}${x.cont ? ' cont' : ''}${x.skipped ? ' skipped' : ''}"${playable ? ` data-id="${x.id}" title="Double-click to play it now"` : ''}>
-      <span class="tl-time">${esc(clockFmt(x.at))}</span><span class="tl-ic">${svg(tlIcons[x.kind] || 'dot')}</span>
+      <span class="tl-time">${esc(clockFmt(x.at))}</span><span class="tl-ic">${svg(x.mus ? 'note' : tlIcons[x.kind] || 'dot')}</span>
       <div class="tl-t"><div>${esc(x.name)}${x.late ? ' <span class="sub">(late)</span>' : ''}</div>${x.sub ? `<div class="sub">${esc(x.sub)}</div>` : ''}${cut}</div>
       <span class="tl-len">${len}</span></div>`;
   }).join('') || '<div class="empty">Nothing in the queue, and no schedule in the next hours.</div>';
@@ -6546,7 +6603,7 @@ function tlRowsHtml() {
 function tlClockHtml() {
   const now = `<b>${esc(tlClockS(srvNow()))}</b><span class="sub">now</span>`;
   const w = ST && ST.wait && ST.wait.until > srvNow() ? ST.wait : null;       // (silence between two songs: the next one starts at its end)
-  if (w) return [now, `Waiting · <b>${esc(w.next || 'the next song')}</b> plays at ${esc(tlClockS(w.until))}${w.kind === 'next' ? ', its set time' : ''} (in ${fmtTime(Math.ceil((w.until - srvNow()) / 1000))})`];
+  if (w) return [now, `${ST.gapMus ? `Music from “${esc(ST.gapMus.folder)}”` : 'Waiting'} · <b>${esc(w.next || 'the next song')}</b> plays at ${esc(tlClockS(w.until))}${w.kind === 'next' ? ', its set time' : ''} (in ${fmtTime(Math.ceil((w.until - srvNow()) / 1000))})`];
   const p = TL && TL.playing;
   if (!p) return [now, TL && TL.ended ? 'The queue has played to its end' : 'Nothing playing'];
   const left = p.live ? 0 : Math.max(0, (p.left || 0) - (p.paused ? 0 : (performance.now() - tlAt) / 1000));
@@ -6574,10 +6631,10 @@ function renderTlBar() {
   const from = TL.now, span = 3600000, to = from + span;
   const pct = (ms) => (Math.min(Math.max(ms, from), to) - from) / span * 100;
   let alt = 0;
-  const blocks = (TL.rows || []).filter(x => x.end > from && x.at < to && x.end > x.at && x.kind !== 'skip' && x.kind !== 'wait').map(x => {
+  const blocks = (TL.rows || []).filter(x => x.end > from && x.at < to && x.end > x.at && x.kind !== 'skip' && (x.kind !== 'wait' || x.mus)).map(x => {
     const kid = x.id && Q.find(y => y.id === x.id);
     const cls = x.kind === 'at' ? 'b-timed' : x.kind === 'sched' || x.kind === 'schedSong' ? 'b-sched' : x.kind === 'side' ? 'b-side'
-      : x.kind === 'folder' || x.kind === 'fill' || (kid && kid.ffg) || /^from “/.test(x.sub || '') ? 'b-folder' : `b-song${(alt++ % 2) + 1}`;
+      : x.kind === 'folder' || x.kind === 'fill' || x.mus || (kid && kid.ffg) || /^from “/.test(x.sub || '') ? 'b-folder' : `b-song${(alt++ % 2) + 1}`;
     const tip = `${clockFmt(x.at)}–${clockFmt(x.end)}  ${x.name}${x.sub ? ' — ' + x.sub : ''}${x.est ? ' (about)' : ''}`;
     return `<i class="${cls}${x.current ? ' b-cur' : ''}" style="left:${pct(x.at).toFixed(2)}%;width:${Math.max(0.3, pct(x.end) - pct(x.at)).toFixed(2)}%" title="${esc(tip)}"></i>`;
   }).join('');
@@ -6626,18 +6683,18 @@ $('#pTimeline').addEventListener('change', (e) => {
 });
 // B: the start times in the queue come with the queue; the Pi works them out from its clock, so they are read again now and then
 async function refreshQueueTimes() {
-  if (!(isShown('tlQueue') || Q.some(t => t.hold)) || !Q.length || Q.length > 1500) return;
+  if (!(isShown('tlQueue') || Q.some(t => t.hold || t.holdSecs > 0)) || !Q.length || Q.length > 1500) return;
   const r = await q('queue', {}, true); if (!r || !r.ok) return;
   const items = r.items || [];
-  const struct = (t) => JSON.stringify([t.id, t.cut, t.waitAfter, t.waitUntil, t.waitNext, t.stopAfter, t.at, t.hold, t.cutEff, t.kind, t.finfo, t.ffg, t.ffEntry, t.skipped, t.pf && [t.pf.for, t.pf.until, t.pf.on]]);
+  const struct = (t) => JSON.stringify([t.id, t.cut, t.waitAfter, t.waitUntil, t.waitNext, t.stopAfter, t.at, t.hold, t.pass, t.gapFill, t.waitFill, t.cutEff, t.kind, t.finfo, t.ffg, t.ffEntry, t.skipped, t.pf && [t.pf.for, t.pf.until, t.pf.on]]);
   if (items.length !== Q.length || items.some((x, k) => struct(x) !== struct(Q[k]))) { loadQueue(); return; }
   let redraw = false;
   items.forEach((x, k) => {
     const t = Q[k], f = (ms) => (ms ? clockFmt(ms) : '');
     const sec = (ms) => (ms ? clockFmt(ms, true) : '');
-    if (sec(t.holdFrom) !== sec(x.holdFrom) || sec(t.holdTo) !== sec(x.holdTo) || t.holdSecs !== x.holdSecs) redraw = true;
+    if (sec(t.holdFrom) !== sec(x.holdFrom) || sec(t.holdTo) !== sec(x.holdTo) || t.holdSecs !== x.holdSecs || t.holdMus !== x.holdMus || t.holdIdle !== x.holdIdle || t.waitMus !== x.waitMus) redraw = true;
     if (f(t.waitFrom) !== f(x.waitFrom) || f(t.waitTo) !== f(x.waitTo) || JSON.stringify(t.cutBy || null) !== JSON.stringify(x.cutBy || null)) redraw = true;
-    Object.assign(t, { start: x.start, end: x.end, waitFrom: x.waitFrom, waitTo: x.waitTo, holdFrom: x.holdFrom, holdTo: x.holdTo, holdSecs: x.holdSecs, cutBy: x.cutBy, pf: x.pf });
+    Object.assign(t, { start: x.start, end: x.end, waitFrom: x.waitFrom, waitTo: x.waitTo, holdFrom: x.holdFrom, holdTo: x.holdTo, holdSecs: x.holdSecs, holdMus: x.holdMus, holdIdle: x.holdIdle, waitMus: x.waitMus, cutBy: x.cutBy, pf: x.pf });
   });
   qLoaded.at = performance.now();
   if (redraw) { renderQueueRows(); return; }
@@ -6753,7 +6810,7 @@ function timingOnState(prev) {
   showLongCut();
   const wsig = ST.wait ? `${ST.wait.forId}|${ST.wait.until}` : '';
   if (wsig !== qWaitSig) { qWaitSig = wsig; renderQueueRows(); }       // (a wait starts or ends: its strip)
-  const trig = [wsig, ST.playing, ST.currentId, ST.queueEnded, ST.qv, ST.schv, ST.loop, ST.shuffle, ST.stopEach, ST.sleep].join('|');
+  const trig = [wsig, ST.playing, ST.currentId, ST.queueEnded, ST.qv, ST.schv, ST.loop, ST.shuffle, ST.stopEach, ST.sleep, gapSig(ST), ST.fill && ST.fill.gaps].join('|');
   if (trig !== tlTrig) { tlTrig = trig; tlSoon(); if (!/^\|?$/.test(tlTrig) && prev.currentId !== undefined) qTimesSoon(); }
 }
 
@@ -7410,14 +7467,18 @@ $('#recChooseSet').onclick = async () => {
 };
 
 // ---------------- Settings › Playback: when the queue ends, play on from a default folder (off at first) ----------------
-// The setting is in the player's state — ST.fill: { on, folder, name, order, playing, waiting } — and fillFolder changes
-// it (a setting: the operator lock asks for the PIN). Turning it on starts nothing: it works from the next end of the queue.
+// The setting is in the player's state — ST.fill: { on, folder, name, order, gaps, soft, playing, waiting } — and fillFolder
+// changes it (a setting: the operator lock asks for the PIN). Turning it on starts nothing: it works from the next end of the
+// queue. gaps: its music fills every silence before a set time too (on with it, until this is chosen) · soft: how long that
+// music takes to start and to end
 function fillShow() {
   if ($('#settingsModal').hidden) return;
   const f = ST.fill, box = $('#fillOn');
   box.disabled = !f; box.title = f ? '' : 'This Pi can’t do this yet — update the Pi.';
-  if (!f) { box.checked = false; $('#fillBox').hidden = true; return; }
-  box.checked = !!f.on; $('#fillBox').hidden = !f.on;
+  $('#fillGaps').disabled = !f || f.gaps === undefined;
+  if (!f) { box.checked = $('#fillGaps').checked = false; $('#fillBox').hidden = true; return; }
+  box.checked = !!f.on; $('#fillGaps').checked = !!f.gaps; $('#fillBox').hidden = !f.on && !f.gaps;
+  if (document.activeElement !== $('#fillSoft')) setSelect($('#fillSoft'), String(f.soft || 5));
   if (document.activeElement !== $('#fillOrder')) setSelect($('#fillOrder'), f.order === 'name' ? 'name' : 'random');
   $('#fillFolder').textContent = f.folder || 'No folder chosen yet';
   $('#fillWait').hidden = !f.waiting;
@@ -7425,7 +7486,7 @@ function fillShow() {
 }
 async function fillSend(p) {
   const r = await q('fillFolder', p);             // (the Pi's words are the toast: When the queue ends, “Name” plays on … · Default folder: off)
-  if (r && r.ok) { ST.fill = { ...(ST.fill || {}), on: !!r.on, folder: r.folder || '', name: r.name || '', order: r.order || 'random' }; tlSoon(); }      // (shown at once; the state follows)
+  if (r && r.ok) { ST.fill = { ...(ST.fill || {}), on: !!r.on, folder: r.folder || '', name: r.name || '', order: r.order || 'random', gaps: !!r.gaps, soft: r.soft || 5 }; tlSoon(); }      // (shown at once; the state follows)
   fillShow();                                      // (refused, or the PIN not given: back to what the Pi has)
   return r && r.ok ? r : null;
 }
@@ -7439,6 +7500,11 @@ $('#fillOn').addEventListener('change', async (e) => {
   // (no folder yet: it is chosen first — the chooser closed without one: the tick goes back)
   if (ST.fill && ST.fill.folder) fillSend({ on: true }); else if (!(await fillChoose(true))) fillShow();
 });
+$('#fillGaps').addEventListener('change', async (e) => {
+  if (!e.target.checked) { fillSend({ gaps: false }); return; }
+  if ((ST.fill && ST.fill.folder) || (await fillChoose(false))) fillSend({ gaps: true }); else fillShow();
+});
+$('#fillSoft').addEventListener('change', (e) => fillSend({ soft: +e.target.value || 5 }));
 $('#fillChoose').onclick = () => fillChoose(false);
 $('#fillOrder').addEventListener('change', (e) => fillSend({ order: e.target.value === 'name' ? 'name' : 'random' }));
 

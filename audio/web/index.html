@@ -370,9 +370,13 @@
         <div id="fillBox" class="now-box" hidden>
           <div class="pl-folder"><i data-icon="folder"></i><div class="t"><div>Default folder</div><div class="sub" id="fillFolder"></div></div><button id="fillChoose" title="A folder on the Pi, a pendrive or a NAS">Choose…</button></div>
           <label class="set-row">Its songs play <select id="fillOrder"><option value="random">At random</option><option value="name">By name (1, 2, 3…)</option></select></label>
+          <label class="set-row">In a silence, its music starts and ends softly, in <select id="fillSoft"><option value="2">2 seconds</option><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="8">8 seconds</option><option value="10">10 seconds</option><option value="15">15 seconds</option></select></label>
           <div class="set-note flush warn" id="fillWait" hidden></div>
         </div>
         <div class="set-note">When the last song of the queue is over, songs of this folder (and its subfolders) play one after another. No song plays twice until all of them have played. Add a song to the queue at any time: it plays after the song that is on. Stop, “Stop the music at a time”, the sleep timer and “Stop after each song” still stop the music. With Loop all the queue never ends, so this folder is not needed.</div>
+        <!-- music in the silences (gap-fill.js): on with the default folder, until this is chosen -->
+        <label class="set-row check"><input type="checkbox" id="fillGaps"> Play its music in the silence before a song with a set time too</label>
+        <div class="set-note">When the songs above a song with a set time are over, songs of the default folder play until its time, then fade out. They do not go into the queue. Next plays another song of the folder; <b>Play now</b> starts the song with the set time. For one silence only — or a different folder, or the wait after a song — right-click its green row in the queue. A silence under 15 seconds stays silent.</div>
 
         <h4>Folders in the queue</h4>
         <div class="set-note fo-intro">A folder can be one entry in the queue (or in a playlist): when its turn comes, some of its songs play, then the queue goes on. Add one by dragging a library folder into the queue, with right-click on a library folder › “Add to queue as a folder”, or the queue’s ⋯ menu › “Add a folder”. These options are for every folder without options of its own — right-click a folder in the queue › “Folder options…” to give it its own.</div>
@@ -641,13 +645,27 @@
             <summary>Play a song or folder at a specific time; the clock</summary>
             <p><b>Play at a specific time…</b> (right-click a song or a folder in the queue): choose the time (or “in 5 / 10 / 15 / 30 min”, “in 1 hour”). A time that has passed today means tomorrow.</p>
             <ul>
-              <li>Until then the queue <b>passes it over</b>; it moves to its place in time order, right after what is playing at that time. Its time shows in yellow.</li>
+              <li>It <b>keeps its place</b> in the queue: the songs above it play first, the songs below it play after it. Its time shows in yellow.</li>
               <li>At its time the playing song fades out and it plays — also when nothing is playing then. Then the queue goes on after it. A schedule playing at that time goes first.</li>
-              <li><b>Want silence before it instead?</b> Drag the songs <b>below</b> it. They stay there: the queue plays up to it, then it is silent until its time, then it plays, and the songs below follow. A green row above it shows the silence and how long it is; <b>Fill with songs</b> in that row ends this. During the silence, <b>Play now</b>, Play or Next starts it at once. With Shuffle on there is no such silence.</li>
-              <li><b>×</b> on its tag cancels it (it plays in its turn again). Starting it yourself cancels the time too.</li>
+              <li>When the songs above it are over before its time, it is <b>silent</b> until then. A green row above it shows the silence and how long it is. During the silence, <b>Play now</b>, Play or Next starts it at once. With Shuffle on there is no such silence.</li>
+              <li><b>Want music instead of silence?</b> Press <b>Music…</b> in the green row (or right-click it): songs of the default folder, or of another folder, play until its time and fade out — see “Music in the silences”.</li>
+              <li><b>Want the songs below it to play until then?</b> Press <b>Fill with songs</b> in the green row: the queue passes it over, and at its time it cuts in. Right-click it › <b>Keep its place</b> goes back. A set time from before version 1.6 stays this way.</li>
+              <li><b>×</b> on its tag cancels it: it plays in its turn again. Above the playing song its turn has passed — drag it down, or choose <b>Play next</b>, if it is to play. Starting it yourself cancels the time too.</li>
             </ul>
             <p><b>The clock</b> at the top is the Pi’s time, with seconds (Settings › Show / hide › Top bar). Right-click it: <b>24-hour</b>, <b>12-hour (AM/PM)</b> — that applies to every time shown — <b>Check again</b>, or <b>Hide the clock</b>. The ⟳ button asks the Pi to check its clock with internet time and reads it again. The schedules and set times follow the Pi’s clock.</p>
             <p>The small box beside the Fade button is the <b>fade-out length</b> (1 – 30 s); the default from Settings is in yellow.</p>
+          </details>
+          <details class="help-topic" id="help-gap-music">
+            <summary>Music in the silences (before a set time, or in a wait)</summary>
+            <p>Where the queue is silent, songs of a folder can play until the silence is over. They start softly, and fade out so that the next song starts at its time. They do not go into the queue.</p>
+            <ul>
+              <li><b>One silence</b> — press <b>Music…</b> in its green row in the queue, or right-click the row: <i>Fill with music from the default folder</i>, <i>Fill from another folder…</i>, <i>Fill with the songs below it</i> or <i>Leave it silent</i>. The same for the row of a wait after a song.</li>
+              <li><b>Every silence in the queue now</b> — in the same menu: <i>Fill every silence in the queue</i>.</li>
+              <li><b>Always</b> — Settings › Playback › <b>Play its music in the silence before a song with a set time too</b>. It is on together with the default folder until you choose. A wait after a song is only filled when you choose it.</li>
+              <li><b>While it plays</b> — Next plays another song of the folder, Pause pauses it, <b>Play now</b> in the green row starts the next song of the queue. Stop, the Fade button, the sleep timer and “Stop the music at a time” end it; the song with the set time still plays at its time.</li>
+              <li><b>At the end of the queue</b> — when only a song with a set time is still to come, the music plays until then.</li>
+              <li>A silence under 15 seconds stays silent, and there is no music with “Stop after each song”. When the folder can’t be read (a NAS or pendrive that is away), it stays silent, and the Pi tries again every 20 seconds.</li>
+            </ul>
           </details>
           <details class="help-topic" id="help-queue-folder">
             <summary>A folder in the queue (some of its songs each turn)</summary>

@@ -171,15 +171,24 @@ Long songs rule; `0`: clear); `wait`: seconds of silence after it (1 … 36000; 
 A wait and a stop exclude each other (the one given last wins; both in one request: the stop). A song that plays only a part fades out at the end of it — over the fade-out choice (`fadeNow`; at most ¼ of the part, at least 0.5 s) — then the
 next song plays (Loop one: the part plays again). Seeking past the end of the part
 plays the song on, that time. `setAt {ids, time}` → `{ ok, msg }` — the entries play at `time` (`HH:MM`, today or tomorrow; `''` cancels): the song playing fades
-out, they play right after it, and the queue goes on after them (they stand in the queue where they will play, in time order). A time that passes while the
-Pi is off is dropped. `playAt {ids, time}` is the same request (`playAt {id}` still plays that entry now — which cancels its set time).
+out, they play right after it, and the queue goes on after them. They keep their place in the queue (see below). A time that passes while the
+Pi is off is dropped — with `resumeOnBoot` on they play when the Pi starts. `playAt {ids, time}` is the same request (`playAt {id}` still plays that entry now — which cancels its set time).
 `waitNow` → `{ ok }` — "Play now" while the wait after a song runs (the same as Play during it; `{ ok:false }` when nothing waits).
 
-**Silence before an entry with a set time:** entries put behind it by hand (`queueMove`, `moveAt`, `queueMany {act:'top'|'bottom'}`; or `add` / `queueFolder` / `folderAdd` with `at` and
-`onRow: true` — dropped on a row, not on the empty place below the queue) stay behind it. The queue plays up to it, then nothing plays until its time — no default folder either; a
-schedule does, and then it is silent again. `atFill {id}` → `{ ok, msg }` goes back to the usual way: the entries play until its time and it cuts in (`{ ok:false }` when there is no silence
-before it). It ends by itself when nothing stands behind the entry any more, when its time is cancelled, or when a queue tool sorts the queue. Shuffle: not used.
-`waitNow`, Play and Next in the silence play the entry at once and cancel its set time.
+**Silence before an entry with a set time (since 1.6.0):** the entries below it play after it. The queue plays up to it, then nothing plays until its time (a schedule does, and then it is
+silent again) — or music that fills the silence, see below. `atFill {id}` → `{ ok, msg }`: the entries below it play until its time, then it cuts in (the queue passes it over, and it
+stands where its time falls); `atFill {id, on: false}`: it keeps its place again. Set times saved by a version before 1.6.0 are passed over. Entries moved below it by hand (`queueMove`,
+`moveAt`, `queueMany {act:'top'|'bottom'}`; or `add` / `queueFolder` / `folderAdd` with `at` and `onRow: true` — dropped on a row) end that too. Shuffle: not used.
+Queue items have `hold: true` (entries below it wait for it) or `pass: true`, and `holdSecs`, `holdFrom`, `holdTo` (the silence before it; `holdIdle: true`: nothing plays now, it lasts until
+its time once Play is pressed). `waitNow` and Play in the silence play the entry at once and cancel its set time; so does Next while no music fills it.
+
+**Music in the silences (since 1.6.0):** songs of a folder fill the silence before a set time, or the wait after a song. They are never in the queue.
+`gapFill {id, kind: 'wall'|'wait', with}` → `{ ok, msg }` — `wall`: the silence before the entry's set time, `wait`: the wait after it; `with`: `''` silent, `'*'` the default folder, or a
+folder. `gapFill {all: true, with}`: every silence there is in the queue. (`{ ok:false, noFolder:true }`: there is no default folder yet.) `fillFolder {gaps?, soft?}` (PIN) — `gaps`: every silence before
+a set time by itself (until it is chosen: as `on`), `soft`: 1 … 30 seconds to start and to end. A silence under 15 seconds stays silent.
+`status.gapMus: { name, path, folder, held, until, who, wait, busy? } | null` — the song that plays in the silence; `title`, `folder`, `path`, `position`, `duration` and `playing` are
+its values then, `currentId` / `index` stay the waiting entry's. Next, Prev, `toggle`, `seek` and `jump` act on it; `waitNow` starts the waiting entry. Queue items have `gapFill` / `waitFill`
+(what was chosen) and `holdMus` / `waitMus` (the folder that will play); Timeline rows of kind `wait` have `mus`.
 
 **Folders in the queue:** `queueFolder {path, at?, as: 'folder'|'songs'}` (also as `folderAdd {path, as}`; `folderAdd {path}` alone still adds the folder to the
 library) — `as:'folder'` puts the folder in the queue as ONE entry (`kind:'folder'`, its line is `bkfolder:{"p":path,"o":{…}}`, the same on every player); when
@@ -240,8 +249,8 @@ Ported from the BK Audio Player (desktop). Every new feature is off until it is 
 it; a time more than 12 hours ahead counts as passed: no wait); `waitNext: true`: silence until the next entry with a set time (`setAt`) — that entry then plays, and
 the queue goes on (none within 12 hours: no wait). One kind at a time (setting one clears the others; `wait: 0` clears every kind); a wait and a stop exclude each other.
 Queue items add `waitUntil` / `waitNext`; `queue` and `status` add `hasAt` (an entry has a set time within 12 hours); `status.wait` adds `kind: 'secs'|'until'|'next'|'hold'` and
-`hm` (`hold`: the silence before an entry with a set time — `forId` 0, `nextId` that entry; kept as `ah` in `queueTiming`, not in playlists). "Play now" (`waitNow`) during a `waitNext` wait plays the set-time song at once and cancels its set time. Kept as `wu` / `wn` in `queueTiming` and as
-`#BKTIMING:…,wu=0730` / `,wn=1` in `.m3u8` files (the desktop's format). Several entries set for the same moment all play, one after the other.
+`hm` (`hold`: the silence before an entry with a set time — `forId` 0, `nextId` that entry; an entry that is not passed over is kept with `ah` in `queueTiming`, its music as `gf`; not in playlists). "Play now" (`waitNow`) during a `waitNext` wait plays the set-time song at once and cancels its set time. Kept as `wu` / `wn` in `queueTiming` and as
+`#BKTIMING:…,wu=0730` / `,wn=1` in `.m3u8` files (the desktop's format); the music in a wait as `wf` — `,wf=1` the default folder, else a line `#BKWAITFILL:<folder>` after it. Several entries set for the same moment all play, one after the other.
 
 **Fade out before a schedule's time:** a schedule's `fadeBefore` (1 … 300 s; 0 / absent: the usual short fade at the time). The scheduler calls it that early; the
 song playing fades out so it is silent at the time, and the schedule's songs start at the time itself (nothing playing: they just start at the time; the song ends
@@ -337,8 +346,8 @@ so many minutes. Only on the player's own card and not for an "Ends at" time; it
 **Queue, "End at a specific time…":** `setEndAt {id, time:'HH:MM', preview?}` → `{ ok, secs, start, end, startHms, endHm, tomorrow, note, msg? }`; `preview: true` saves nothing;
 `time: ''` cancels. One song only (no folder, live stream or scheduled song). Queue items have `endAt: { hm, ms, hms }` (`hms`: when it starts).
 
-**Default folder when the queue ends (off at first):** `fillFolder {on?, folder?, order?: 'random'|'name'}` (PIN) → `{ ok, on, folder, name, order, msg }`.
-`status.fill: { on, folder, name, order, playing, waiting }`; its song in the queue has `fill: true`. A folder that can't be reached is tried again every 20 seconds
+**Default folder when the queue ends (off at first):** `fillFolder {on?, folder?, order?: 'random'|'name', gaps?, soft?}` (PIN) → `{ ok, on, folder, name, order, gaps, soft, msg }`.
+`status.fill: { on, folder, name, order, gaps, soft, playing, waiting }`; its song in the queue has `fill: true`. A folder that can't be reached is tried again every 20 seconds
 (`waiting`); Stop, "Stop at…" and the sleep timer end that too.
 
 **The Recorder:** `recSettings` (PIN) also takes `split` (a new file every 15, 30, 60, 120 or 240 minutes by the clock; 0: one file) and `silence` (warn when no sound came in for

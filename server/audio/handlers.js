@@ -18,7 +18,7 @@ function makeHandlers(ctx) {
   const said = (fallback) => { if (!P.lastToast && fallback) P.toast(fallback); return P.said(fallback); };
   // (a live stream from a YouTube live channel: kept as the channel's live page — the broadcast's own link stops
   // working when it ends)
-  // (a song's own timing — play only part, wait after, stop after, a folder's time — goes along: a playlist keeps it)
+  // (a song's own timing — play only part, wait after and the music in it, stop after, a folder's time — goes along: a playlist keeps it)
   const plItems = (list) => list.map(t => {
     const base = t.yt && t.live && t.ch ? { path: t.ch, name: P.channelName(t.ch) }
       : t.yt || (t.live && t.ext === 'LIVE') || t.kind === 'folder' ? { path: t.path, name: t.name } : null;
@@ -28,7 +28,7 @@ function makeHandlers(ctx) {
   // the queue as a playlist: scheduled songs and the default folder's song only visit the queue, and a folder's songs
   // come from the folder entry
   const plQueue = () => P.S.queue.filter(t => !t.sched && !t.ff && !t.fill);
-  const entries = (ids) => (Array.isArray(ids) ? ids : []).map(id => P.S.queue[P.entryIndex(id)]).filter(Boolean);
+  const entries = (ids) => [...new Set((Array.isArray(ids) ? ids : []).map(id => P.S.queue[P.entryIndex(id)]).filter(Boolean))];      // (each once: moved twice, an entry would stand in the queue twice)
   // folders a page may look into, save into or upload into
   const allowed = (p) => {
     if (typeof p !== 'string' || !path.isAbsolute(p)) return false;
@@ -189,8 +189,26 @@ function makeHandlers(ctx) {
     },
     // "Play now" in a wait (the same as the Play button during it)
     waitNow: () => (P.waitNow() ? { ok: true } : { ok: false, error: 'Nothing is waiting' }),
-    // “Fill with songs”: no silence before an entry with a set time (songs were put behind it) — they play until its time again
-    atFill: ({ id } = {}) => { const i = P.entryIndex(id); return i < 0 ? gone() : P.atFill(P.S.queue[i]); },
+    // “Fill with the songs below it”: no silence before an entry with a set time — they play until its time, then it cuts in
+    // (on: false — it keeps its place again: they play after it)
+    atFill: ({ id, on } = {}) => { const i = P.entryIndex(id); return i < 0 ? gone() : P.atFill(P.S.queue[i], on === undefined || on === null || !!on); },
+    // music in a silence (gap-fill.js): of the entry id — kind 'wall': the silence before its set time, 'wait': the wait after
+    // it — or every silence of the queue (all). with: '' silent | '*' the default folder | a folder the player may read
+    gapFill: ({ id, kind, all, with: c } = {}) => {
+      c = c === undefined || c === null ? '' : String(c);
+      if (c && c !== '*' && !allowed(c)) return { ok: false, error: 'Choose a folder on the Pi, a pendrive or a NAS' };
+      fresh();
+      let r;
+      if (all) r = P.gapMus.setAll(c);
+      else {
+        const t = P.S.queue[P.entryIndex(id)]; if (!t) return gone();
+        const wait = kind === 'wait';
+        if (wait ? !P.hasWait(t) : !t.playAt || t.ff) return { ok: false, error: wait ? 'There is no wait after it' : 'It has no set time' };
+        r = P.gapMus.set([[t, wait ? 'wait' : 'wall']], c);
+      }
+      if (r.ok) P.toast(r.msg);
+      return r;
+    },
     // a folder (inside the library or another place the pages may use) as ONE folder entry in the queue (as: 'folder', its songs
     // are picked each time it plays) or all its songs at once (as: 'songs')
     queueFolder: async ({ path: p, at, as, onRow } = {}) => {
@@ -795,11 +813,12 @@ function makeHandlers(ctx) {
       }
       return { ok: true, defaults: FQ.defaults() };
     },
-    // Settings › When the queue ends, play on from a default folder (player.js: setFill) — on / folder / order; what is
-    // left out stays as it is. The folder must be one the player may read
-    fillFolder: ({ on, folder, order } = {}) => {
+    // Settings › When the queue ends, play on from a default folder (player.js: setFill) — on / folder / order, and its music
+    // in the silences: gaps (every silence before a set time by itself) / soft (seconds to start and to end); what is left
+    // out stays as it is. The folder must be one the player may read
+    fillFolder: ({ on, folder, order, gaps, soft } = {}) => {
       if (folder && !allowed(folder)) return { ok: false, error: 'Choose a folder on the Pi, a pendrive or a NAS' };
-      const r = P.setFill({ on, folder, order });
+      const r = P.setFill({ on, folder, order, gaps, soft });
       if (r.ok) P.toast(r.msg);
       return r;
     },
