@@ -22,7 +22,7 @@ Without internet access to GitHub, copy the two release files (`install.sh` and 
 the Pi (`scp`) and run:
 
 ```bash
-sudo bash install.sh --from ./bk-pi-player-1.6.0.tar.gz
+sudo bash install.sh --from ./bk-pi-player-1.7.0.tar.gz
 ```
 
 Options: `--port 8081` (any free port except Bitfocus Companion's 8000), `--uninstall` (your videos, pictures, NAS files and
@@ -52,6 +52,7 @@ Running the installer again updates the player and keeps everything (settings, q
 5. **Settings › What this Pi does:** choose Audio Player, Audio Player + Display, Video player, Video player + Display
    (the default) or Audio Player + Video player (both players; the TV shows only the video player's queue — play the music
    on a USB sound card so a video's sound is not muted while a song plays). The audio player is at `/audio/`; its music folder is `/srv/pi-audio`.
+   To be something else at set times (say the video player from 16:30 until 21:30), add them under *Timed changes* there.
 6. Add something to the queue and press Play.
 
 Give the Pi a fixed address in your router ("DHCP reservation"), or use Settings › Network, so the links and QR codes

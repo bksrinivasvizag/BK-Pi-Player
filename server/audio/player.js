@@ -289,7 +289,7 @@ class Player extends EventEmitter {
     // (in a wait between songs the music is on its way: after a restart it goes on — the wait first, see keepGap)
     const waitOn = this.gapUntil > Date.now();
     const savedPlaying = this.phone ? this.phone.wasPlaying          // (a phone plays through the Pi: what it interrupted)
-      : curT && curT.sched ? !!(run && run.wasPlaying && !this.schedHeld(run)) : this.playing || (this.loading && this.wantPlay) || this.reconnecting || waitOn;
+      : curT && curT.sched ? !!(run && run.wasPlaying && !this.schedHeld(run)) : this.playing || (this.loading && this.wantPlay) || this.reconnecting || waitOn || !!this.leaving;
     this.cfg.set({
       folders: this.library.saved(),
       queue: keep.map(t => t.path), queueTiming: this.timingSave(keep), current: savedCur, position: savedPos, wasPlaying: savedPlaying,
@@ -1211,6 +1211,24 @@ class Player extends EventEmitter {
         this.changed();
       }
     }, 50);
+  }
+  // a timed change switches the audio player off (../profile-times.js): the music fades out first — and it counts as playing,
+  // so it goes on from its place when the audio player is back (see saveNow). Paused or stopped by hand meanwhile: not
+  async fadeAway(seconds = Math.min(this.fadeNow(), 5)) {
+    if (!this.playing || this.phone) return;
+    if (this.fading) this.cancelFade();
+    const S = this.S, t = S.queue[S.current];
+    await new Promise((r) => {
+      const end = setTimeout(r, seconds * 1000 + 1500);
+      this.fadeOut(seconds, (over) => {
+        clearTimeout(end);
+        // (the song ended just now: the next one is what goes on)
+        const j = over === true && !(t && (t.sched || t.stopAfter)) && !S.stopEach ? this.nextIndex(true) : -1;
+        if (j >= 0) this.standBy(S.queue[j]);
+        this.leaving = over !== true || j >= 0;
+        r();
+      });
+    });
   }
   // ---- between songs: a smooth fade (lower the last seconds, raise the first) or seconds of silence ----
   transitionTick() {

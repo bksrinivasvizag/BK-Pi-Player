@@ -290,6 +290,7 @@ class Tv extends EventEmitter {
   // Settings › TV screen › When the Pi is switched on: a default mode (not the last one) — set before anything shows
   bootModeApply() {
     const o = this.opts(), m = o.bootMode;
+    if (this.timedShow && this.timedShow()) return;                 // (a timed change of what the Pi does is on, and says what the TV shows)
     if (m === 'last' || !MODES.includes(m) || !this.modeOk(m) || o.mode === m) return;
     this.cfg.set({ tv: { ...this.cfg.get('tv', {}), mode: m }, tvHold: null });
     this.log(`tv: the Pi was just switched on — the default mode: ${m}`);
@@ -1029,6 +1030,11 @@ class Tv extends EventEmitter {
     // a TV Scheduler time with that link: its title too
     const sch = this.schedItems();
     if (title && sch.some(i => i.link === link && i.title !== title)) this.cfg.set({ tvSchedules: sch.map(i => (i.link === link ? { ...i, title } : i)) });
+    // (…and a timed change of what this Pi does)
+    const pt = this.cfg.get('profileTimes', []);
+    if (title && Array.isArray(pt) && pt.some(i => i.link === link && i.title !== title)) this.cfg.set({ profileTimes: pt.map(i => (i.link === link ? { ...i, title } : i)) });
+    const pd = this.cfg.get('profileDefault', null);
+    if (title && pd && pd.link === link && pd.title !== title) this.cfg.set({ profileDefault: { ...pd, title } });
   }
 
   // ---------- the screen ----------
@@ -1503,6 +1509,15 @@ class Tv extends EventEmitter {
     else if (o.startQr !== was.startQr) msg = { key: 'QR codes on the TV: with the remote key (scan and control)', nokey: 'QR codes on the TV: without the remote key (the phone asks for it)', off: 'No QR codes on the TV' }[o.startQr];
     else if (o.startOn !== was.startOn) msg = o.startOn ? `The start screen shows for ${secsText(o.startSecs)} when the Pi is switched on` : 'No start screen when the Pi is switched on';
     return { ok: true, msg };
+  }
+  // a timed change of what this Pi does begins or ends (profile-times.js): what the TV shows from now on — on / off, the
+  // tab, its YouTube link. The TV Scheduler's own times go before it, as before a tab chosen by hand. Shown with the next apply()
+  timedSet(x) {
+    const was = this.cfg.get('tv', {}), o = { ...was, ...x };
+    if (o.mode !== was.mode || o.ytLink !== was.ytLink) this.cfg.set({ tvHold: null });
+    this.cfg.set({ tv: o });
+    this.ytFail = null; this.shownSig = null; this.retryAt = 0; this.fails = 0;
+    this.emit('saved');
   }
   // "Show it on the TV now" (Settings › Start screen)
   async showStart() {

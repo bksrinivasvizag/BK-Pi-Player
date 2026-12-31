@@ -1,0 +1,45 @@
+/* Settings › What this Pi does › Timed changes (web/profile-times.js) — used by the video player's page and the audio player's page.
+   Only the colours that both pages have (--border, --text, --muted, --accent, --input, --chip). */
+.pt-box { display: grid; gap: 10px; margin: 14px 0 6px; padding-top: 12px; border-top: 1px solid var(--border); font-size: calc(14px * var(--fs, 1)); line-height: 1.4; }
+.pt-box small { color: var(--muted); font-size: .86em; }
+.pt-head { display: grid; gap: 2px; }
+.pt-head span, .pt-note { color: var(--muted); font-size: .88em; }
+.pt-now, .pt-after { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.pt-now > span, .pt-after > span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.pt-now { padding: 8px 12px; border: 1px solid var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.pt-now.aside { border-color: var(--border); background: transparent; }
+.pt-list { display: grid; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.pt-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--border); }
+.pt-row:last-child { border-bottom: 0; }
+.pt-row.on { box-shadow: inset 3px 0 0 var(--accent); }
+.pt-row.off .pt-t { opacity: .55; }
+.pt-row input[type=checkbox] { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.pt-t { flex: 1 1 200px; display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.pt-act { flex: none; display: flex; gap: 6px; }
+.pt-box .pt-warn { color: #e0a800; font-size: .88em; }
+.dlg-body .pt-box.pt-box button { min-height: 36px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--chip); color: var(--text); font: inherit; font-size: .93em; cursor: pointer; }
+.dlg-body .pt-box.pt-box button:hover { border-color: var(--accent); }
+.dlg-body .pt-box.pt-box button:focus-visible, .pt-box input:focus-visible, .pt-box select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dlg-body .pt-box.pt-box button:disabled { opacity: .6; cursor: default; }
+.dlg-body .pt-box.pt-box button.pt-main { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 28%, var(--chip)); font-weight: 600; }
+.pt-ed { display: grid; gap: 10px; }
+.pt-f { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }
+.pt-times label { display: inline-flex; align-items: center; gap: 8px; }
+.pt-box select, .pt-box input[type=time], .pt-box input[type=date], .pt-box input[type=url] { box-sizing: border-box; min-height: 38px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--input); color: var(--text); font: inherit; color-scheme: dark; }
+.theme-serene :is(.pt-box select, .pt-box input) { color-scheme: light; }
+.pt-box select { flex: 1 1 220px; min-width: 0; }
+.pt-box input[type=url] { flex: 1 1 260px; min-width: 0; }
+.pt-links, .pt-seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.pt-links { max-height: 150px; overflow-y: auto; }
+.dlg-body .pt-box.pt-box .pt-links button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlg-body .pt-box.pt-box .pt-links button.on, .dlg-body .pt-box.pt-box .pt-seg button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.pt-err { color: #ff6b6b; }
+.pt-err:empty { display: none; }
+.pt-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.pt-ed .pt-btns { justify-content: flex-end; }
+@media (max-width: 560px) {
+  .pt-row { flex-wrap: wrap; }
+  .pt-t { flex-basis: calc(100% - 34px); }
+  .pt-act { margin-left: 30px; }
+  .dlg-body .pt-box.pt-box button, .pt-box select, .pt-box input[type=time], .pt-box input[type=date], .pt-box input[type=url] { min-height: 44px; }
+}

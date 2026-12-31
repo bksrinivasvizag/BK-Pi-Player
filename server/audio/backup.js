@@ -33,10 +33,11 @@ const KEEP_ON_RESTORE = ['nas', 'backup', 'backupLast', 'backupImageLast', 'back
 // …and of the other settings (the video player's side of config.json): the phone hotspot (it is set on the Pi itself, by
 // the helper), what the last automatic update did here, and the YouTube downloads still waiting on this Pi (their files
 // are here)
-const KEEP_MAIN = ['hotspot', 'updateAutoLast', 'ytJobs', 'ytPending', 'ytNasTodo'];
-// "What this Pi does" (the profile, its display modes) and its PIN: while it is locked with a PIN on this Pi, a restore
+// — and the timed change that is on now on this Pi (its times themselves come from the backup)
+const KEEP_MAIN = ['hotspot', 'updateAutoLast', 'ytJobs', 'ytPending', 'ytNasTodo', 'profileTimeNow', 'profileTimeSkip', 'profileSettled'];
+// "What this Pi does" (the profile, its display modes, its timed changes) and its PIN: while it is locked with a PIN on this Pi, a restore
 // leaves it as it is — a backup must not be a way around that PIN
-const MODE_KEYS = ['profile', 'displayModes', 'modeLock'];
+const MODE_KEYS = ['profile', 'displayModes', 'modeLock', 'profileTimes', 'profileDefault'];
 // other small settings files of the data folder that go into the backup (paths inside it; only these names are ever
 // written by a restore): the logo at the top of a printed log
 const SETTINGS_FILES = ['audio/print-logo'];

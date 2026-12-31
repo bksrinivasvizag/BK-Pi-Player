@@ -78,6 +78,12 @@ player inside this app (it ran on a Pi as the separate BK Audio Player, but the 
     With the music on a USB card and the video's sound on the TV (HDMI): both are heard. With both on the same card: the video is muted while a song plays and its sound comes back about 2 s after the song stops.
     Both Schedulers run (a scheduled song and a scheduled video at the same time). Companion: the audio player's buttons work through `/audio/api/…`.
 - [ ] Switching from Audio Player + Display to Video player while a song plays: the song stops, the sound card is let go, the TV keeps its sound.
+- [ ] Timed changes (1.7.0), a time of ten minutes with Video player + Display and a YouTube link, the default Audio Player + Display with Videos (loop):
+  - [ ] Music plays before it: it fades out, the YouTube link is on the TV (sound too); at the end the videos are back and the music goes on from its place.
+  - [ ] Switch the Pi off, and on again in the middle of a time: it comes on as the video player, straight to YouTube (after the start screen).
+  - [ ] Switch it off in a time, and on after its end: Audio Player + Display with Videos (loop).
+  - [ ] The same without the network cable / Wi-Fi: it comes on as it was when it went off, and changes when the internet is back.
+  - [ ] Tap another card in the middle of a time: it stays until the time's end, then the default.
 - [ ] Settings of both players survive a restart and a reboot (queue, favourites, schedules, the video queue, the TV settings).
 - [ ] Scheduler (songs at set times; a scheduled YouTube live), sleep timer, fades, pre-listen.
 - [ ] Bluetooth (BlueALSA + the pairing agent from the installer): pair a speaker, play through it; a phone plays through the Pi

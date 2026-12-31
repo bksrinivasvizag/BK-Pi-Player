@@ -875,6 +875,7 @@ function renderProfile() {
       p.choices.map(c => `<button type="button" class="prof-chip${c.on ? ' on' : ''}" aria-pressed="${c.on}" data-pmode="${esc(c.id)}" data-pfor="${esc(p.id)}">${c.on ? '✓ ' : ''}${esc(c.label)}</button>`).join('') + '</div>' : '') +
     '</div>').join('');
   box.classList.toggle('locked', !!PROF.locked);
+  if (window.BkTimes) BkTimes.render(PROF);            // Timed changes (profile-times.js, the same on the audio player's page)
   // the lock of this section: a PIN (4 to 8 digits) is asked for every change of what this Pi does
   const lb = $('#profLockBox');
   if (lb) lb.innerHTML = PROF.locked
@@ -883,6 +884,14 @@ function renderProfile() {
     : `<span class="prof-lock-t">🔓 Not locked — anyone with the page can change what this Pi does</span>
        <span class="prof-lock-btns"><button type="button" data-plock="on">Lock with a PIN…</button></span>`;
 }
+window.addEventListener('DOMContentLoaded', () => {
+  if (window.BkTimes) BkTimes.mount($('#profTimes'), {
+    post: (name, body) => q(name, body, true), say: (t, bad) => toast(t, bad), reload: () => loadProfile(),
+    pin: (title, message, ok) => askBox({ title, message, ok, pin: true }),
+    confirm: (title, detail, ok) => confirmBox({ message: title, detail, ok, danger: ok === 'Delete' }),
+    changed: (r) => { PROF = r; renderProfile(); return profileFollow(); },
+  });
+});
 // a new PIN, typed twice → the PIN, or null
 async function newPin(title) {
   const a = await askBox({ title, message: '4 to 8 digits. Keep it safe — forgotten, it is removed on the Pi with: bk-player unlock', ok: 'Next', pin: true });

@@ -64,7 +64,7 @@ test('the lock set on the audio page locks the video player\'s Settings and Sche
 
   // Settings, the Scheduler, "What this Pi does", restart: locked, with the words the page shows
   for (const [name, body] of [['playerName', { name: 'Other' }], ['scheduleSave', {}], ['schedulerOn', { on: false }], ['remoteKey', { newKey: 'abcdef12' }],
-    ['profileSet', { profile: 'video' }], ['profileModes', {}], ['modeLockSet', { newPin: '1111' }], ['saveLocalPaths', {}], ['restartPlayer', {}], ['updateInstall', {}]]) {
+    ['profileSet', { profile: 'video' }], ['profileModes', {}], ['profileTimeSave', {}], ['profileTimeDelete', {}], ['profileTimeEnable', {}], ['profileTimeBack', {}], ['profileTimeDefault', {}], ['modeLockSet', { newPin: '1111' }], ['saveLocalPaths', {}], ['restartPlayer', {}], ['updateInstall', {}]]) {
     const r = await env.q(name, body);
     assert.equal(r.status, 403, name);
     assert.deepEqual(r.json, { ok: false, locked: true, error: 'Locked — enter the PIN' }, name);

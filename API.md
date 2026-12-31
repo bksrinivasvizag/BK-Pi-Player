@@ -43,6 +43,19 @@ is switched off changes to the first one still on). Each profile in `profiles` (
 `choices:[{id,label,on}]` (empty for `audio` and `video`). None saved: all of them. Unticking `youtube` takes the TV's YouTube-link
 mode away; the video player keeps its YouTube window (`features.youtube`). Kept in the setting `displayModes`.
 
+**Timed changes** (`server/profile-times.js`): from a time until a time the Pi is another profile. `profile` is what runs **now**; every
+answer about the profile also has `usual` (chosen by hand), `def` (the default after a time, or `null`), `timeNow` (`{ id, label, show, from,
+until, aside }` or `null`), `times` (each with `span`, `when`, `next`, `on`, `over`, `missed`: the scheduled songs / videos that will not play in
+it), `shows` (what the TV can show, for each profile) and `clockWait` (the Pi's clock is not right yet: the times wait).
+- `profileTimeSave {id?, from, until, profile, show, link?, title?, repeat, date?, days?, enabled?}` — `from` / `until` = "HH:MM" (an `until`
+  at or before `from` is the next day); `show` = `""` (as it was) | `play` (the video queue plays) | `queue` | `youtube` (with `link`) |
+  `pictures` | `videos` | `slideshow`, as the profile has them; `repeat` = `daily` | `days` (`days`: 0 Sunday … 6) | `date` (`date`:
+  "YYYY-MM-DD") | `today`. An overlap with another time is refused.
+- `profileTimeEnable {id, enabled}` · `profileTimeDelete {id}` · `profileTimeBack` (a time set aside by hand is on again).
+- `profileTimeDefault {profile, show, link?}` — what the Pi goes back to after every time (`profile: ""`: what was chosen by hand).
+- `profileSet` while a time is on sets that time aside until its end (`aside`: that time) — unless it names the time's own profile.
+All of them answer as `profile` does, plus `msg`; they are saved and applied at once, and need `pin` while this section is locked.
+
 **The PIN lock of this section:** `modeLockSet {pin, old?}` (4 to 8 digits; `old` when it is already locked) · `modeLockOff {pin}`.
 While locked, `profileSet` needs `pin` too, else `{ ok:false, error, needPin:true }`; 5 wrong PINs in a row: no tries for a minute.
 `profile` answers `locked`. Only a salted hash is kept. A forgotten PIN: `bk-player unlock` on the Pi (it also removes the audio player's operator lock).
@@ -293,7 +306,8 @@ Every answer to a request sent with a token has the header `x-bk-unlock-left`: t
 
 **The same lock on the video player's API (`/api/…`):** while the audio player is part of what this Pi does and the lock is on, the video
 player's requests that change Settings or the Scheduler are locked too — the names above that it has, and `ytAudioFolder`, `tvNasSet`,
-`saveLocalPaths`, `profileSet`, `profileModes`, `modeLockSet`, `modeLockOff`, and `POST /api/tvupload`. They answer HTTP 403
+`saveLocalPaths`, `profileSet`, `profileModes`, `modeLockSet`, `modeLockOff`, `profileTimeSave`, `profileTimeEnable`,
+`profileTimeDelete`, `profileTimeBack`, `profileTimeDefault`, and `POST /api/tvupload`. They answer HTTP 403
 `{ ok:false, locked:true, error }` without a valid token in `x-bk-unlock` (a wrong remote key is a 403 without `locked`). Playing, the queue
 and the library stay free. `/api/q/lockState` · `lockUnlock {pin}` · `lockNow` · `lockKeep` answer as on the audio page and give the same token
 (one unlock opens both pages); the lock is switched on and off, and its PIN changed, on the audio page only (`lockSet` is not on this API).

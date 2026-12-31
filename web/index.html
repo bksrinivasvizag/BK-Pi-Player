@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/storage-tabs.css">
 <link rel="stylesheet" href="/hotspot.css">
+<link rel="stylesheet" href="/profile-times.css">
 </head>
 <body>
 <!-- BK (Pi) Player on a Raspberry Pi: the videos and pictures play on the TV on the Pi's HDMI port;
@@ -331,6 +332,7 @@
         <h4>What this Pi does</h4>
         <div class="set-note flush">Choose which parts of BK (Pi) Player run on this Pi. Only what is on shows on the Home screen and in Settings.</div>
         <div id="profileBox" class="prof-cards" role="radiogroup" aria-label="What this Pi does"><div class="sub">Reading…</div></div>
+        <div id="profTimes"></div>
         <div id="profLockBox" class="set-row prof-lock"></div>
         <!-- the operator lock belongs to the audio player: it is set on its page, and said here (only while this Pi has the audio player) -->
         <div class="set-note flush" id="opLockNote" hidden>The <b>operator lock</b> — a PIN for changes in Settings and the Scheduler, on this page too — is <b id="opLockNow">off</b>. It is turned on and off, and its PIN is changed, on the audio player’s page: Settings › Operator lock.</div>
@@ -722,6 +724,7 @@
 <script src="/set-order.js"></script>
 <script src="/settings.js"></script>
 <script src="/hotspot.js"></script>
+<script src="/profile-times.js"></script>
 <script src="/display.js"></script>
 <script src="/sched.js"></script>
 <script src="/modes.js"></script>

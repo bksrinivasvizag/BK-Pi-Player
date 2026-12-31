@@ -24,13 +24,14 @@ const { isInside } = require('./util');
 const Profiles = require('./profiles');
 const { AudioMount } = require('./audio-mount');
 const { Scheduler } = require('./audio/scheduler');
+const { ProfileTimes } = require('./profile-times');
 
 const ROOT = path.join(__dirname, '..');
 const VERSION = require('../package.json').version;
 const { FIRST_KEY: DEFAULT_KEY } = require('./first-key');
 const { LOCKED_MSG } = require('./audio/lock');
 // Settings of this API that the audio page does not have: locked with the operator lock too (audio/lock.js has the rest)
-const MAIN_LOCKED = new Set(['ytAudioFolder', 'tvNasSet', 'saveLocalPaths', 'profileSet', 'profileModes', 'modeLockSet', 'modeLockOff']);
+const MAIN_LOCKED = new Set(['ytAudioFolder', 'tvNasSet', 'saveLocalPaths', 'profileSet', 'profileModes', 'modeLockSet', 'modeLockOff', 'profileTimeSave', 'profileTimeDelete', 'profileTimeEnable', 'profileTimeBack', 'profileTimeDefault']);
 
 // opts: dataDir, videoDir, audioDir (the audio library), port, host, engine ('mpv' | 'mock'), log, tvScreen / tvMusic / tvNow … (tests);
 // opts.audio: the audio side's own test hooks (engine factory, timers, hwVolume, probe, youtube, bt, btLinux, schedNow, backupNow …)
@@ -176,11 +177,33 @@ async function createApp(opts = {}) {
     }).catch((e) => log(`profile: ${e.stack || e}`));
     return applying;
   }
+  // Settings › What this Pi does › Timed changes (profile-times.js): "profile" is what runs now; what was chosen by hand is
+  // in the settings (cfg profile), and a time that is on now goes before it
+  let queueT = null;
+  const times = new ProfileTimes({ cfg, tv, log, now: opts.tvNow, bootWaitMs: opts.profileBootMs, current: () => profile,
+    off: () => profile === Profiles.INTERNAL, toast: (m) => { player.toast(m); if (audio && audio.running) audio.player.toast(m); },
+    clock12: () => (audio && audio.running ? !!audio.player.S.clock12 : !!cfg.get('audio.clock12')),
+    // (tvTo: what the TV shows from now on — set before the parts change, so it does not show something else for a moment)
+    apply: async (p, tvTo) => { profile = p; if (tvTo) tv.timedSet(tvTo); await applyProfile(); },
+    fade: async () => { if (audio && audio.running && audio.player) await audio.player.fadeAway(); },
+    // the video player's queue starts once the TV is ready for it (after the start screen); a video that plays by then stays
+    play: (still) => {
+      let n = 0; clearInterval(queueT);
+      const go = () => {
+        if (++n > 900 || !videoOn || !still() || player.playing) return clearInterval(queueT);
+        if (!started || tv.starting() || !player.active()) return;
+        clearInterval(queueT);
+        if (!player.S.queue.length) { log('timed changes: the video queue is empty — nothing to play'); return; }
+        player.setPaused(false).catch((e) => log(`timed changes: ${e.message}`));
+      };
+      queueT = setInterval(go, opts.resumeTick || 1000); queueT.unref?.();
+    } });
+  tv.timedShow = () => times.showNow();
   async function setProfile(p) {
     if (!Profiles.valid(p)) return { ok: false, error: 'Choose one of: ' + Profiles.PROFILES.join(', ') };
-    profile = p; cfg.set({ profile: p }); cfg.saveNow();
-    await applyProfile();
-    return { ok: true, ...pinfo() };
+    if (profile === Profiles.INTERNAL) { profile = p; cfg.set({ profile: p }); cfg.saveNow(); await applyProfile(); return { ok: true, ...pinfo() }; }
+    const r = await times.choose(p);
+    return { ok: true, ...pinfo(), ...(r.aside ? { aside: r.aside } : {}) };
   }
   // the display modes a "+ Display" profile uses (at least one); the profile in use follows at once (a TV mode that is
   // switched off here gives way to the first one still on, as with a profile change)
@@ -203,7 +226,7 @@ async function createApp(opts = {}) {
     ]),
     audioYtFolder: () => cfg.get('audio.ytFolder') || path.join(audioDir, 'YouTube'),   // Settings › YouTube › Audio player (also while the audio player is off)
     getKey, setKey,
-    profile: () => profile, profileInfo: pinfo, setProfile, setDisplayModes, profileList: () => Profiles.all(picks()),
+    profile: () => profile, profileInfo: pinfo, setProfile, setDisplayModes, profileList: () => Profiles.all(picks()), times,
     lock: opLock,
   };
   // the operator lock on this API too: the requests the audio page locks (the same names: the Scheduler, NAS, TV screen,
@@ -243,9 +266,12 @@ async function createApp(opts = {}) {
 
   return {
     ctx, player, library, youtube, storage, system, cfg, handlers, runCommand, server, port, dataDir, videoDir, audioDir, tv, sound, thumbs, audio, tvNas,
-    get profile() { return profile; }, setProfile, applyProfile,
+    get profile() { return profile; }, setProfile, applyProfile, times,
     async start() {
-      await applyProfile();                                  // the audio player / video player / HDMI screen the profile asks for
+      // the audio player / video player / HDMI screen the profile asks for — or the timed change that is on now: also when
+      // the Pi is switched on in the middle of it
+      if (profile === Profiles.INTERNAL) await applyProfile();
+      else { await times.boot(); await times.sync({ boot: true }); }
       started = true;
       // the library: the folders chosen before; the Pi's own video folder is always in it
       const saved = cfg.get('library', null);
@@ -253,6 +279,7 @@ async function createApp(opts = {}) {
       library.load(list).catch(() => {});
       sound.start();
       if (opts.tvRun !== false) tv.start();                  // the TV: the queue, or the start screen at power-on
+      times.start();
       if (opts.storagePoll !== false) storage.start();
       if (opts.tvNasBoot !== false) tvNas.boot().catch(() => {});      // new TV files from the NAS (it waits for the NAS)
       youtube.autoUpdate();
@@ -267,6 +294,7 @@ async function createApp(opts = {}) {
       return p;
     },
     async stop() {
+      times.stop(); clearInterval(queueT); await times.busy.catch(() => {});
       clearInterval(nasRescan); clearInterval(this.ytTimer); clearTimeout(youtube.moveTimer); clearTimeout(audioRetry); tvNas.stop(); system.autoStop();
       scheduler.stop(); player.save(); cfg.saveNow(); player.close(); sound.stop(); await applying.catch(() => {}); await audio.stop().catch(() => {});
       storage.stop(); library.close();

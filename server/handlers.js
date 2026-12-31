@@ -476,7 +476,7 @@ function makeHandlers(ctx) {
     if (++pinTries.n >= 5) { pinTries.n = 0; pinTries.until = Date.now() + 60000; }
     return pin ? 'Wrong PIN' : 'This section is locked — type the PIN';
   };
-  const profileReply = () => ({ ok: true, ...ctx.profileInfo(), labels: Object.fromEntries(Profiles.PROFILES.map(p => [p, Profiles.LABELS[p]])), profiles: ctx.profileList ? ctx.profileList() : Profiles.all(), locked: !!lockOf() });
+  const profileReply = () => ({ ok: true, ...ctx.profileInfo(), labels: Object.fromEntries(Profiles.PROFILES.map(p => [p, Profiles.LABELS[p]])), profiles: ctx.profileList ? ctx.profileList() : Profiles.all(), locked: !!lockOf(), ...(ctx.times ? ctx.times.info() : {}) });
   H.profile = () => profileReply();
   H.modeLockSet = ({ pin, old } = {}) => {
     fresh();
@@ -510,9 +510,24 @@ function makeHandlers(ctx) {
     const pe = pinCheck(pin); if (pe) return { ok: false, error: pe, needPin: true, locked: true };
     const r = await ctx.setProfile(String(profile || ''));
     if (!r.ok) return r;
-    V.toast(`Profile: ${r.label} — ${r.summary}`);
+    V.toast(`Profile: ${r.label} — ${r.summary}${r.aside ? ` (the timed change is set aside until ${r.aside})` : ''}`);
     return { ...profileReply(), msg: V.lastToast };
   };
+  // Timed changes (profile-times.js): a change of what this Pi does, so the PIN of this section is asked for them too
+  const timed = (fn) => async (x = {}) => {
+    fresh();
+    const pe = pinCheck(x && x.pin); if (pe) return { ok: false, error: pe, needPin: true, locked: true };
+    if (!ctx.times) return { ok: false, error: 'Not available' };
+    const r = await fn(ctx.times, x || {});
+    if (!r.ok) return r;
+    V.toast(r.msg);
+    return { ...profileReply(), id: r.id, msg: r.msg };
+  };
+  H.profileTimeSave = timed((t, x) => t.save(x));
+  H.profileTimeDelete = timed((t, x) => t.remove(String(x.id || '')));
+  H.profileTimeEnable = timed((t, x) => t.enable(String(x.id || ''), !!x.enabled));
+  H.profileTimeBack = timed((t) => t.back());
+  H.profileTimeDefault = timed((t, x) => t.setDefault(x));
   // the display modes a "+ Display" profile uses (the chips under its card): tiles = the ticked ones (at least one)
   H.profileModes = async ({ profile, tiles, pin } = {}) => {
     fresh();

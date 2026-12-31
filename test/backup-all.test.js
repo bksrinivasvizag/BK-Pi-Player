@@ -146,15 +146,20 @@ test('“What this Pi does” locked with a PIN on this Pi: a restore leaves it 
   env.main.set({ displayModes: { 'video+display': ['pictures'] }, profile: 'audio+video' });
   const mine = 'audio+video';
   const other = { ...env.B.snapshot() };
-  other.main = { ...other.main, profile: 'video', displayModes: { 'video+display': ['slideshow'] }, modeLock: { salt: 'aa', hash: 'bb', at: 5 }, vschedOn: true };
+  other.main = { ...other.main, profile: 'video', displayModes: { 'video+display': ['slideshow'] }, modeLock: { salt: 'aa', hash: 'bb', at: 5 }, vschedOn: true,
+    profileTimes: [{ id: 'theirs', from: '16:30', until: '21:30', profile: 'video', show: '', repeat: 'daily', enabled: true }], profileDefault: { profile: 'audio', show: '' }, profileTimeNow: { id: 'theirs' } };
   // not locked here: all of it comes back
   let r = await env.B.restore(other);
   assert.deepEqual([r.main.profile, r.main.displayModes, r.main.modeLock, r.modeKept], ['video', { 'video+display': ['slideshow'] }, { salt: 'aa', hash: 'bb', at: 5 }, false]);
-  // locked here: the profile, its modes and the PIN stay; the rest is put back
+  // the timed changes and their default too — not which of them is on now (that is this Pi's own)
+  assert.deepEqual([r.main.profileTimes[0].id, r.main.profileDefault.profile, r.main.profileTimeNow], ['theirs', 'audio', undefined]);
+  env.main.set({ profileTimes: [], profileTimeNow: null });
+  // locked here: the profile, its modes, its timed changes and the PIN stay; the rest is put back
   assert.equal(env.M.handlers.modeLockSet({ pin: '2468' }).ok, true);
   const lock = env.main.get('modeLock');
   r = await env.B.restore(other);
   assert.deepEqual([r.main.profile, r.main.displayModes, r.main.modeLock, r.modeKept], [mine, { 'video+display': ['pictures'] }, lock, true]);
+  assert.deepEqual([r.main.profileTimes, r.main.profileDefault], [[], undefined]);
   assert.equal(r.main.vschedOn, true);
   const said = await env.H.backupImport({ data: other });
   assert.equal(said.modeKept, true);

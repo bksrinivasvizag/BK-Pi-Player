@@ -287,4 +287,5 @@ function profileChanged() {
   if (feat('audio')) pollAudio(true);
   if (feat('video')) { loadQueue(); loadLibrary(); }
   if (feat('video') || feat('display')) loadTv();
+  if (typeof loadProfile === 'function' && !$('#settingsModal').hidden) loadProfile();       // (changed by a timed change, or on another screen)
 }

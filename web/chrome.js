@@ -170,13 +170,24 @@
     sec.innerHTML = '<button type="button" class="set-sec-head" aria-expanded="false" title="Show / hide What this Pi does"><span>What this Pi does</span>' +
       '<i class="chev" aria-hidden="true">' + (chev ? chev.innerHTML : '') + '</i></button><div class="set-sec-body">' +
       '<div class="set-note">Choose which parts of BK (Pi) Player run on this Pi. The audio player and the video player never run together.</div>' +
-      '<div class="bkc-prof" role="radiogroup" aria-label="What this Pi does"><div class="sub">Reading…</div></div></div>';
+      '<div class="bkc-prof" role="radiogroup" aria-label="What this Pi does"><div class="sub">Reading…</div></div><div class="bkc-ptimes"></div></div>';
     body.insertBefore(sec, body.firstChild);
     profBox = sec.querySelector('.bkc-prof');
     profBox.addEventListener('click', function (e) {
       var k = e.target.closest('[data-plock]'); if (k) { lockAction(k.getAttribute('data-plock')); return; }
       var m = e.target.closest('[data-pmode]'); if (m) { toggleMode(m); return; }
       var c = e.target.closest('[data-profile]'); if (c) chooseProfile(c.getAttribute('data-profile'));
+    });
+    // Timed changes (profile-times.js, the same on the video player's page)
+    if (window.BkTimes) window.BkTimes.mount(sec.querySelector('.bkc-ptimes'), {
+      post: post, reload: loadProfile, pin: pinBox,
+      say: function (t, bad) { if (typeof window.toast === 'function') window.toast(t, bad); else if (bad) failed(t); },
+      confirm: function (title, text, ok) { return dialog(title, text, '', [['ok', ok, 1], ['cancel', 'Cancel']], 'cancel').then(function (a) { return a === 'ok'; }); },
+      changed: function (r) {
+        // (no audio player any more: this page is switched off — to the app)
+        if (!(r.features && r.features.audio)) { location.href = appUrl(r.direct === 'video' ? 'player' : 'home'); return; }
+        PROF = r; renderProfile(); poll();
+      }
     });
     sec.querySelector('.set-sec-head').addEventListener('click', loadProfile);      // (read again each time it opens)
     var gear = document.getElementById('settingsBtn'); if (gear) gear.addEventListener('click', loadProfile);
@@ -185,6 +196,7 @@
   function loadProfile() { post('profile').then(function (r) { if (r && r.ok) { PROF = r; renderProfile(); } }, function () {}); }
   function renderProfile() {
     if (!profBox || !PROF) return;
+    if (window.BkTimes) window.BkTimes.render(PROF);
     profBox.innerHTML = '';
     (PROF.profiles || []).forEach(function (p) {
       var on = p.id === PROF.profile;
