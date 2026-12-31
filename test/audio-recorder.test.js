@@ -193,10 +193,11 @@ test('a WAV recording: the volume, pause, markers, Stop and save', async () => {
   assert.deepEqual({ on: s.on, paused: s.paused, file: s.file, name: s.name, format: s.format, marks: s.marks, input: s.input, stopAt: s.stopAt },
     { on: true, paused: false, file: r.file, name: 'Murli class 2026-12-10 07-00-00', format: 'wav', marks: 2, input: 'USB PnP Sound Device', stopAt: null });
   assert.equal(s.startedAt, clock.t - 5000);
-  await settle();
-  assert.ok(fs.existsSync(path.join(dir, 'music', 'Recordings', 'Murli class 2026-12-10 07-00-00 markers.csv')));     // (noted at once)
-  const st2 = JSON.parse(fs.readFileSync(path.join(dir, 'data', 'recording.json'), 'utf8'));
-  assert.equal(st2.marks.length, 2);
+  // (noted at once, while it still records — written to the disk, which may take a moment on a busy machine: 3 s at most)
+  const list = path.join(dir, 'music', 'Recordings', 'Murli class 2026-12-10 07-00-00 markers.csv');
+  const marks = () => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'data', 'recording.json'), 'utf8')).marks.length; } catch { return -1; } };
+  for (let i = 0; i < 300 && !(fs.existsSync(list) && marks() === 2); i++) await new Promise(r => setTimeout(r, 10));
+  assert.ok(fs.existsSync(list)); assert.equal(marks(), 2); assert.ok(rec.recState(), 'it still records');
 
   const done = await h.recStop();
   assert.equal(done.ok, true);

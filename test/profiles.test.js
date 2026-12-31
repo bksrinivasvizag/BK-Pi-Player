@@ -376,7 +376,9 @@ test('What this Pi does locked with a PIN: a change needs it; change and remove 
   const on = await H.modeLockSet({ pin: '2468' });
   assert.equal(on.ok, true); assert.equal(on.locked, true);
   const kept = env.app.cfg.get('modeLock');
-  assert.ok(kept.hash && kept.salt); assert.ok(!JSON.stringify(kept).includes('2468'), 'the PIN itself is not kept');
+  // (only the salted hash and when: not "the text has no 2468 in it" — a random hash has those digits once in 700 runs)
+  assert.deepEqual(Object.keys(kept).sort(), ['at', 'hash', 'salt']); assert.match(kept.salt, /^[0-9a-f]+$/); assert.equal(typeof kept.at, 'number');
+  assert.equal(kept.hash, require('crypto').scryptSync('2468', kept.salt, 32).toString('hex'), 'the PIN itself is not kept');
   // a change without / with a wrong PIN: refused, the profile stays
   let r = await H.profileSet({ profile: 'video' });
   assert.deepEqual([r.ok, r.needPin], [false, true]); assert.match(r.error, /locked/);

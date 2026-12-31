@@ -40,7 +40,9 @@ test('off: nothing is locked; on: Settings and the Scheduler need the PIN, playi
   r = await q('lockSet', { newPin: '2468' });
   assert.equal(r.json.ok, true); assert.equal(r.json.on, true); assert.ok(r.json.token, 'the page that set it stays open');
   const saved = env.app.cfg.get('operatorLock');
-  assert.equal(saved.on, true); assert.ok(saved.salt && saved.hash); assert.equal(JSON.stringify(saved).includes('2468'), false, 'only a hash is kept');
+  assert.equal(saved.on, true); // only a salted hash is kept, nothing else (not "the text has no 2468 in it": a random hash has those digits once in 700 runs)
+  assert.deepEqual(Object.keys(saved).sort(), ['hash', 'on', 'salt']); assert.match(saved.salt, /^[0-9a-f]{32}$/);
+  assert.equal(saved.hash, require('crypto').scryptSync('2468', saved.salt, 32).toString('hex'), 'only a hash is kept');
   await q('lockNow', {}, r.json.token);
   // locked: Settings and the Scheduler
   for (const [name, body] of [['set', { what: 'leveling', value: false }], ['set', { what: 'trimSilence', value: true }], ['longCut', { on: true }], ['scheduleSave', { item: {} }],
