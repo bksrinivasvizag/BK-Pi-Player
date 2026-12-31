@@ -1,7 +1,9 @@
 name: Test
 
 on:
+  # (every push of the code; not the label of a release — that code was tested when it was pushed)
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 

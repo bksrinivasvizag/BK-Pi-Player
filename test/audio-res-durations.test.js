@@ -75,7 +75,9 @@ test('durWant: the known lengths at once, the others read and sent as \'dur\' â€
   assert.equal(reads, 2, 'a file outside the library is never read');
   assert.equal(P.ver.queue, qv, 'the pages do not read the queue again for songs that are not in it');
   // a song that is in the queue too: its length also makes the queue's pages read it again
-  await env.H.add({ paths: [d] }); await settle();
+  // (the queue asks for its length itself: that read is over first, or it answers in between and there is no event)
+  await env.H.add({ paths: [d] }); for (let i = 0; i < 300 && !(P.durations.get(d) && !P.durations.running); i++) await wait(10);
+  assert.equal(P.durations.get(d), 200); await settle();
   P.durations.queue = []; P.durations.map.delete(d);               // (as if the queue had not asked yet)
   const qv2 = P.ver.queue;
   await env.H.durWant({ paths: [d] });
