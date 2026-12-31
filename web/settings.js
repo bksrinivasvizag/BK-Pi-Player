@@ -892,6 +892,8 @@ window.addEventListener('DOMContentLoaded', () => {
     changed: (r) => { PROF = r; renderProfile(); return profileFollow(); },
     key: () => KEY, token: () => LOCK.token || '', tvChanged: () => loadTv(),
   });
+  // on Home, above the tiles: what runs now or is set for later; Edit opens the time here, and goes back to Home afterwards
+  if (window.BkTimes) BkTimes.home($('#homeTimes'), { open: () => openSettings('What this Pi does'), close: () => closeModal($('#settingsModal')) });
 });
 // a new PIN, typed twice → the PIN, or null
 async function newPin(title) {

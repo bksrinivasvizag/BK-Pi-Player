@@ -564,6 +564,7 @@ function onState(s) {
   const prev = ST;
   ST = { ...s, q: s.q || {}, tv: s.tv || null }; stAt = performance.now();
   if (profSig(ST) !== profSeen) { profSeen = profSig(ST); profileChanged(); }
+  if (ST.timesV !== prev.timesV && typeof loadProfile === 'function') loadProfile();      // the timed changes on Home and in Settings
   if (ST.name !== prev.name && typeof showName === 'function') showName();
   // the operator lock was turned on / off (on the audio player's page), or the profile got / lost it: the padlock follows
   if (!!(ST.lock && ST.lock.on) !== LOCK.on || !ST.lock !== !prev.lock) { LOCK.on = !!(ST.lock && ST.lock.on); if (!LOCK.on) lockKeepToken(''); showLock(); }

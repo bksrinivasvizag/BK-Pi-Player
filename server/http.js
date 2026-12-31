@@ -41,7 +41,8 @@ function createServer(ctx) {
     keyFirst: ctx.getKey() === FIRST_KEY,               // the remote key is still the one every new install has: the pages say so
     lock: lockOf() ? { on: lockOf().active() } : null,  // the operator lock (set on the audio page) is on: Settings and the Scheduler ask for the PIN here too
     // no internet time (and no clock chip): the pages ask to set the Pi's clock from the phone / computer
-    clockWait: ctx.tv ? ctx.tv.clockWaiting() : false });
+    clockWait: ctx.tv ? ctx.tv.clockWaiting() : false,
+    timesV: ctx.timesSig ? ctx.timesSig() : '' });      // the timed changes (profile-times.js) changed, or one begins / ends: Home reads them again
 
   function broadcast(event, data) {
     if (!clients.size) return;

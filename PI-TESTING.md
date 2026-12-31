@@ -81,6 +81,10 @@ player inside this app (it ran on a Pi as the separate BK Audio Player, but the 
 - [ ] Timed changes (1.7.1), only *Videos (loop)* ticked under Audio Player + Display and only *YouTube link* under Video player + Display: add a time with the
       Slideshow and add two pictures to it in the same window — the TV stays on its video; at the time the slideshow plays; after it Videos (loop) again,
       and the ticks are as before. The same with "its queue plays" and a video added there.
+- [ ] Timed changes (1.7.2): with a time set, the Home page says so above *Choose how the Pi works*; it changes to *running now* by itself when the
+      time starts, and *Edit* opens that time.
+- [ ] Timed changes (1.7.2): save a channel's live page in Settings › YouTube › Live channels, choose it under *From saved live links* in a time that
+      starts in a few minutes — the TV plays that channel's live stream then.
 - [ ] Timed changes (1.7.1), a time of ten minutes with a YouTube link and an audio schedule in the middle of it: the window asks whether the song plays.
   - [ ] *Yes, only the scheduled songs*, the songs on the USB sound card, the TV on HDMI: the music fades out, YouTube is heard, the song plays at its time and
         both are heard; afterwards the music goes on from its place.

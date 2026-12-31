@@ -265,13 +265,13 @@ test('a video for the queue is sent while the video player is off — only from 
 
 // the editor itself (web/profile-times.js), in a page of a few lines: what it draws, and what it does with a choice
 function editor(P, answers = {}) {
-  const vm = require('vm'), on = {}, sent = [], some = () => ({ innerHTML: '', textContent: '', dataset: {}, contains: () => false, querySelector: () => null }), el = some(), parts = { '[data-pt-content]': el, '[data-pt-songs]': some(), '[data-pt-sound]': some(), '[data-pt-soundnote]': some(), '.pt-err': some() };
+  const vm = require('vm'), on = {}, sent = [], some = () => ({ innerHTML: '', textContent: '', dataset: {}, contains: () => false, querySelector: () => null }), el = some(), parts = { '[data-pt-content]': el, '[data-pt-songs]': some(), '[data-pt-sound]': some(), '[data-pt-soundnote]': some(), '[data-pt-saved]': some(), '[data-f="link"]': { value: '' }, '[data-f="saved"]': { value: '' }, '.pt-err': some() };
   const box = { innerHTML: '', offsetParent: 1, classList: { add() {} }, addEventListener: (n, f) => { (on[n] = on[n] || []).push(f); }, querySelector: (s) => parts[s] || null };
-  const w = { document: { hidden: false, activeElement: null, body: {} }, setInterval: () => 0, clearInterval() {}, console, encodeURIComponent }; w.window = w;
+  const w = { document: { hidden: false, activeElement: null, body: {} }, setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, console, encodeURIComponent }; w.window = w;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../web/profile-times.js'), 'utf8'), w);
   w.BkTimes.mount(box, { post: async (n, b) => { sent.push([n, JSON.parse(JSON.stringify(b))]); return answers[n] || { ok: true, ...P }; }, pin: async () => null, confirm: async () => true, say() {}, changed() {}, reload() {}, key: () => 'k', token: () => '' }); w.BkTimes.render(P);
   const fire = (n, t) => (on[n] || []).forEach(f => f({ type: n, target: t, preventDefault() {} }));
-  return { box, el, songs: parts['[data-pt-songs]'], sound: parts['[data-pt-sound]'], note: parts['[data-pt-soundnote]'], sent, click: (d) => { const b = { dataset: d, closest: (s) => (/button/.test(s) ? b : null) }; fire('click', b); }, pick: (d, value) => fire('change', { dataset: d, value, matches: () => true }) };
+  return { box, el, home: (h) => w.BkTimes.home(h.el, h.host), songs: parts['[data-pt-songs]'], sound: parts['[data-pt-sound]'], note: parts['[data-pt-soundnote]'], saved: parts['[data-pt-saved]'], linkBox: parts['[data-f="link"]'], savedBox: parts['[data-f="saved"]'], sent, click: (d) => { const b = { dataset: d, closest: (s) => (/button/.test(s) ? b : null) }; fire('click', b); }, pick: (d, value) => fire('change', { dataset: d, value, matches: () => true }) };
 }
 test('the editor: every TV option is offered whichever card is chosen; one the card lacks changes the card, and says so', async () => {
   const env = await on(day(12, 0), { profile: 'audio+display', up: 9999, cfg: LOOPS }), P = await env.H.profile(), tv = await env.H.tv(); await env.off();
@@ -395,4 +395,44 @@ test('the editor asks: do the scheduled songs play — and offers the sound card
   // the list: what plays, what does not, and that it can be chosen
   const row = (t) => { const b = editor({ ...P, times: [{ id: 'i', span: '16:30 – 21:30', label: 'V', when: 'every day', next: 'x', plays: [], missed: [], ...t }] }).box.innerHTML; return b.slice(b.indexOf('pt-row')); }, m = [{ at: '17:30', name: 'Evening', what: 'song' }];
   assert.match(row({ missed: m, asked: false }), /will not play: 17:30 Evening\. Tap Edit to choose/); assert.equal(/Tap Edit/.test(row({ missed: m, asked: true })), false); assert.match(row({ plays: m, songs: 'scheduled', soundLabel: 'Sound from X' }), /Sound from X.*These play in this time: 17:30 Evening/s);
+});
+
+test('the YouTube link of a time: pasted, or chosen from the live links saved on this Pi — the links played before are not offered', async () => {
+  const CH = 'https://www.youtube.com/@awakeningtv/live', CH2 = 'https://www.youtube.com/@peaceofmindtv/live', OLD = 'https://www.youtube.com/watch?v=playedbefor';
+  const env = await on(day(12, 0), { profile: 'audio+display', up: 9999, cfg: LOOPS }), none = await env.H.profile(); env.app.cfg.set({ tv: { ...env.app.cfg.get('tv'), ytLinks: [{ link: OLD, title: 'LIVE: played before' }, { link: CH, title: 'LIVE: the title of one day' }] } });
+  assert.deepEqual(none.live, []); assert.equal((await env.H.ytChannelSave({ url: 'youtube.com/@awakeningtv/live', name: 'Awakening <TV>' })).ok, true); assert.equal((await env.H.ytChannelSave({ url: CH2, name: 'Peace of Mind' })).ok, true);
+  const P = await env.H.profile(), A = await env.H.profileTimeLook(EVENING), tv = await env.H.tv(); assert.deepEqual(P.live, [{ link: CH, title: 'Awakening <TV> — live' }, { link: CH2, title: 'Peace of Mind — live' }]); assert.deepEqual(A.live, P.live); assert.equal(P.links, undefined);
+  const open = (p, a) => { const e = editor(JSON.parse(JSON.stringify(p)), { tv, ...(a ? { profileTimeLook: a } : {}) }); e.click({ pt: 'add' }); e.pick({ f: 'profile' }, 'video+display'); e.pick({ f: 'show' }, 'youtube'); return e; }, sent = (e) => e.sent.filter(x => x[0] === 'profileTimeSave').map(x => x[1]).at(-1);
+  // none saved yet: it says so, and where they are saved; one saved meanwhile is there without opening the window again
+  let e = open(none, A); assert.match(e.box.innerHTML, /From saved live links <select data-f="saved" disabled>.*None saved on this Pi yet/); assert.match(e.box.innerHTML, /Settings › YouTube › Live channels/); assert.equal(/played before/.test(e.box.innerHTML), false); await wait(5); assert.match(e.saved.innerHTML, /<option value="0">Awakening &lt;TV&gt; — live<\/option><option value="1">Peace of Mind — live/);
+  // chosen: it stands in the link's box, and is saved with its name
+  e = open(P, { ...A, songs: [] }); assert.match(e.box.innerHTML, /<option value="">Choose one…<\/option><option value="0">Awakening/); assert.equal(/LIVE: /.test(e.box.innerHTML), false); e.pick({ f: 'saved' }, '1'); assert.deepEqual([e.linkBox.value, e.savedBox.value], [CH2, '1']); await wait(5); e.click({ pt: 'save' }); await wait(5); assert.deepEqual([sent(e).link, sent(e).title, 'saved' in sent(e)], [CH2, 'Peace of Mind — live', false]);
+  // “Choose one…” takes nothing away; a pasted link of its own: nothing is chosen; a pasted live page that is saved: it is the chosen one
+  e = open(P, { ...A, songs: [] }); e.pick({ f: 'saved' }, '0'); e.pick({ f: 'saved' }, ''); assert.deepEqual([e.linkBox.value, e.savedBox.value], [CH, '0']); e.pick({ f: 'link' }, YT); assert.equal(e.savedBox.value, ''); await wait(5); e.click({ pt: 'save' }); await wait(5); assert.deepEqual([sent(e).link, sent(e).title], [YT, '']);
+  e = open(P, { ...A, songs: [] }); e.pick({ f: 'link' }, ' youtube.com/@peaceofmindtv/live/ '); assert.equal(e.savedBox.value, '1');
+  // on the Pi: the name of the saved link, not the title it once had; opened again it is the chosen one; removed from the list the time still has it
+  const r = await env.H.profileTimeSave({ ...EVENING, link: 'youtube.com/@awakeningtv/live' }); assert.equal(r.ok, true, r.error); assert.deepEqual([r.times[0].link, r.times[0].showLabel], [CH, 'YouTube: Awakening <TV> — live']);
+  e = editor({ ...r, live: P.live }, { tv }); e.click({ pt: 'edit' }); await env.go(day(17, 0)); assert.equal(env.tv(), 'youtube'); assert.equal(env.app.tv.opts().ytLink, CH);
+  env.app.cfg.set({ tv: { ...env.app.cfg.get('tv'), ytTitle: 'LIVE: what it is called today', ytLinks: [{ link: CH, title: 'LIVE: what it is called today' }] } }); assert.equal((await env.H.profile()).times[0].showLabel, 'YouTube: Awakening <TV> — live', 'the saved name stays while it plays');
+  assert.equal((await env.H.ytChannelDelete({ url: CH })).ok, true); assert.equal((await env.H.profile()).times[0].link, CH); assert.deepEqual((await env.H.profile()).live.map(l => l.link), [CH2]); await env.off();
+});
+
+test('Home says what runs now or is set for later, with Edit; open pages hear of it at once', async () => {
+  const env = await on(day(12, 0), { profile: 'audio+display', up: 9999, cfg: LOOPS }), status = async () => { const r = await fetch(`http://127.0.0.1:${env.app.port}/api/status`, { headers: { 'X-Key': env.app.cfg.get('remote').key, Referer: `http://127.0.0.1:${env.app.port}/` } }); return (await r.json()).timesV; }, none = await env.H.profile(), tv = await env.H.tv(), seen = [];
+  assert.equal(await status(), ''); await env.H.profileTimeSave({ ...EVENING, repeat: 'today' }); seen.push(await status()); const set = await env.H.profile();
+  await env.H.profileTimeSave({ ...EVENING, from: '22:00', until: '23:00', repeat: 'days', days: [6] }); await env.H.profileTimeSave({ ...EVENING, from: '14:00', until: '15:00', repeat: 'date', date: '2027-01-01' }); seen.push(await status()); const three = await env.H.profile();
+  await env.go(day(17, 0)); seen.push(await status()); const runs = await env.H.profile(); await env.H.profileSet({ profile: 'audio+display' }); seen.push(await status()); const aside = await env.H.profile(); await env.go(day(21, 40)); seen.push(await status()); const over = await env.H.profile(); await env.off();
+  assert.equal(new Set(seen).size, seen.length, 'another sign after every change'); assert.ok(seen.every(Boolean));
+  const home = (p) => { const e = editor(p, { tv, profileTimeLook: { ok: true, off: true, songs: [] }, profileTimeSave: { ok: true, ...p } }), h = { innerHTML: '', hidden: true, classList: { add() {} }, addEventListener: (n, f) => { h.on = f; }, contains: () => false, querySelectorAll: () => [] }, did = []; e.home({ el: h, host: { open: () => did.push('open'), close: () => did.push('close') } }); const press = (a, id) => { const row = { dataset: { id } }, b = { dataset: { pt: a }, closest: (s) => (s === '[data-pt]' ? b : id ? row : null) }; h.on({ target: b }); }; return { e, h, did, press }; };
+  let x = home(none); assert.deepEqual([x.h.hidden, x.h.innerHTML], [true, '']);
+  x = home(set); assert.equal(x.h.hidden, false); assert.match(x.h.innerHTML, /<b>Timed change set: today 16:30 – 21:30<\/b>/); assert.match(x.h.innerHTML, /Video player \+ Display — YouTube: /); assert.equal((x.h.innerHTML.match(/data-pt="edit"/g) || []).length, 1);
+  // Edit: Settings opens with that very time, and closes when it is saved or cancelled; opened in Settings itself, it stays open
+  x.press('edit', set.times[0].id); assert.deepEqual(x.did, ['open']); assert.match(x.e.box.innerHTML, /Change the time/); assert.match(x.e.box.innerHTML, /data-f="from" value="16:30"/); await wait(5); x.e.click({ pt: 'save' }); await wait(5); assert.deepEqual(x.did, ['open', 'close']); assert.equal(x.e.sent.find(s => s[0] === 'profileTimeSave')[1].id, set.times[0].id);
+  x.press('edit', set.times[0].id); x.e.click({ pt: 'cancel' }); assert.deepEqual(x.did, ['open', 'close', 'open', 'close']); x.e.click({ pt: 'add' }); x.e.click({ pt: 'cancel' }); assert.equal(x.did.length, 4);
+  // two at most, the next one first; the rest by a button
+  const heads = (h) => [...h.innerHTML.matchAll(/<div><b>([^<]*)<\/b>/g)].map(m => m[1]); x = home(three); assert.deepEqual(heads(x.h), ['Timed change set: today 16:30 – 21:30', 'Timed change set: tomorrow 14:00 – 15:00']); assert.match(x.h.innerHTML, /1 more timed change…/); x.press('all'); assert.deepEqual(x.did, ['open']);
+  // running · set aside by hand (Use it again) · over: the next ones · one that is off is not there
+  x = home(runs); assert.equal(heads(x.h)[0], 'Timed change running now, until 21:30'); assert.match(x.h.innerHTML, /then <b>Audio Player \+ Display<\/b>/);
+  x = home(aside); assert.equal(heads(x.h)[0], 'Timed change set aside until 21:30'); x.press('back', aside.times[0].id); await wait(5); assert.ok(x.e.sent.some(s => s[0] === 'profileTimeBack'));
+  assert.deepEqual(heads(home(over).h), ['Timed change set: tomorrow 14:00 – 15:00', 'Timed change set: Sat 02-01 22:00 – 23:00']); assert.equal(home({ ...set, times: set.times.map(t => ({ ...t, enabled: false })) }).h.hidden, true);
 });

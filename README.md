@@ -1,6 +1,6 @@
 # BK (Pi) Player
 
-## Download BK (Pi) Player 1.7.1
+## Download BK (Pi) Player 1.7.2
 
 On the Raspberry Pi, run this one command (it downloads and installs the newest version):
 
@@ -12,9 +12,9 @@ Or download the files yourself and copy them to the Pi:
 
 | File | What it is |
 |---|---|
-| [bk-pi-player-1.7.1.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.7.1/bk-pi-player-1.7.1.tar.gz) | the player |
-| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.7.1/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.7.1.tar.gz` |
-| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.7.1/SHA256SUMS) | checksums to check the download |
+| [bk-pi-player-1.7.2.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.7.2/bk-pi-player-1.7.2.tar.gz) | the player |
+| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.7.2/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.7.2.tar.gz` |
+| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.7.2/SHA256SUMS) | checksums to check the download |
 
 Step by step: [INSTALL.md](INSTALL.md). The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest).
 
@@ -71,6 +71,12 @@ Display with a YouTube link from 16:30 until 21:30, and Audio Player + Display t
 - **What it shows can be made ready in the same window, before the time:** the slideshow's pictures, seconds, order and music;
   the picture or the video for that day, and the default one; the video queue, also while the video player is off. The TV stays
   as it is until the time begins. The YouTube link belongs to its time; the rest is the same each time that mode plays.
+- **On the Home page**, above *Choose how the Pi works*, large yellow letters say it: *Timed change running now, until 21:30*, or *Timed
+  change set: today 16:30 – 21:30*, with what it is and which songs play. *Edit* opens that time in Settings and comes back to Home
+  afterwards. With no time set, nothing is there.
+- **The YouTube link** is pasted (a video, a live stream, a playlist, a channel's live page), or chosen under *From saved live
+  links*: the live channels saved on this Pi (Settings › YouTube › Live channels, one list for both players). A saved one plays what
+  that channel streams live then.
 - **The songs scheduled in a time of the video player: the window asks.** It names them (17:30, 19:30 …) and offers three answers:
   *No, they do not play* (the audio player is off then) · *Yes, only the scheduled songs* (each plays at its time, the other music is
   paused and goes on from its place after the time; recording schedules run too) · *Yes, and the other music goes on too*. It also says
@@ -182,6 +188,10 @@ open page and the phone remote see the same thing):
 - **Scheduled songs' volume:** every schedule has its own *Volume*, on the player's own sound card too, so its songs
   sound the same every day wherever the volume slider was left. The slider turns amber while they play and is back at
   yours after them. The Pi also keeps the sound card's own volume at full (it checks before every song).
+
+**New in 1.7.2:** the YouTube link of a timed change is pasted, or chosen under *From saved live links* (the live channels saved in
+Settings › YouTube). The box with links played before is gone from that window. The Home page says in large yellow letters which timed
+change runs now or is set for later, with *Edit*.
 
 **New in 1.7.1:** a timed change offers every TV option, ticked or not, and what it shows (pictures, music, videos, the video queue)
 is made ready in the same window while the TV stays as it is; *Tomorrow only*. When songs are scheduled in a time of the video
@@ -323,7 +333,7 @@ See **[INSTALL.md](INSTALL.md)** for the step by step. On the Pi, once a release
 curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
-Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.7.1.tar.gz`.
+Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.7.2.tar.gz`.
 Options: `--port 8081`, `--uninstall`. The audio player is part of the app (no second install, no second port). The
 installer also sets up Bluetooth sound (BlueALSA, a pairing agent) — it stays off until turned on in Settings › Bluetooth.
 

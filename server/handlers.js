@@ -523,7 +523,7 @@ function makeHandlers(ctx) {
     if (!ctx.times) return { ok: false, error: 'Not available' };
     const r = await fn(ctx.times, x || {});
     if (!r.ok) return r;
-    V.toast(r.msg);
+    V.toast(r.msg); V.emit('change');                                        // (the pages that are open: the list changed)
     return { ...profileReply(), id: r.id, msg: r.msg };
   };
   H.profileTimeSave = timed((t, x) => t.save(x));

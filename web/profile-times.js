@@ -4,6 +4,8 @@
    what this Pi does (server/profile-times.js info()). host: post(name, body) → the answer · pin(title, text, ok) → the PIN or null ·
    confirm(title, text, ok) → true / false · say(text, bad) · changed(answer): the Pi may be something else now · reload() ·
    key(), token(): the remote key and the unlock token, for sending files · tvChanged(): the TV's own settings were changed here.
+   Home (the video player's page) says above its tiles what runs now or is set for later: BkTimes.home(box, { open(), close() }) —
+   Edit opens the time in Settings, and Settings closes again when it is saved or cancelled.
    Handlers: profileTimeLook (a time that is being set up: what is scheduled in it, the sound cards) · profileTimeSave · profileTimeDelete · profileTimeEnable · profileTimeBack · profileTimeDefault. */
 (() => {
   'use strict';
@@ -26,14 +28,18 @@
       + '<div class="pt-btns"><button type="button" class="pt-add" data-pt="add">+ Add a time</button></div>';
   }
   const oneOf = (x) => `${x.at} ${x.name || x.what}${x.what === 'queue' ? ' (in the queue)' : ''}`, some = (l) => l.slice(0, 4).map(oneOf).join(', ') + (l.length > 4 ? ` and ${l.length - 4} more` : '');
+  function songLines(t) {
+    const m = t.missed || [], p = t.plays || [], ask = t.asked === false && m.some(x => x.what !== 'video');
+    const plays = t.songs === 'all' && p.length + m.length ? `The music goes on, and these play: ${some(p)}` : p.length ? `These play in this time: ${some(p)}` : t.songs === 'scheduled' && t.asked ? 'Only scheduled songs play in this time (none right now)' : t.songs === 'all' ? 'The music goes on in this time' : '';
+    return (plays ? `<small>${E(plays)}</small>` : '') + (m.length ? `<small class="pt-warn">Scheduled in this time, and will not play: ${E(some(m))}.${ask ? ' Tap Edit to choose whether they play.' : ''}</small>` : '');
+  }
   function row(t) {
     const off = t.enabled === false, state = off ? 'off' : t.on ? (P.timeNow && P.timeNow.aside ? 'set aside' : 'on now') : t.over ? 'over' : t.next ? `next: ${t.next}` : '';
-    const m = t.missed || [], p = t.plays || [], live = !off && !t.over, ask = t.asked === false && m.some(x => x.what !== 'video');
-    const plays = !live ? '' : t.songs === 'all' && p.length + m.length ? `The music goes on, and these play: ${some(p)}` : p.length ? `These play in this time: ${some(p)}` : t.songs === 'scheduled' && t.asked ? 'Only scheduled songs play in this time (none right now)' : t.songs === 'all' ? 'The music goes on in this time' : '';
+    const live = !off && !t.over;
     return `<div class="pt-row${off || t.over ? ' off' : ''}${t.on && !(P.timeNow && P.timeNow.aside) ? ' on' : ''}" data-id="${E(t.id)}">
       <input type="checkbox" data-pt="enable" aria-label="${E(t.span)} on / off" title="On / off"${off ? '' : ' checked'}>
       <div class="pt-t"><div><b>${E(t.span)}</b> · ${E(t.label)}</div>${t.showLabel ? `<div>${E(t.showLabel)}</div>` : ''}${t.soundLabel ? `<small>${E(t.soundLabel)}</small>` : ''}<small>${E(t.when)}${state ? ` · ${E(state)}` : ''}</small>
-      ${plays ? `<small>${E(plays)}</small>` : ''}${m.length && live ? `<small class="pt-warn">Scheduled in this time, and will not play: ${E(some(m))}.${ask ? ' Tap Edit to choose whether they play.' : ''}</small>` : ''}</div>
+      ${live ? songLines(t) : ''}</div>
       <span class="pt-act"><button type="button" data-pt="edit">Edit</button><button type="button" data-pt="delete">Delete</button></span></div>`;
   }
 
@@ -52,7 +58,7 @@
   // where the things it shows come from, and a mode that is not ticked under its card
   const HINT = {
     play: 'The video queue plays by itself when the time begins.', queue: 'The video queue is ready. It plays when someone presses Play, or a video schedule comes.',
-    youtube: 'It starts by itself, with its sound. Paste the link here, or choose a channel or a link played before.',
+    youtube: 'It starts by itself, with its sound. Paste a link, or choose one of the live links saved on this Pi: it plays what that channel streams live then.',
     slideshow: 'It starts by itself when the time begins.',
     pictures: 'It shows the picture of the day, or the default picture.', videos: 'It plays the video of the day, or the default video, again and again.',
   };
@@ -202,6 +208,20 @@
   // with the sound cards (the same one: the video is silent while a song plays; two: both are heard) ----
   let A = null, askNo = 0;                                    // the answer of profileTimeLook for the time as it is typed now
   const what4 = () => ({ from: ed.from, until: ed.until, profile: ed.profile, show: ed.show, repeat: ed.repeat === 'tomorrow' ? 'date' : ed.repeat, date: ed.repeat === 'tomorrow' ? tomorrow() : ed.date, days: ed.days, sound: ed.sound, soundName: ed.soundName });
+  // a YouTube link is pasted, or chosen from the live links saved on this Pi (Settings › YouTube › Live channels, one list for
+  // both players); the chosen one stands in the link's box, so what is saved is always what is seen there
+  const linkKey = (s) => String(s || '').trim().replace(/^https?:\/\//i, '').replace(/^(www|m)\./i, '').replace(/\/$/, ''), savedNow = () => (P.live || []).find(l => linkKey(l.link) === linkKey(ed.link));
+  function savedHtml() {
+    const l = P.live || [], now = savedNow();
+    if (!l.length) return '<label class="pt-f">From saved live links <select data-f="saved" disabled><option value="">None saved on this Pi yet</option></select></label><div class="pt-note">Save a channel’s live page (youtube.com/@name/live) in Settings › YouTube › Live channels, and it can be chosen here.</div>';
+    return `<label class="pt-f">From saved live links <select data-f="saved"><option value="">Choose one…</option>${l.map((x, i) => `<option value="${i}"${x === now ? ' selected' : ''}>${E(x.title || x.link)}</option>`).join('')}</select></label>`;
+  }
+  function markSaved() { const n = box.querySelector('[data-f="saved"]'), l = savedNow(); if (n) n.value = l ? String(P.live.indexOf(l)) : ''; }
+  function fromSaved(v) {
+    const l = v === '' ? null : (P.live || [])[+v], n = box.querySelector('[data-f="link"]');
+    if (l) { ed.link = l.link; ed.title = l.title || ''; ed.err = ''; if (n) n.value = l.link; }
+    markSaved();
+  }
   // where the sound of the video, YouTube or the slideshow's music comes from in this time: as usual, or from a card of its own
   function soundHtml() {
     const s = A && A.sound; if (!s || ed.def) return '';
@@ -244,7 +264,8 @@
     const e = ed, no = ++askNo; if (!e || e.def) return;
     const r = await host.post('profileTimeLook', what4()).catch(() => null);
     if (ed !== e || no !== askNo || !r || !r.ok || !Array.isArray(r.songs)) return;
-    A = r; drawA();
+    A = r; if (Array.isArray(r.live) && JSON.stringify(r.live) !== JSON.stringify(P.live || [])) { P.live = r.live; const s = box.querySelector('[data-pt-saved]'); if (s) s.innerHTML = savedHtml(); }
+    drawA();
   }
 
   function editor() {
@@ -255,14 +276,12 @@
     const groups = new Map(); for (const s of allShows()) { const p = fit(ed.profile, s.id); groups.set(p, [...(groups.get(p) || []), s]); }
     const one = (s) => opt(s.id, s.label, s.id === ed.show), own = (groups.get(ed.profile) || []).map(one).join('');
     const rest = [...groups].filter(([p]) => p !== ed.profile).map(([p, l]) => `<optgroup label="This Pi is then ${E(labelOf(p))}">${l.map(one).join('')}</optgroup>`).join('');
-    const links = [...(P.live || []).map(l => ({ ...l, live: 1 })), ...(P.links || []).filter(l => !(P.live || []).some(x => x.link === l.link))];
     return `<div class="pt-ed"><div class="pt-head"><b>${d ? 'The default, when a time is over' : ed.id ? 'Change the time' : 'A new time'}</b>${d ? '<span>The Pi goes back to this after every timed change — also when it was off at that moment, or something else was chosen by hand meanwhile. It changes nothing right now.</span>' : ''}</div>`
       + (d ? '' : `<div class="pt-f pt-times"><label>From <input type="time" data-f="from" value="${E(ed.from)}"></label><label>until <input type="time" data-f="until" value="${E(ed.until)}"></label><small data-pt-next>${nextDay()}</small></div>`)
       + `<label class="pt-f">${d ? 'This Pi is then' : 'This Pi is'} <select data-f="profile">${prof}</select></label>`
       + (none ? '' : `<label class="pt-f">On the TV <select data-f="show">${opt('', ed.profile === 'audio' ? 'Nothing — no picture' : d ? 'As it was before the time' : 'As it was', !ed.show)}${own}${rest}</select></label>`)
       + (ed.moved ? `<div class="pt-moved" role="status">${E(ed.moved)}</div>` : '')
-      + (ed.show === 'youtube' ? `<label class="pt-f">YouTube link <input type="url" data-f="link" value="${E(ed.link)}" placeholder="A video, a live stream, a playlist or a channel’s …/live page" spellcheck="false" autocomplete="off"></label>
-        ${links.length ? `<div class="pt-links">${links.map((l, i) => `<button type="button" data-ptlink="${i}"${l.link === ed.link ? ' class="on"' : ''} title="${E(l.link)}">${l.live ? '● ' : ''}${E(l.title || l.link.replace(/^https?:\/\/(www\.)?/, ''))}</button>`).join('')}</div>` : ''}` : '')
+      + (ed.show === 'youtube' ? `<label class="pt-f">YouTube link <input type="url" data-f="link" value="${E(ed.link)}" placeholder="A video, a live stream, a playlist or a channel’s …/live page" spellcheck="false" autocomplete="off"></label><div class="pt-sn" data-pt-saved>${savedHtml()}</div>` : '')
       + (hint() ? `<div class="pt-note">${E(hint())}</div>` : '')
       + (d ? '' : `<div data-pt-sound>${soundHtml()}</div><div class="pt-sn" data-pt-soundnote>${soundNote()}</div>`)
       + `<div class="pt-c" data-pt-content>${content()}</div>`
@@ -282,7 +301,33 @@
     C = {}; A = null; draw(); loadC(); loadA();
   }
   function openDef() { const d = P.def || {}; ed = { def: true, profile: d.profile || P.usual, show: d.show || '', link: d.link || '', title: d.title || '' }; C = {}; A = null; draw(); loadC(); }
-  function draw() { if (box && P) box.innerHTML = ed ? editor() : list(); }
+  function draw() { if (box && P) box.innerHTML = ed ? editor() : list(); drawHome(); }
+  // Home: what runs now, and what comes next (two at most, the rest by a button); nothing when no time is set
+  let homeEl = null, homeHost = null, homeHtml = '', fromHome = false;
+  function homeRow(t) {
+    const n = t.on && P.timeNow, aside = n && n.aside;
+    return `<div class="pt-hr${aside ? ' aside' : ''}" data-id="${E(t.id)}"><div><b>${n ? (aside ? `Timed change set aside until ${E(n.until)}` : `Timed change running now, until ${E(n.until)}`) : `Timed change set: ${E(t.nextDay)} ${E(t.span)}`}</b>
+      <span class="pt-hw">${E(t.label)}${t.showLabel ? ` — ${E(t.showLabel)}` : ''}</span><small>${E(t.when)}${t.soundLabel ? ` · ${E(t.soundLabel)}` : ''}${n ? ` · then ${after()}` : ''}</small>${songLines(t)}</div>
+      <span class="pt-act">${aside ? '<button type="button" data-pt="back">Use it again</button>' : ''}<button type="button" data-pt="edit">Edit</button></span></div>`;
+  }
+  function drawHome() {
+    if (!homeEl || !P) return;
+    const l = (P.times || []).filter(t => t.enabled !== false && (t.on || t.nextAt)).sort((a, b) => !!b.on - !!a.on || a.nextAt - b.nextAt), more = l.length - 2;
+    const h = !l.length ? '' : (P.clockWait ? '<div class="pt-warn">The Pi’s clock is not right yet (no internet time since it was switched on). The timed changes wait for it.</div>' : '') + l.slice(0, 2).map(homeRow).join('') + (more > 0 ? `<div class="pt-btns"><button type="button" data-pt="all">${more} more timed change${more > 1 ? 's' : ''}…</button></div>` : '');
+    homeEl.hidden = !h; if (h === homeHtml) return;
+    const a = document.activeElement, r = a && homeEl.contains(a) && a.closest('[data-id]');
+    homeEl.innerHTML = homeHtml = h;
+    const f = r && [...homeEl.querySelectorAll('[data-id]')].find(x => x.dataset.id === r.dataset.id), k = f && f.querySelector(`[data-pt="${a.dataset.pt}"]`); if (k) k.focus();
+  }
+  const leave = () => { if (fromHome) { fromHome = false; homeHost.close(); } };
+  function onHome(e) {
+    const b = e.target.closest('[data-pt]'), r = b && b.closest('[data-id]'), t = r && P && (P.times || []).find(x => x.id === r.dataset.id); if (!b) return;
+    if (b.dataset.pt === 'back') return act('profileTimeBack', {});
+    if (b.dataset.pt === 'all') { ed = null; draw(); homeHost.open(); return; }
+    if (!t) return;
+    homeHost.open(); open(t); fromHome = true;
+    setTimeout(() => { const el = box.querySelector('.pt-ed'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); }, 60);
+  }
 
   // the Pi's clock now, HH:MM (its answer, and the time since then)
   const piNow = () => { const m = Math.floor((P.secs + (Date.now() - readAt) / 1000) / 60) % 1440, p = (n) => String(n).padStart(2, '0'); return `${p(Math.floor(m / 60))}:${p(m % 60)}`; };
@@ -319,7 +364,7 @@
     if (!ed) return;
     if (!r) return draw();
     if (r.ok === false) { fail(r.error || 'Not saved'); if (r.ask) { await loadA(); showA(); } return; }
-    ed = null; done(r);
+    ed = null; done(r); leave();
   }
   const showA = () => { const el = box.querySelector('[data-pt-songs]'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' }); };
   async function act(name, body) {
@@ -336,12 +381,10 @@
     if (ed) {
       if (b.dataset.ptc) clickC(b);
       else if (b.dataset.ptr) { ed.repeat = b.dataset.ptr; draw(); loadA(); } else if (b.dataset.ptd) { const d = +b.dataset.ptd; ed.days = ed.days.includes(d) ? ed.days.filter(x => x !== d) : [...ed.days, d]; draw(); loadA(); }
-      else if (b.dataset.ptlink) {
-        const all = [...(P.live || []), ...(P.links || []).filter(l => !(P.live || []).some(x => x.link === l.link))], l = all[+b.dataset.ptlink];
-        if (l) { ed.link = l.link; ed.title = l.title || ''; draw(); }
-      } else if (a === 'cancel') { ed = null; draw(); host.reload(); } else if (a === 'save') save();
+      else if (a === 'cancel') { ed = null; draw(); host.reload(); leave(); } else if (a === 'save') save();
       return;
     }
+    fromHome = false;
     if (a === 'add') open(null); else if (a === 'def') openDef(); else if (a === 'back') act('profileTimeBack', {});
     else if (t && a === 'edit') open(t);
     else if (t && a === 'enable') act('profileTimeEnable', { id: t.id, enabled: b.checked });
@@ -350,8 +393,9 @@
   function onField(e) {
     if (ed && e.target.dataset && e.target.dataset.ptf) return fieldC(e.target, e);
     const f = e.target.dataset && e.target.dataset.f; if (!f || !ed) return;
+    if (f === 'saved') return fromSaved(e.target.value);
     ed[f] = e.target.value; ed.err = '';
-    if (f === 'link') ed.title = '';
+    if (f === 'link') { const l = savedNow(); ed.title = l ? l.title : ''; markSaved(); }
     if (f === 'songs') { const er = box.querySelector('.pt-err'); if (er) er.textContent = ''; return; }
     if (f === 'sound') { const c = A && A.sound && A.sound.list.find(x => x.id === ed.sound); if (c) ed.soundName = c.label; if (e.type === 'change') loadA(); return; }
     if (f === 'from' || f === 'until' || f === 'date') loadA();
@@ -373,10 +417,11 @@
       box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && ed && e.target.matches('input')) { e.preventDefault(); if (!e.target.dataset.ptf) save(); else if (e.target.dataset.ptf === 'find') findC(); } });
       clearInterval(timer);
       // ("on now" and "next" go with the clock: read again while the list is on the screen)
-      timer = setInterval(() => { if (box.offsetParent && !ed && !busy && !document.hidden && P && (P.times || []).length) host.reload(); }, 20000);
+      timer = setInterval(() => { if (((box.offsetParent && !ed) || (homeEl && homeEl.offsetParent)) && !busy && !document.hidden && P && (P.times || []).length) host.reload(); }, 20000);
       draw();
     },
+    home(el, h) { if (!el) return; homeEl = el; homeHost = h; el.classList.add('pt-box'); el.addEventListener('click', onHome); drawHome(); },
     // (a time that is being edited stays as it is)
-    render(answer) { if (!answer || !Array.isArray(answer.times)) return; P = answer; readAt = Date.now(); if (!ed) draw(); },
+    render(answer) { if (!answer || !Array.isArray(answer.times)) return; P = answer; readAt = Date.now(); if (ed) drawHome(); else draw(); },
   };
 })();

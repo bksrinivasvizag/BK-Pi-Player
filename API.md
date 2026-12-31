@@ -59,7 +59,7 @@ it, `plays`: the scheduled songs that will although the profile has no audio pla
   `soundTimed` while such a time is on. While `songs` is `scheduled` or `all` and the time is on, `features.audio` is `true` too.
 - `profileTimeLook {from, until, profile, show, repeat, date?, days?, sound?}` — nothing is saved: `songs` (what is scheduled for the audio
   player in such a time, each with its `card` and `same`: the TV's sound uses that card too), `off` (the profile has no audio player, as
-  usual there is one), `tv` (the TV's sound card then), `sound` (`usual`, `list`, `muted`).
+  usual there is one), `tv` (the TV's sound card then), `sound` (`usual`, `list`, `muted`), `live` (the saved live channels, `{link, title}`; also in `profile`).
 - `profileTimeEnable {id, enabled}` · `profileTimeDelete {id}` · `profileTimeBack` (a time set aside by hand is on again).
 - `profileTimeDefault {profile, show, link?}` — what the Pi goes back to after every time (`profile: ""`: what was chosen by hand).
   A `show` that is not ticked is added to `displayModes`.
@@ -102,7 +102,7 @@ error; the audio player's requests answer as described above.
   "clock12": false,
   "tv": { "on": true, "mode": "queue|pictures|videos|youtube|slideshow", "what": "…", "name": "…", "shown": true,
           "error": "", "mute": false, "…": "…" },
-  "sv": 0, "lv": 3, "clockWait": false, "netPending": null,
+  "sv": 0, "lv": 3, "clockWait": false, "timesV": "", "netPending": null,
   "profile": "all", "features": { "audio": true, "video": true, "display": true, "youtube": true },
   "tiles": [{ "id": "audio", "label": "Audio player" }, …], "tvModes": ["queue", "pictures", …], "direct": null, "audioOn": true }
 ```

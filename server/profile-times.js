@@ -284,7 +284,8 @@ class ProfileTimes {
     return this.o.clock12 && this.o.clock12() ? `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}` : `${pad(h)}:${m}`;
   }
   fmtHm(hm) { return this.fmt(at(new Date(2000, 0, 2), hm)); }
-  showText(it) { return it.show === 'youtube' ? `YouTube: ${it.title || String(it.link || '').replace(/^https?:\/\/(www\.)?/, '')}` : SHOW_LABELS[it.show] || ''; }
+  // (a saved live link is called by its saved name, also after it played: the stream's own title is another one every day)
+  showText(it) { const l = it.show === 'youtube' && this.liveLinks().find(x => x.link === it.link); return it.show === 'youtube' ? `YouTube: ${(l && l.title) || it.title || String(it.link || '').replace(/^https?:\/\/(www\.)?/, '')}` : SHOW_LABELS[it.show] || ''; }
   when(it) {
     if (it.repeat === 'date') return it.date === ymd(this.now()) ? 'today only' : `on ${String(it.date).split('-').reverse().join('-')}`;
     if (it.repeat === 'days') return (it.days || []).length === 7 ? 'every day' : (it.days || []).slice().sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map(d => DAY_NAMES[d]).join(' ');
@@ -322,7 +323,7 @@ class ProfileTimes {
     const off = this.audioOff(it), cards = this.o.cards ? this.o.cards(modeOf(String(x.show || '')), String(x.sound || ''), String(x.soundName || '')) : null, right = TIME_RE.test(it.from) && TIME_RE.test(it.until) && it.from !== it.until && (repeat !== 'date' || realDate(date));
     // (card: where it plays · same: the TV's sound comes from that card too — tv: from which one; null: it has no sound)
     const songs = off && right ? this.missed(it).filter(m => m.what !== 'video').map(({ card, ...m }) => ({ ...m, ...(cards && m.what !== 'recording' ? cards.of(card) : {}) })) : [];
-    return { ok: true, off, songs, card: cards ? cards.of('main') : null, tv: cards ? cards.tv : null, tvNote: cards ? cards.note : '',
+    return { ok: true, off, songs, live: this.liveLinks(), card: cards ? cards.of('main') : null, tv: cards ? cards.tv : null, tvNote: cards ? cards.note : '',
       ...(cards && this.hasSound(it.profile, String(x.show || '')) ? { sound: { muted: cards.muted, usual: cards.usual, hdmi: cards.hdmi, list: cards.list } } : {}) };
   }
   // can the TV have sound then (pictures have none; the audio player only: no TV)
@@ -366,6 +367,15 @@ class ProfileTimes {
     if (have.video && !then.video) look(this.cfg.get('vschedules', []), this.cfg.get('vschedOn'), 'video');
     return [...out.values()].sort((p, q) => p.hm.localeCompare(q.hm));
   }
+  // the live links saved on this Pi (Settings › YouTube › Live channels: one list for both players) → [{ link, title }]
+  liveLinks() { const l = this.cfg.get('ytChannels'); return (Array.isArray(l) ? l : []).filter(c => c && ytLinkOf(c.url)).map(c => ({ link: ytLinkOf(c.url).url, title: `${c.name || 'Live channel'} — live` })); }
+  // changes with the list and with what is on now: an open page that shows the times (Home) reads them again then
+  sig() {
+    if (!this.any() && !this.cfg.get('profileTimeNow', null)) return '';
+    const n = this.cfg.get('profileTimeNow', null), k = this.cfg.get('profileTimeSkip', null); let h = 7;
+    for (const c of JSON.stringify([this.items(), this.def(), n && [n.id, n.until], k && [k.id, k.until]])) h = (h * 31 + c.charCodeAt(0)) | 0;
+    return (h >>> 0).toString(36);
+  }
   // for the pages (with every answer about what this Pi does)
   info() {
     const now = this.now(), t = this.target(now), usual = this.usual(), def = this.def();
@@ -375,14 +385,13 @@ class ProfileTimes {
       def: def ? { profile: def.profile, show: def.show || '', link: def.link || '', title: def.title || '', label: Profiles.LABELS[def.profile], showLabel: def.show ? this.showText(def) : '' } : null,
       today: ymd(now), secs: now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds(), clockWait: this.any() && !this.clockOk(),
       timeNow: t ? { id: t.it.id, label: Profiles.LABELS[t.it.profile], show: this.showText(t.it), from: this.fmt(t.from), until: this.fmt(t.until), aside: t.aside } : null,
-      live: (Array.isArray(this.cfg.get('ytChannels')) ? this.cfg.get('ytChannels') : []).filter(c => c && ytLinkOf(c.url)).map(c => ({ link: ytLinkOf(c.url).url, title: `${c.name || 'Live channel'} — live` })),
-      links: (this.tv.opts().ytLinks || []).filter(l => l && l.link).map(l => ({ link: l.link, title: l.title || '' })).slice(0, 12),
+      live: this.liveLinks(),
       // what the TV can show then, for each profile — ticked or not
       shows: Object.fromEntries(Profiles.PROFILES.map(p => [p, this.showsOf(p).map(id => ({ id, label: id === 'queue' ? 'Video player — nothing starts by itself' : SHOW_LABELS[id] }))])),
       times: this.items().map((it) => {
         const n = good(it) ? this.nextOf(it, now) : null, on = !!(t && t.it.id === it.id);
         return { ...it, label: Profiles.LABELS[it.profile] || it.profile, showLabel: it.show ? this.showText(it) : '', soundLabel: this.soundText(it), span: this.spanText(it), when: this.when(it), on, over: it.repeat === 'date' && !on && !n && it.enabled !== false,
-          ...this.fate(it), next: n ? `${ymd(n.at) === ymd(now) ? 'today' : ymd(n.at) === ymd(plus(now, 1)) ? 'tomorrow' : `${DAY_NAMES[n.at.getDay()]} ${pad(n.at.getDate())}-${pad(n.at.getMonth() + 1)}`} ${this.fmt(n.at)}` : '' };
+          ...this.fate(it), nextAt: n ? n.at.getTime() : 0, nextDay: n ? (ymd(n.at) === ymd(now) ? 'today' : ymd(n.at) === ymd(plus(now, 1)) ? 'tomorrow' : `${DAY_NAMES[n.at.getDay()]} ${pad(n.at.getDate())}-${pad(n.at.getMonth() + 1)}`) : '', next: n ? `${ymd(n.at) === ymd(now) ? 'today' : ymd(n.at) === ymd(plus(now, 1)) ? 'tomorrow' : `${DAY_NAMES[n.at.getDay()]} ${pad(n.at.getDate())}-${pad(n.at.getMonth() + 1)}`} ${this.fmt(n.at)}` : '' };
       }).sort((a, b) => a.from.localeCompare(b.from) || a.until.localeCompare(b.until)),
     };
   }
@@ -405,7 +414,8 @@ class ProfileTimes {
     if (show !== 'youtube') return { profile, show, link: '', title: '' };
     const yt = ytLinkOf(x.link);
     if (!yt) return { error: 'Paste a YouTube link — a video, a live stream, a playlist, or a channel’s …/live page' };
-    const known = (this.tv.opts().ytLinks || []).find(l => l && l.link === yt.url);
+    // (its name: as it was saved in the live links, else the title it had when it was played)
+    const known = this.liveLinks().find(l => l.link === yt.url) || (this.tv.opts().ytLinks || []).find(l => l && l.link === yt.url);
     return { profile, show, link: yt.url, title: String((known && known.title) || x.title || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 200) };
   }
   check(x, id, old = null) {

@@ -60,6 +60,7 @@ function showRoute() {
   const v = ROUTE === 'home' ? $('#homeView') : ROUTE === 'player' ? $('#page') : $('#modeView');
   v.scrollTop = 0;
   if (ROUTE === 'player') { renderPlayer(); renderLibrary(); renderQueue(); }
+  if (ROUTE === 'home' && KEY && typeof loadProfile === 'function') loadProfile();        // the timed changes above the tiles (profile-times.js)
 }
 window.addEventListener('hashchange', showRoute);
 // this Pi's name (Settings › This Pi): beside the brand at the top and first in the browser tab — like the audio player
