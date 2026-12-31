@@ -890,6 +890,7 @@ window.addEventListener('DOMContentLoaded', () => {
     pin: (title, message, ok) => askBox({ title, message, ok, pin: true }),
     confirm: (title, detail, ok) => confirmBox({ message: title, detail, ok, danger: ok === 'Delete' }),
     changed: (r) => { PROF = r; renderProfile(); return profileFollow(); },
+    key: () => KEY, token: () => LOCK.token || '', tvChanged: () => loadTv(),
   });
 });
 // a new PIN, typed twice → the PIN, or null

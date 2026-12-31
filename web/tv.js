@@ -151,6 +151,7 @@ function drawTv(t, box, view = 'common') {
     <div class="set-row tv-vol">Volume <input type="range" id="tvVol" min="0" max="100" step="1" value="${+t.volume}"${t.sound === 'off' ? ' disabled' : ''}> <span id="tvVolN">${+t.volume}%</span>
       <button id="tvMute2" class="${t.mute ? 'on' : ''}"${t.sound === 'off' ? ' disabled' : ''}>${t.mute ? '🔇 Muted' : 'Mute'}</button></div>
     ${sn.note ? `<div class="set-note ${sn.auto ? 'tv-auto' : ''}">${esc(sn.note)}</div>` : ''}
+    ${t.soundTimed ? `<div class="set-note tv-auto">A timed change is on until ${esc(t.soundTimed.until)}, with its own sound: ${esc((cards.find(([k]) => k === t.soundTimed.sound) || [])[1] || t.soundTimed.soundName || t.soundTimed.sound)}. The sound card chosen here counts again after it.</div>` : ''}
     <div class="set-note">The TV’s sound plays through this sound card. “The TV (through the HDMI cable)” is the screen’s own speakers.</div>`;
   }
   let lib = '';

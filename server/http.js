@@ -269,7 +269,8 @@ function createServer(ctx) {
     // the operator lock (audio/lock.js): the page's unlock token
     const unlock = String(req.headers['x-bk-unlock'] || '');
     const videoOff = ctx.profileInfo && !ctx.profileInfo().features.video;
-    if (videoOff && (p === '/api/upload' || p === '/api/thumb' || p === '/api/queue.m3u8' || p === '/api/library')) return send(res, 200, { ok: false, error: 'The video player is switched off in Settings › What this Pi does' });
+    const prepare = p === '/api/upload' && url.searchParams.get('prepare') === '1';        // (a video for the queue of a timed change: profile-times.js)
+    if (videoOff && ((p === '/api/upload' && !prepare) || p === '/api/thumb' || p === '/api/queue.m3u8' || p === '/api/library')) return send(res, 200, { ok: false, error: 'The video player is switched off in Settings › What this Pi does' });
     if (p === '/api/library') return send(res, 200, { ok: true, ...ctx.library.payload() });
     if (p === '/api/queue.m3u8') {
       const r = await ctx.handlers.queueExport({});

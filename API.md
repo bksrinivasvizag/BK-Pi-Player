@@ -46,13 +46,25 @@ mode away; the video player keeps its YouTube window (`features.youtube`). Kept 
 **Timed changes** (`server/profile-times.js`): from a time until a time the Pi is another profile. `profile` is what runs **now**; every
 answer about the profile also has `usual` (chosen by hand), `def` (the default after a time, or `null`), `timeNow` (`{ id, label, show, from,
 until, aside }` or `null`), `times` (each with `span`, `when`, `next`, `on`, `over`, `missed`: the scheduled songs / videos that will not play in
-it), `shows` (what the TV can show, for each profile) and `clockWait` (the Pi's clock is not right yet: the times wait).
-- `profileTimeSave {id?, from, until, profile, show, link?, title?, repeat, date?, days?, enabled?}` — `from` / `until` = "HH:MM" (an `until`
+it, `plays`: the scheduled songs that will although the profile has no audio player, `asked`: whether `songs` was chosen, `soundLabel`), `shows` (what the TV can show, for each profile) and `clockWait` (the Pi's clock is not right yet: the times wait).
+- `profileTimeSave {id?, from, until, profile, show, link?, title?, repeat, date?, days?, songs?, sound?, enabled?}` — `from` / `until` = "HH:MM" (an `until`
   at or before `from` is the next day); `show` = `""` (as it was) | `play` (the video queue plays) | `queue` | `youtube` (with `link`) |
-  `pictures` | `videos` | `slideshow`, as the profile has them; `repeat` = `daily` | `days` (`days`: 0 Sunday … 6) | `date` (`date`:
+  `pictures` | `videos` | `slideshow`, as the profile can have them — ticked in `displayModes` or not (one that is not counts as
+  ticked while the time is on, and `displayModes` stays as it is); `repeat` = `daily` | `days` (`days`: 0 Sunday … 6) | `date` (`date`:
   "YYYY-MM-DD") | `today`. An overlap with another time is refused.
+  `songs`, for a profile without the audio player: `off` (also when left out: the audio player is off, its schedules do not play) |
+  `scheduled` (only its schedules play; the music pauses and goes on after the time) | `all` (it goes on as always). With `ask: true` a
+  time with scheduled songs and without `songs` is refused (`ask: true` in the answer). `sound`: the TV's sound card in that time —
+  `""` (as in `tvSet`) | `tv` | `off` | `default` | a card's id from `tv`'s `soundCards`. The setting itself is not changed; `tv` answers
+  `soundTimed` while such a time is on. While `songs` is `scheduled` or `all` and the time is on, `features.audio` is `true` too.
+- `profileTimeLook {from, until, profile, show, repeat, date?, days?, sound?}` — nothing is saved: `songs` (what is scheduled for the audio
+  player in such a time, each with its `card` and `same`: the TV's sound uses that card too), `off` (the profile has no audio player, as
+  usual there is one), `tv` (the TV's sound card then), `sound` (`usual`, `list`, `muted`).
 - `profileTimeEnable {id, enabled}` · `profileTimeDelete {id}` · `profileTimeBack` (a time set aside by hand is on again).
 - `profileTimeDefault {profile, show, link?}` — what the Pi goes back to after every time (`profile: ""`: what was chosen by hand).
+  A `show` that is not ticked is added to `displayModes`.
+- The video queue for a time, while the video player is still off: `queue`, `search`, `add`, `youtube` and `remove` with `prepare: true`,
+  and `POST /api/upload?prepare=1&dir=…&name=…`. Only the list changes: what is added goes to the end, nothing plays.
 - `profileSet` while a time is on sets that time aside until its end (`aside`: that time) — unless it names the time's own profile.
 All of them answer as `profile` does, plus `msg`; they are saved and applied at once, and need `pin` while this section is locked.
 

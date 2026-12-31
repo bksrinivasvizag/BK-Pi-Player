@@ -6,16 +6,20 @@
 // middle of a time, comes on as that time says; switched on after its end, as usual.
 //
 //   cfg profile          what the Pi does as usual (chosen by hand) — a timed change never writes it
-//   cfg profileTimes     [{ id, from, until, profile, show, link, title, repeat, date, days, enabled }]
+//   cfg profileTimes     [{ id, from, until, profile, show, link, title, repeat, date, days, songs, sound, soundName, enabled }]
 //                        until at or before from: the next day (22:00 – 05:00). show: what the TV does then —
 //                        '' as it was · play (the video player's queue plays) · queue (the video player, nothing starts) ·
 //                        youtube (link) · pictures · videos · slideshow
+//                        songs: the audio player in a time of the video player — off (or not there): it is off, its scheduled
+//                        songs do not play · scheduled: only they do, the music goes on after the time · all: as always
+//                        sound: where the TV's sound comes from in this time — not there: as in the settings (Settings › TV) ·
+//                        tv (the HDMI cable) · off · default · a sound card's id (soundName: its name)
 //   cfg profileTimeSkip  { id, until }: set aside by hand (another card tapped while a time is on) — until that time's end
 //   cfg profileDefault   { profile, show, link, title } | null: what the Pi goes back to when a time is over — also when the
 //                        Pi was off at that moment, or something else was chosen by hand meanwhile. null: what was chosen by
 //                        hand, and what the TV showed before
 //   cfg profileSettled   ms: ends of times up to then are dealt with (a choice by hand, a change of the list, the default taken)
-//   cfg profileTimeNow   { id, from, until, profile, show, link, tv }: the time that is on; tv: what the TV showed before it
+//   cfg profileTimeNow   { id, from, until, profile, show, link, songs, sound, soundName, tv }: the time that is on; tv: what the TV showed before it
 //
 // The Pi's clock may be wrong after power-on (no internet yet, no clock chip): then nothing changes by the clock — the
 // time that was on when the Pi went off stays on — until the clock is right (tv.js checkClock).
@@ -30,6 +34,7 @@ const MAX = 40;
 const LOOK_MS = 10000;               // looked at this often besides the changes themselves (the clock may be set)
 const BOOT_SECS = 300;               // "the Pi was just switched on"
 const SHOW_LABELS = { play: 'Video player — its queue plays', queue: 'Video player', youtube: 'YouTube link', pictures: 'Pictures', videos: 'Videos (loop)', slideshow: 'Slideshow' };
+const SONGS = ['scheduled', 'all'], songsOf = (it) => (SONGS.includes(it.songs) ? it.songs : '');
 const pad = (n) => String(n).padStart(2, '0');
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const dayOf = (s, k = 0) => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d + k); };
@@ -54,7 +59,8 @@ const good = (it) => !!it && it.enabled !== false && TIME_RE.test(it.from) && TI
 
 class ProfileTimes {
   // cfg · tv (tv.js: checkClock, clockOk, syncTime, uptime, opts, timedSet) · now, log, toast(msg)
-  // apply(profile): the parts run as that profile says (app.js) · current(): the profile that runs now
+  // apply(profile, tv, quick): the parts run as that profile says (app.js) · current(): the profile that runs now
+  // cards(show, sound, soundName): the sound cards in such a time (look)
   // play(stillOn): the video player's queue starts, as soon as the TV is ready · fade(): the music fades out (before the
   // audio player goes off) · clock12(): times with AM / PM · off(): no timed changes at all (the tests' internal profile)
   constructor(o) {
@@ -68,6 +74,28 @@ class ProfileTimes {
   usual() { return Profiles.clean(this.cfg.get('profile')); }
   // the default to go back to → { profile, show, link, title }, or null
   def() { const d = this.cfg.get('profileDefault', null); return d && Profiles.valid(d.profile) ? d : null; }
+  // the display modes that are ticked (Settings › What this Pi does), with the one the time on now shows — for its time only
+  picksNow(picks) {
+    const n = this.cfg.get('profileTimeNow', null);
+    return n && n.profile === this.o.current() ? this.withMode(picks, n.profile, n.show) || picks : picks;
+  }
+  // picks with one mode more, or null when it is ticked already (or that profile has no such mode)
+  withMode(picks, profile, show) {
+    const all = Profiles.DISPLAY[profile], mode = modeOf(show || ''), cur = picks && picks[profile];
+    if (!all || !all.includes(mode) || !Array.isArray(cur) || cur.includes(mode) || !all.some(m => cur.includes(m))) return null;
+    return { ...picks, [profile]: all.filter(m => m === mode || cur.includes(m)) };
+  }
+  // the audio player in the time that is on now, when what the Pi is then does not have it: '' (off) | 'scheduled' (only the
+  // scheduled songs and recordings) | 'all' (as always)
+  songsNow() { const n = this.cfg.get('profileTimeNow', null); return n && n.profile === this.o.current() && SONGS.includes(n.songs) ? n.songs : ''; }
+  // the sound card of the TV in the time that is on now → { sound, soundName, until }, or null: as in the settings
+  soundNow() { const n = this.cfg.get('profileTimeNow', null); return n && n.sound && n.profile === this.o.current() ? { sound: n.sound, soundName: n.soundName || '', until: this.fmt(new Date(n.until)) } : null; }
+  // the default is how the Pi is from then on: what it shows is ticked for good. → true: it was not
+  tickMode(d) {
+    const p = this.withMode(this.cfg.get('displayModes', {}) || {}, d.profile, d.show);
+    if (p) this.cfg.set({ displayModes: p });
+    return !!p;
+  }
   // (the clock not right yet: noted once it is — see follow)
   settle() { this.late = !this.clockOk(); this.cfg.set({ profileSettled: this.now().getTime() }); }
   clockOk() { return this.tv.clockOk === true; }
@@ -178,13 +206,14 @@ class ProfileTimes {
     if (home || between) { this.cfg.set({ profile: def.profile }); this.settle(); }
     const same = !!(on && was && was.id === on.it.id && was.from === on.from.getTime());
     const begins = !!on && !(same && was.profile === on.it.profile && (was.show || '') === (on.it.show || '') && (was.link || '') === (on.it.link || ''));
+    const songs = on ? this.songsFor(on.it) : '', sound = (on && on.it.sound) || '', other = ((was && was.songs) || '') !== songs || ((was && was.sound) || '') !== sound;      // (also changed in the middle of the time)
     const to = on ? on.it.profile : this.usual(), from = this.o.current();
     let tv = null;
     if (on) {
       // (one time right after another: the TV goes back to what it showed before the first)
       let back = was ? was.tv : this.tvNow();
       if (between && def.show && this.showsOf(def.profile).includes(def.show)) back = { ...back, ...this.showTv(def) };
-      if (begins || between || was.until !== on.until.getTime()) this.cfg.set({ profileTimeNow: { id: on.it.id, from: on.from.getTime(), until: on.until.getTime(), profile: on.it.profile, show: on.it.show || '', link: on.it.link || '', tv: back } });
+      if (begins || between || other || was.until !== on.until.getTime()) this.cfg.set({ profileTimeNow: { id: on.it.id, from: on.from.getTime(), until: on.until.getTime(), profile: on.it.profile, show: on.it.show || '', link: on.it.link || '', songs, ...(sound ? { sound, soundName: on.it.soundName || '' } : {}), tv: back } });
       const mode = modeOf(on.it.show || '');
       // (also at power-on in the middle of it: what the TV shows then is this time's)
       if (mode && (begins || (boot && this.tv.uptime() < BOOT_SECS))) tv = this.showTv(on.it);
@@ -192,18 +221,22 @@ class ProfileTimes {
     } else if (was || home) {
       this.cfg.set({ profileTimeNow: null });
       if (was) tv = this.backTv(was.tv, to);
-      if (home && def.show && this.showsOf(to).includes(def.show)) tv = this.showTv(def);
+      if (home && def.show && this.showsOf(to).includes(def.show)) { this.tickMode(def); tv = this.showTv(def); }
       if (boot && home) this.bootShow = modeOf(def.show || '');
     }
     if (begins || (was && !on) || home) {
       this.cfg.saveNow();
-      const say = on ? `Timed change: ${Profiles.LABELS[to]}${on.it.show ? ` — ${this.showText(on.it)}` : ''} until ${this.fmt(on.until)}` : `Timed change over: ${Profiles.LABELS[to]}${home && def.show ? ` — ${this.showText(def)}` : ''}`;
+      const say = on ? `Timed change: ${Profiles.LABELS[to]}${on.it.show ? ` — ${this.showText(on.it)}` : ''} until ${this.fmt(on.until)}${songs ? (songs === 'all' ? ' · the music goes on' : ' · only the scheduled songs play') : ''}` : `Timed change over: ${Profiles.LABELS[to]}${home && def.show ? ` — ${this.showText(def)}` : ''}`;
       this.log(`timed changes: ${say}`);
       if (!boot && this.o.toast) this.o.toast(say);
     }
-    if (boot || force || to !== from || tv) {
-      if (!boot && !force && to !== from && this.o.fade && Profiles.describe(from).features.audio && !Profiles.describe(to).features.audio) await this.o.fade().catch(() => {});
-      await this.o.apply(to, tv);
+    if (other) this.cfg.saveNow();
+    // (switched on in a time in which the audio player is off: its music does not start by itself hours later, at the end of
+    // it — only with “When the Pi starts, carry on playing”, as after every power-on)
+    if (boot && on && !songs && !Profiles.describe(to).features.audio && this.tv.uptime() <= 180 && !this.cfg.get('audio.resumeOnBoot') && (this.cfg.get('audio.wasPlaying') || this.cfg.get('audio.wasFill'))) this.cfg.set({ 'audio.wasPlaying': false, 'audio.wasFill': false });
+    if (boot || force || to !== from || tv || other) {
+      if (!boot && !force && this.o.fade && !songs && !Profiles.describe(to).features.audio) await this.o.fade().catch(() => {});
+      await this.o.apply(to, tv, force);
     }
     if (on && on.it.show === 'play' && (begins || (boot && this.tv.uptime() < BOOT_SECS)) && this.o.play) {
       const id = on.it.id, end = on.until.getTime();
@@ -282,7 +315,24 @@ class ProfileTimes {
     }
     return null;
   }
-  // the scheduled songs and videos of a player that is off in that time (and on as usual): they do not play → [{ at, name, what }]
+  // a time that is being set up: the songs and recordings scheduled in it, and the sound cards → for its editor
+  look(x = {}) {
+    const now = this.now(), repeat = x.repeat === 'today' ? 'date' : String(x.repeat || 'daily'), date = x.repeat === 'today' ? ymd(now) : String(x.date || '');
+    const it = { from: String(x.from || ''), until: String(x.until || ''), profile: Profiles.clean(x.profile), repeat, date, days: Array.isArray(x.days) ? x.days.map(Number) : [], enabled: true };
+    const off = this.audioOff(it), cards = this.o.cards ? this.o.cards(modeOf(String(x.show || '')), String(x.sound || ''), String(x.soundName || '')) : null, right = TIME_RE.test(it.from) && TIME_RE.test(it.until) && it.from !== it.until && (repeat !== 'date' || realDate(date));
+    // (card: where it plays · same: the TV's sound comes from that card too — tv: from which one; null: it has no sound)
+    const songs = off && right ? this.missed(it).filter(m => m.what !== 'video').map(({ card, ...m }) => ({ ...m, ...(cards && m.what !== 'recording' ? cards.of(card) : {}) })) : [];
+    return { ok: true, off, songs, card: cards ? cards.of('main') : null, tv: cards ? cards.tv : null, tvNote: cards ? cards.note : '',
+      ...(cards && this.hasSound(it.profile, String(x.show || '')) ? { sound: { muted: cards.muted, usual: cards.usual, hdmi: cards.hdmi, list: cards.list } } : {}) };
+  }
+  // can the TV have sound then (pictures have none; the audio player only: no TV)
+  hasSound(profile, show) { return profile !== 'audio' && show !== 'pictures'; }
+  soundText(it) { return !it.sound ? '' : it.sound === 'off' ? 'No sound' : it.sound === 'tv' ? 'Sound from the TV (HDMI cable)' : it.sound === 'default' ? 'Sound from the system default card' : `Sound from ${it.soundName || it.sound}`; }
+  songsFor(it) { return this.audioOff(it) ? songsOf(it) : ''; }
+  // the audio player is there as usual, and not in what the Pi is in that time
+  audioOff(it) { return Profiles.describe((this.def() || { profile: this.usual() }).profile).features.audio && !Profiles.describe(it.profile).features.audio; }
+  // the scheduled songs, recordings and videos of a player that is off in that time (and on as usual), and the songs of its
+  // queue with a set time → [{ at, name, what: song | recording | queue | video, card }]
   missed(it) {
     const have = Profiles.describe((this.def() || { profile: this.usual() }).profile).features, then = Profiles.describe(it.profile).features, out = new Map();
     const look = (list, on, what) => {
@@ -297,7 +347,7 @@ class ProfileTimes {
             const hm = typeof tm === 'string' ? tm : (tm && tm.t) || '', day = dayOf(s, k);
             if (!TIME_RE.test(hm) || !runsOn(x, day)) continue;
             const w = at(day, hm);
-            if (w >= a && w < b) out.set(`${what} ${hm} ${x.name || ''}`, { hm, at: this.fmtHm(hm), name: x.name || '', what });
+            if (w >= a && w < b) out.set(`${what} ${hm} ${x.name || ''}`, { hm, at: this.fmtHm(hm), name: x.name || '', what, ...(what === 'song' ? { card: x.card || 'main' } : {}) });
           }
         }
       }
@@ -305,13 +355,20 @@ class ProfileTimes {
     if (have.audio && !then.audio) {
       look(this.cfg.get('audio.schedules', []), this.cfg.get('audio.schedulerOn'), 'song');
       look(this.cfg.get('audio.recSchedules', []), this.cfg.get('audio.schedulerOn'), 'recording');
+      for (const q of this.cfg.get('audio.queueTiming', []) || []) {
+        const w = q && +q.at > this.now() ? new Date(+q.at) : null; if (!w) continue;
+        if ([-1, 0].some(k => { const d = plus(w, k), [a, b] = spanOn(it, d); return runsOn(it, d) && w >= a && w < b; })) {
+          const hm = `${pad(w.getHours())}:${pad(w.getMinutes())}`, name = String(q.p || '').split(/[\\/]/).pop().replace(/\.[a-z0-9]{2,5}$/i, '');
+          out.set(`queue ${+q.at} ${name}`, { hm, at: this.fmtHm(hm), name, what: 'queue', card: 'main' });
+        }
+      }
     }
     if (have.video && !then.video) look(this.cfg.get('vschedules', []), this.cfg.get('vschedOn'), 'video');
     return [...out.values()].sort((p, q) => p.hm.localeCompare(q.hm));
   }
   // for the pages (with every answer about what this Pi does)
   info() {
-    const now = this.now(), t = this.target(now), usual = this.usual(), def = this.def(), picks = this.cfg.get('displayModes', {}) || {};
+    const now = this.now(), t = this.target(now), usual = this.usual(), def = this.def();
     return {
       usual, usualLabel: Profiles.LABELS[usual],
       // what comes after a time: the default, or (null) what was chosen by hand
@@ -320,17 +377,23 @@ class ProfileTimes {
       timeNow: t ? { id: t.it.id, label: Profiles.LABELS[t.it.profile], show: this.showText(t.it), from: this.fmt(t.from), until: this.fmt(t.until), aside: t.aside } : null,
       live: (Array.isArray(this.cfg.get('ytChannels')) ? this.cfg.get('ytChannels') : []).filter(c => c && ytLinkOf(c.url)).map(c => ({ link: ytLinkOf(c.url).url, title: `${c.name || 'Live channel'} — live` })),
       links: (this.tv.opts().ytLinks || []).filter(l => l && l.link).map(l => ({ link: l.link, title: l.title || '' })).slice(0, 12),
-      // what the TV can do then, for each profile (its ticked modes)
-      shows: Object.fromEntries(Profiles.PROFILES.map(p => [p, this.showsOf(p, picks).map(id => ({ id, label: id === 'queue' ? 'Video player — nothing starts by itself' : SHOW_LABELS[id] }))])),
+      // what the TV can show then, for each profile — ticked or not
+      shows: Object.fromEntries(Profiles.PROFILES.map(p => [p, this.showsOf(p).map(id => ({ id, label: id === 'queue' ? 'Video player — nothing starts by itself' : SHOW_LABELS[id] }))])),
       times: this.items().map((it) => {
         const n = good(it) ? this.nextOf(it, now) : null, on = !!(t && t.it.id === it.id);
-        return { ...it, label: Profiles.LABELS[it.profile] || it.profile, showLabel: it.show ? this.showText(it) : '', span: this.spanText(it), when: this.when(it), on, over: it.repeat === 'date' && !on && !n && it.enabled !== false,
-          next: n ? `${ymd(n.at) === ymd(now) ? 'today' : ymd(n.at) === ymd(plus(now, 1)) ? 'tomorrow' : `${DAY_NAMES[n.at.getDay()]} ${pad(n.at.getDate())}-${pad(n.at.getMonth() + 1)}`} ${this.fmt(n.at)}` : '', missed: this.missed(it) };
+        return { ...it, label: Profiles.LABELS[it.profile] || it.profile, showLabel: it.show ? this.showText(it) : '', soundLabel: this.soundText(it), span: this.spanText(it), when: this.when(it), on, over: it.repeat === 'date' && !on && !n && it.enabled !== false,
+          ...this.fate(it), next: n ? `${ymd(n.at) === ymd(now) ? 'today' : ymd(n.at) === ymd(plus(now, 1)) ? 'tomorrow' : `${DAY_NAMES[n.at.getDay()]} ${pad(n.at.getDate())}-${pad(n.at.getMonth() + 1)}`} ${this.fmt(n.at)}` : '' };
       }).sort((a, b) => a.from.localeCompare(b.from) || a.until.localeCompare(b.until)),
     };
   }
-  showsOf(profile, picks = this.cfg.get('displayModes', {}) || {}) {
-    return Profiles.describe(profile, picks).tvModes.flatMap(m => (m === 'queue' ? ['queue', 'play'] : [m]));
+  // what is scheduled in it for a player that is off then: missed (it will not play) · plays (the audio player stays on for it)
+  // · asked: whether they play was chosen (or it is no question)
+  fate(it) {
+    const yes = this.songsFor(it), plays = (m) => !!yes && m.what !== 'video' && (yes === 'all' || m.what !== 'queue'), all = this.missed(it).map(({ card, ...m }) => m);
+    return { asked: it.songs !== undefined || !this.audioOff(it), missed: all.filter(m => !plays(m)), plays: all.filter(plays) };
+  }
+  showsOf(profile) {
+    return Profiles.describe(profile).tvModes.flatMap(m => (m === 'queue' ? ['queue', 'play'] : [m]));
   }
 
   // ---------- changes of the list ----------
@@ -345,7 +408,7 @@ class ProfileTimes {
     const known = (this.tv.opts().ytLinks || []).find(l => l && l.link === yt.url);
     return { profile, show, link: yt.url, title: String((known && known.title) || x.title || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 200) };
   }
-  check(x, id) {
+  check(x, id, old = null) {
     const from = String(x.from || ''), until = String(x.until || ''), profile = String(x.profile || ''), show = String(x.show || '');
     if (!TIME_RE.test(from)) return { error: 'Choose the start time' };
     if (!TIME_RE.test(until)) return { error: 'Choose the end time (“until”)' };
@@ -359,7 +422,13 @@ class ProfileTimes {
       days = [...new Set((Array.isArray(x.days) ? x.days : []).map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
       if (!days.length) return { error: 'Choose at least one day' };
     }
-    const item = { id, from, until, profile, show, ...(link ? { link, title } : {}), repeat, ...(date ? { date } : {}), ...(days.length ? { days } : {}), enabled: x.enabled !== false };
+    // (its own sound card: one that is connected — or the one it had, unplugged for now)
+    let sound = this.hasSound(profile, show) ? String(x.sound || '') : '', soundName = '';
+    if (sound && !['tv', 'off', 'default'].includes(sound)) {
+      const d = (this.tv.devices() || []).find(c => c.id === sound); if (!d && !(old && old.sound === sound)) return { error: 'That sound card is not connected' };
+      soundName = d ? d.label : old.soundName || '';
+    }
+    const item = { id, from, until, profile, show, ...(link ? { link, title } : {}), repeat, ...(date ? { date } : {}), ...(days.length ? { days } : {}), ...(Profiles.describe(profile).features.audio || !['off', ...SONGS].includes(x.songs) ? {} : { songs: x.songs }), ...(sound ? { sound, ...(soundName ? { soundName } : {}) } : {}), enabled: x.enabled !== false };
     if (item.enabled) {
       if (repeat === 'date' && spanOn(item, dayOf(date))[1] <= this.now()) return { error: 'That time has passed already' };
       const b = this.clash(item); if (b) return { error: this.clashText(b) };
@@ -373,15 +442,19 @@ class ProfileTimes {
   async setDefault(x = {}) {
     if (!x.profile) { this.cfg.set({ profileDefault: null }); this.settle(); this.cfg.saveNow(); return { ok: true, msg: 'No default: after a timed change the Pi goes back to what was chosen by hand' }; }
     const w = this.checkWhat(x); if (w.error) return { ok: false, error: w.error };
+    const ticked = this.tickMode(w);
     this.cfg.set({ profileDefault: { profile: w.profile, show: w.show, ...(w.link ? { link: w.link, title: w.title } : {}) } }); this.settle(); this.cfg.saveNow();
-    return { ok: true, msg: `Default saved: after a timed change ${Profiles.LABELS[w.profile]}${w.show ? ` — ${this.showText(w)}` : ''}` };
+    if (ticked && this.o.current() === w.profile) await this.run(() => this.o.apply(w.profile, null));
+    return { ok: true, msg: `Default saved: after a timed change ${Profiles.LABELS[w.profile]}${w.show ? ` — ${this.showText(w)}` : ''}${ticked ? ' (ticked under its card too)' : ''}` };
   }
   async save(x = {}) {
     const list = this.items(), old = x.id ? list.find(i => i.id === x.id) : null;
     if (x.id && !old) return { ok: false, error: 'That timed change was not found' };
     if (!old && list.length >= MAX) return { ok: false, error: `${MAX} timed changes at most — delete one first` };
-    const c = this.check(x, old ? old.id : crypto.randomBytes(6).toString('hex'));
+    const c = this.check(x, old ? old.id : crypto.randomBytes(6).toString('hex'), old);
     if (c.error) return { ok: false, error: c.error };
+    // (the editor: with songs scheduled in it, whether they play is asked — not decided here)
+    if (x.ask && c.item.enabled && c.item.songs === undefined && this.audioOff(c.item) && this.missed(c.item).some(m => m.what !== 'video')) return { ok: false, ask: true, error: 'Choose what happens with the songs scheduled in this time' };
     // (a time saved is to be used: one that was set aside by hand is on again)
     const k = this.cfg.get('profileTimeSkip', null); if (k && k.id === c.item.id) this.cfg.set({ profileTimeSkip: null });
     if (this.tv.clockOk !== true) await this.tv.checkClock().catch(() => {});

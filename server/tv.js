@@ -1071,10 +1071,25 @@ class Tv extends EventEmitter {
     const n = m ? +m[1] - 1 : 0;
     return { n, dev: (this.devices() || []).find(d => cardOf(d.id) === `vc4hdmi${n}`) || null };
   }
+  // a timed change of what this Pi does may have its own sound card (profile-times.js): it goes before the one chosen in
+  // the settings, for its time only. timedSound () → { sound, soundName, until } or null (app wiring)
+  withSound(o) { const t = this.timedSound && this.timedSound(); return t ? { ...o, sound: t.sound, soundName: t.soundName || '' } : o; }
   // where the sound of videos and YouTube goes now → { device (null: none), label, note, auto }
   // auto: muted by itself — the music, pre-listen or a phone uses that card now (a card plays one sound at a time)
-  soundPlan(o = this.opts(), port = null) {
+  soundPlan(o = this.withSound(this.opts()), port = null) {
     const none = (note = '', auto = false, label = '') => ({ device: null, label, note, auto });
+    const { d, note: why } = this.soundDev(o, port);
+    if (!d) return none(why);
+    const key = this.cardKey(d.id);
+    let busy = null;
+    try { busy = (this.soundInUse() || []).find(u => this.cardKey(u.id) === key) || null; } catch {}
+    if (!busy && (this.lent[key] || 0) > Date.now()) busy = { what: 'music' };
+    if (busy) return none(busy.what === 'phone' ? `Muted while a phone plays through the Pi on “${d.label}”` : busy.what === 'pre-listen' ? `Muted while pre-listen plays on “${d.label}”` : `Muted while the music plays on “${d.label}”`, true, d.label);
+    return { device: d.id, label: d.label, note: '', auto: false };
+  }
+  // the sound card chosen for it, whoever uses it now → { d: { id, label } } · none: { note }
+  soundDev(o = this.opts(), port = null) {
+    const none = (note = '') => ({ d: null, note });
     if (o.mode === 'pictures' || o.sound === 'off') return none();
     const list = this.devices() || [];
     let d;
@@ -1087,12 +1102,7 @@ class Tv extends EventEmitter {
       d = list.find(x => x.id === o.sound) || list.find(x => cardOf(x.id) && cardOf(x.id) === cardOf(o.sound)) || (o.soundName && list.find(x => x.label === o.soundName));
       if (!d) return none(`“${o.soundName || o.sound}” is not connected — no sound`);
     }
-    const key = this.cardKey(d.id);
-    let busy = null;
-    try { busy = (this.soundInUse() || []).find(u => this.cardKey(u.id) === key) || null; } catch {}
-    if (!busy && (this.lent[key] || 0) > Date.now()) busy = { what: 'music' };
-    if (busy) return none(busy.what === 'phone' ? `Muted while a phone plays through the Pi on “${d.label}”` : busy.what === 'pre-listen' ? `Muted while pre-listen plays on “${d.label}”` : `Muted while the music plays on “${d.label}”`, true, d.label);
-    return { device: d.id, label: d.label, note: '', auto: false };
+    return { d, note: '' };
   }
   // the player is about to open a sound card (a song, pre-listen, a phone): the TV lets go of it first, if its
   // videos play there
@@ -1141,7 +1151,7 @@ class Tv extends EventEmitter {
   }
   async doApply() {
     const before = JSON.stringify(this.brief());
-    const o = this.opts();
+    const o = this.withSound(this.opts());
     // what shows now: a TV Scheduler time, or the tab chosen
     const eo = this.live(o);
     const sk = o.enabled && eo.sched ? `${eo.sched.id}|${eo.sched.from}` : '';
@@ -1290,9 +1300,9 @@ class Tv extends EventEmitter {
   // { name, label, from, until }; skipped: set aside by hand until …; next: the next scheduled change (HH:MM, today);
   // holdUntil: a choice by hand lasts until … ('midnight' or HH:MM); sv: the TV Scheduler's version (pages read it again)
   brief() {
-    const o = this.opts();
+    let o = this.opts();
     if (!o.enabled) return { on: false, what: 'off', name: '', held: false, shown: false, error: '', v: this.picsV, mode: o.mode, sv: this.schedV || 0, volume: o.volume };
-    const now = this.now(), eo = this.live(o, now);
+    const now = this.now(); o = this.withSound(o); const eo = this.live(o, now);
     const note = (this.cur.info && this.cur.info.note) || this.cur.note || '';
     // the sound of videos and YouTube: mute and volume (chosen), auto (off by itself: the player uses that card), why none
     // (the volume also with pictures and with the TV screen off: the pages' slider follows a change made elsewhere)
@@ -1351,7 +1361,7 @@ class Tv extends EventEmitter {
       // YouTube: the links played before; the qualities. Sound: the cards to choose from, the TV's own, where it plays now
       ytQualities: YT_QUALITY, ytFail: this.ytFail && this.ytFail.link === o.ytLink && Date.now() < this.ytFail.until ? this.ytFail.why : '',
       soundCards: (this.devices() || []).map(d => ({ id: d.id, label: d.label })), tvSound: this.tvSoundLabel(),
-      soundNow: { label: this.soundLabel, note: this.soundNote, auto: !!this.soundAuto },
+      soundNow: { label: this.soundLabel, note: this.soundNote, auto: !!this.soundAuto }, soundTimed: this.timedSound ? this.timedSound() : null,
       // the slideshow: its folder, its pictures (by name), its music files, what plays now
       slideFolder: this.slideFolder, musicFolder: this.musicFolder, slideLimits: [SLIDE_MIN, SLIDE_MAX],
       slides: this.slideFiles().slice(0, 1000).map(f => ({ name: f.name, size: f.size, mtime: Math.round(f.mtime), hidden: o.slideHidden.includes(f.name),
@@ -1495,7 +1505,7 @@ class Tv extends EventEmitter {
     else if (x.ytLink !== undefined && !o.ytLink) msg = 'YouTube link removed';
     else if (o.ytQuality !== was.ytQuality) msg = `YouTube on the TV: up to ${o.ytQuality}p${reopened ? ' — the video playing opens again in it' : ''}`;
     else if (o.mute !== was.mute) msg = o.mute ? 'TV sound muted' : `TV sound on${this.soundAuto ? ` — ${this.soundNote}` : ''}`;
-    else if (o.sound !== was.sound) msg = `TV sound: ${soundName(o.sound, o.soundName)}${this.soundNote ? ` — ${this.soundNote}` : ''}`;
+    else if (o.sound !== was.sound) { const t = this.timedSound && this.timedSound(); msg = `TV sound: ${soundName(o.sound, o.soundName)}${t ? ` — from ${t.until} on: the timed change that is on uses ${soundName(t.sound, t.soundName)}` : this.soundNote ? ` — ${this.soundNote}` : ''}`; }
     else if (x.ytForget !== undefined) msg = 'Link removed from the list';
     else if (o.slideSecs !== was.slideSecs) msg = `Slideshow: each picture for ${secsText(o.slideSecs)}`;
     else if (o.slideOrder !== was.slideOrder) msg = o.slideOrder === 'shuffle' ? 'Slideshow: shuffled' : 'Slideshow: in order of the names';

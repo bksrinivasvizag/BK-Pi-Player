@@ -1,6 +1,6 @@
 # BK (Pi) Player
 
-## Download BK (Pi) Player 1.7.0
+## Download BK (Pi) Player 1.7.1
 
 On the Raspberry Pi, run this one command (it downloads and installs the newest version):
 
@@ -12,9 +12,9 @@ Or download the files yourself and copy them to the Pi:
 
 | File | What it is |
 |---|---|
-| [bk-pi-player-1.7.0.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.7.0/bk-pi-player-1.7.0.tar.gz) | the player |
-| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.7.0/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.7.0.tar.gz` |
-| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.7.0/SHA256SUMS) | checksums to check the download |
+| [bk-pi-player-1.7.1.tar.gz](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.7.1/bk-pi-player-1.7.1.tar.gz) | the player |
+| [install.sh](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.7.1/install.sh) | the installer: `sudo bash install.sh --from ./bk-pi-player-1.7.1.tar.gz` |
+| [SHA256SUMS](https://github.com/bksrinivasvizag/BK-Pi-Player/releases/download/v1.7.1/SHA256SUMS) | checksums to check the download |
 
 Step by step: [INSTALL.md](INSTALL.md). The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest).
 
@@ -62,9 +62,23 @@ use `/audio/api/…`.
 **Timed changes** (under the five choices): from a time until a time the Pi is something else — for example Video player +
 Display with a YouTube link from 16:30 until 21:30, and Audio Player + Display the rest of the day.
 
-- A time has a start and an end (over midnight too), today only, every day, on chosen days or on one date. Each says what the Pi
+- A time has a start and an end (over midnight too), today only, tomorrow only, every day, on chosen days or on one date. Each says what the Pi
   is then and what the TV shows: as it was, the video queue (it starts by itself, or not), a YouTube link, pictures, videos (loop)
   or the slideshow. Two times cannot overlap; one can begin when another ends.
+- *On the TV* offers all of these, whichever choice the Pi is and whether or not they are ticked under its card. One that the
+  chosen card does not have changes *This Pi is* to a card that has it, and says so. A mode that is not ticked is used in that
+  time only; the ticks stay as they are. (For the default, saving ticks it.)
+- **What it shows can be made ready in the same window, before the time:** the slideshow's pictures, seconds, order and music;
+  the picture or the video for that day, and the default one; the video queue, also while the video player is off. The TV stays
+  as it is until the time begins. The YouTube link belongs to its time; the rest is the same each time that mode plays.
+- **The songs scheduled in a time of the video player: the window asks.** It names them (17:30, 19:30 …) and offers three answers:
+  *No, they do not play* (the audio player is off then) · *Yes, only the scheduled songs* (each plays at its time, the other music is
+  paused and goes on from its place after the time; recording schedules run too) · *Yes, and the other music goes on too*. It also says
+  whether the songs and the TV use the same sound card: on two cards both are heard; on the same one the video goes on without its
+  sound while a song plays, and is heard again after it. A song in the queue with its own set time plays only with the third answer.
+- **Sound from:** the sound card for the YouTube link, the video or the slideshow's music in that time — the default sound card
+  (the one chosen in Settings › TV), or another one, the TV itself, or no sound. It counts for that time only. The setting itself is
+  not touched, so when the time is over the sound comes from the default sound card again, also after the Pi was off meanwhile.
 - **The clock decides, also at power-on.** A Pi that is switched on at 17:00, in the middle of a 16:30 – 21:30 time, comes on as
   that time says; switched on after 21:30, it comes on as the default. A Pi without a clock chip waits up to about 20 seconds
   for internet time at power-on. Without internet it comes on as it was when it went off, and changes once its clock is right.
@@ -73,7 +87,8 @@ Display with a YouTube link from 16:30 until 21:30, and Audio Player + Display t
   hand, and to what the TV showed before.
 - **By hand:** tap another card while a time is on, and the time is set aside until its end. *Use it again* brings it back.
 - The music fades out before the audio player goes off, and goes on from its place when it is back (stopped music stays
-  stopped). A recording that runs then is ended and kept. Schedules of a player that is off do not play: the list names them.
+  stopped, and after a power-on it starts by itself only with *When the Pi starts, carry on playing*). A recording that runs then is
+  ended and kept. The list names what plays in a time and what does not.
 - The PIN of this section and the operator lock count for these times too. The times and the default are in the backup.
 
 Where things are: the new pages at `/` (Home, Video player, TV screen, Settings) and `/phone/`; the **audio
@@ -167,6 +182,11 @@ open page and the phone remote see the same thing):
 - **Scheduled songs' volume:** every schedule has its own *Volume*, on the player's own sound card too, so its songs
   sound the same every day wherever the volume slider was left. The slider turns amber while they play and is back at
   yours after them. The Pi also keeps the sound card's own volume at full (it checks before every song).
+
+**New in 1.7.1:** a timed change offers every TV option, ticked or not, and what it shows (pictures, music, videos, the video queue)
+is made ready in the same window while the TV stays as it is; *Tomorrow only*. When songs are scheduled in a time of the video
+player, the window asks whether they play. Each time can have its own sound card for the TV's sound; afterwards the default one
+is used again.
 
 **New in 1.7.0:** *Timed changes* in Settings › What this Pi does — the Pi is something else from a time until a time, then goes
 back to its default, also when it is switched on in the middle of a time
@@ -303,7 +323,7 @@ See **[INSTALL.md](INSTALL.md)** for the step by step. On the Pi, once a release
 curl -fsSL https://github.com/bksrinivasvizag/BK-Pi-Player-Releases/releases/latest/download/install.sh | sudo bash
 ```
 
-Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.7.0.tar.gz`.
+Or copy the two release files to the Pi and run `sudo bash install.sh --from ./bk-pi-player-1.7.1.tar.gz`.
 Options: `--port 8081`, `--uninstall`. The audio player is part of the app (no second install, no second port). The
 installer also sets up Bluetooth sound (BlueALSA, a pairing agent) — it stays off until turned on in Settings › Bluetooth.
 

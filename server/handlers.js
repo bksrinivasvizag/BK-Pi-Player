@@ -12,6 +12,9 @@ const SETORDER = require('./settings-order');
 const VIDEO_ONLY = ['play', 'pause', 'seek', 'speed', 'option', 'useQueue', 'queue', 'add', 'addFolder', 'youtube', 'remove', 'move', 'clear', 'setStart', 'queueExport',
   'folders', 'browse', 'search', 'folderAdd', 'pdAnswer', 'pdAuto', 'folderRemove', 'folderEnable', 'rescan', 'mkdir', 'ytResolve', 'ytAdd', 'ytJobs', 'ytClearDone', 'coll', 'collCounts', 'fav', 'collForget',
   'queueTool', 'queueUndo', 'playlists', 'playlistSave', 'playlistLoad', 'playlistDelete', 'playlistRename', 'playlistItems', 'schedules', 'scheduleSave', 'scheduleDelete', 'scheduleEnable', 'schedulerOn', 'scheduleRunNow', 'schedStop'];
+// (a timed change that will play the video queue: the queue is made ready while the video player is still off — its editor asks
+// with "prepare". Only the list changes: what is added goes to the end, nothing plays, the TV stays as it is)
+const PREPARE = ['queue', 'add', 'youtube', 'remove', 'search'];
 // (ytTool, ytUpdate, ytAuto, ytFolder, ytQuality are not here: Settings › YouTube is one section for both players, so the audio page sets them too)
 const AUDIO_QUALITIES = ['128', '192', '256', '320', 'original'];
 const VIDEO_COMMANDS = ['playpause', 'play', 'pause', 'next', 'prev', 'stop', 'black', 'shuffle', 'loop', 'stopafter', 'seek', 'jump', 'queue'];
@@ -526,6 +529,8 @@ function makeHandlers(ctx) {
   H.profileTimeSave = timed((t, x) => t.save(x));
   H.profileTimeDelete = timed((t, x) => t.remove(String(x.id || '')));
   H.profileTimeEnable = timed((t, x) => t.enable(String(x.id || ''), !!x.enabled));
+  // about a time that is being set up (nothing is saved): what is scheduled for the audio player in it, and the sound cards
+  H.profileTimeLook = (x) => (ctx.times ? ctx.times.look(x || {}) : { ok: false, error: 'Not available' });
   H.profileTimeBack = timed((t) => t.back());
   H.profileTimeDefault = timed((t, x) => t.setDefault(x));
   // the display modes a "+ Display" profile uses (the chips under its card): tiles = the ticked ones (at least one)
@@ -541,7 +546,7 @@ function makeHandlers(ctx) {
   const gated = {};
   for (const [name, fn] of Object.entries(H)) {
     gated[name] = VIDEO_ONLY.includes(name)
-      ? (p) => (feat().video ? fn(p) : { ok: false, error: SWITCHED_OFF('The video player') })
+      ? (p) => (feat().video ? fn(p) : p && p.prepare === true && PREPARE.includes(name) ? fn({ ...p, how: 'end' }) : { ok: false, error: SWITCHED_OFF('The video player') })
       : name === 'tvSet' ? (x) => (x && x.ytLink !== undefined && !feat().youtube ? { ok: false, error: SWITCHED_OFF('The YouTube link') } : fn(x))
       : fn;
   }

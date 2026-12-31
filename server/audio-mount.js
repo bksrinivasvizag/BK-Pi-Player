@@ -129,6 +129,7 @@ class AudioMount extends EventEmitter {
     const silence = ao.silence || new Silence({ dataDir, ...(ao.silenceRun ? { run: ao.silenceRun } : {}), ...(ao.silenceSaveMs ? { saveMs: ao.silenceSaveMs } : {}) });
     const player = new Player({ cfg, library, durations, youtube, makeEngine, log, version: o.version, hostname: os.hostname(), timers: ao.timers, hwVolume,
       uptime: ao.uptime, liveRetryDelays: ao.liveRetryDelays, schedFade: ao.schedFade, folderQueue, playLog: logs.play, silence, annMs: ao.annMs });
+    player.quietNow = o.quietNow || null;            // (a timed change in which only the scheduled songs play)
     // the operator lock: a PIN for Settings and the Scheduler (lock.js; http.js asks it before each request)
     const { OperatorLock } = require('./audio/lock');
     const lock = new OperatorLock({ cfg, ...(ao.lockNow ? { now: ao.lockNow } : {}) });

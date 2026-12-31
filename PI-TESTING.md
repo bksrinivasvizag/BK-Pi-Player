@@ -78,6 +78,14 @@ player inside this app (it ran on a Pi as the separate BK Audio Player, but the 
     With the music on a USB card and the video's sound on the TV (HDMI): both are heard. With both on the same card: the video is muted while a song plays and its sound comes back about 2 s after the song stops.
     Both Schedulers run (a scheduled song and a scheduled video at the same time). Companion: the audio player's buttons work through `/audio/api/…`.
 - [ ] Switching from Audio Player + Display to Video player while a song plays: the song stops, the sound card is let go, the TV keeps its sound.
+- [ ] Timed changes (1.7.1), only *Videos (loop)* ticked under Audio Player + Display and only *YouTube link* under Video player + Display: add a time with the
+      Slideshow and add two pictures to it in the same window — the TV stays on its video; at the time the slideshow plays; after it Videos (loop) again,
+      and the ticks are as before. The same with "its queue plays" and a video added there.
+- [ ] Timed changes (1.7.1), a time of ten minutes with a YouTube link and an audio schedule in the middle of it: the window asks whether the song plays.
+  - [ ] *Yes, only the scheduled songs*, the songs on the USB sound card, the TV on HDMI: the music fades out, YouTube is heard, the song plays at its time and
+        both are heard; afterwards the music goes on from its place.
+  - [ ] The same with *Sound from* = the USB sound card: YouTube is silent while the song plays, and is heard again within a few seconds after it.
+  - [ ] After that time the TV's sound comes from the HDMI cable again (Settings › TV still says so) — also when the Pi was switched off in it.
 - [ ] Timed changes (1.7.0), a time of ten minutes with Video player + Display and a YouTube link, the default Audio Player + Display with Videos (loop):
   - [ ] Music plays before it: it fades out, the YouTube link is on the TV (sound too); at the end the videos are back and the music goes on from its place.
   - [ ] Switch the Pi off, and on again in the middle of a time: it comes on as the video player, straight to YouTube (after the start screen).

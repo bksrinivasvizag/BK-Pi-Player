@@ -23,9 +23,11 @@
 .dlg-body .pt-box.pt-box button:disabled { opacity: .6; cursor: default; }
 .dlg-body .pt-box.pt-box button.pt-main { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 28%, var(--chip)); font-weight: 600; }
 .pt-ed { display: grid; gap: 10px; }
+/* (a long name of a sound card does not make the window wider than a phone) */
+.pt-box, .pt-ed, .pt-c, .pt-ask > div, .pt-sn { grid-template-columns: minmax(0, 1fr); }
 .pt-f { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }
 .pt-times label { display: inline-flex; align-items: center; gap: 8px; }
-.pt-box select, .pt-box input[type=time], .pt-box input[type=date], .pt-box input[type=url] { box-sizing: border-box; min-height: 38px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--input); color: var(--text); font: inherit; color-scheme: dark; }
+.pt-box select, .pt-box input[type=time], .pt-box input[type=date], .pt-box input[type=url], .pt-box input[type=search] { box-sizing: border-box; min-height: 38px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--input); color: var(--text); font: inherit; color-scheme: dark; }
 .theme-serene :is(.pt-box select, .pt-box input) { color-scheme: light; }
 .pt-box select { flex: 1 1 220px; min-width: 0; }
 .pt-box input[type=url] { flex: 1 1 260px; min-width: 0; }
@@ -33,6 +35,39 @@
 .pt-links { max-height: 150px; overflow-y: auto; }
 .dlg-body .pt-box.pt-box .pt-links button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dlg-body .pt-box.pt-box .pt-links button.on, .dlg-body .pt-box.pt-box .pt-seg button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.pt-moved { padding: 6px 10px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); font-size: .93em; }
+/* what the TV shows then: its pictures, videos, queue */
+.pt-c { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.pt-c:empty, .pt-up:empty { display: none; }
+.pt-sn { display: grid; gap: 4px; }
+.pt-sn:empty, [data-pt-sound]:empty { display: none; }
+/* the question about the scheduled songs */
+.pt-ask { border-color: var(--accent); }
+.pt-ask > div, .pt-ask #ptsongsq { display: grid; gap: 8px; }
+.pt-ask #ptsongsq { gap: 2px; }
+.pt-opt { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.pt-opt:hover, .pt-opt:has(input:checked) { border-color: var(--accent); }
+.pt-opt:has(input:checked) { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.pt-opt input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
+.pt-opt span { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.pt-ch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.pt-ch button { margin-left: auto; }
+.pt-grow { flex: 1 1 220px; }
+.pt-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; max-height: 260px; overflow-y: auto; }
+.dlg-body .pt-box.pt-box .pt-pics button { display: grid; gap: 4px; min-width: 0; padding: 4px; text-align: left; }
+.pt-pics img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 5px; background: #000; }
+.pt-pics span { overflow: hidden; font-size: .82em; text-overflow: ellipsis; white-space: nowrap; }
+.dlg-body .pt-box.pt-box .pt-pics button[aria-pressed=false] { border-style: dashed; }
+.pt-pics button[aria-pressed=false] img { opacity: .3; filter: grayscale(1); }
+.pt-pics button[aria-pressed=false] span { text-decoration: line-through; }
+.pt-day { display: flex; flex-wrap: wrap; gap: 12px; }
+.pt-day > img, .pt-day > i { flex: none; width: 150px; aspect-ratio: 16 / 10; object-fit: contain; border-radius: 6px; background: #000; }
+.pt-day > div { flex: 1 1 220px; display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.pt-q { display: grid; max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+.pt-q > div { display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-bottom: 1px solid var(--border); }
+.pt-q > div:last-child { border-bottom: 0; }
+.pt-q > div.on { box-shadow: inset 3px 0 0 var(--accent); }
+.pt-q span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pt-err { color: #ff6b6b; }
 .pt-err:empty { display: none; }
 .pt-btns { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -41,5 +76,5 @@
   .pt-row { flex-wrap: wrap; }
   .pt-t { flex-basis: calc(100% - 34px); }
   .pt-act { margin-left: 30px; }
-  .dlg-body .pt-box.pt-box button, .pt-box select, .pt-box input[type=time], .pt-box input[type=date], .pt-box input[type=url] { min-height: 44px; }
+  .dlg-body .pt-box.pt-box button, .pt-box select, .pt-box input[type=time], .pt-box input[type=date], .pt-box input[type=url], .pt-box input[type=search] { min-height: 44px; }
 }

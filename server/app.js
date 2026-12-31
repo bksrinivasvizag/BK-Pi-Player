@@ -61,7 +61,9 @@ async function createApp(opts = {}) {
   if (Profiles.valid(forced)) cfg.set({ profile });
   let started = false;
   const picks = () => cfg.get('displayModes', {}) || {};             // the ticked display modes of the "+ Display" profiles
-  const pinfo = () => Profiles.describe(profile, picks());
+  // (a timed change that is on may show a mode that is not ticked: it counts as ticked for that time — profile-times.js)
+  let times = null;
+  const pinfo = () => Profiles.describe(profile, times ? times.picksNow(picks()) : picks(), !!(times && times.songsNow()));
   let storage;
   let audio = null;
   const library = new Library({ remoteRoots: () => (storage ? storage.remoteRoots() : []) });
@@ -123,6 +125,7 @@ async function createApp(opts = {}) {
   const setKey = (k) => { cfg.set({ remote: { ...cfg.get('remote', {}), key: k } }); cfg.saveNow(); setTimeout(() => { if (server) server.dropClients(); if (audio) audio.dropClients(); }, 200); };
   // the audio player: built when the profile has it on (audio-mount.js)
   audio = new AudioMount({ cfg, paths, dataDir, musicDir: audioDir, tvDir: path.join(videoDir, 'TV'), toolDir: path.join(dataDir, 'tools'), storage, system, tv, version: VERSION, port, engineKind, log,
+    quietNow: () => !!times && times.songsNow() === 'scheduled',
     saveAll: () => { if (videoOn) player.save(); },       // (a settings backup holds the video player's queue too: as it is now)
     getKey, setKey, opts: opts.audio || {}, webDir: path.join(ROOT, 'audio', 'web'), phoneDir: path.join(ROOT, 'audio', 'phone') });
   audio.on('change', () => player.emit('change'));
@@ -180,11 +183,28 @@ async function createApp(opts = {}) {
   // Settings › What this Pi does › Timed changes (profile-times.js): "profile" is what runs now; what was chosen by hand is
   // in the settings (cfg profile), and a time that is on now goes before it
   let queueT = null;
-  const times = new ProfileTimes({ cfg, tv, log, now: opts.tvNow, bootWaitMs: opts.profileBootMs, current: () => profile,
+  times = new ProfileTimes({ cfg, tv, log, now: opts.tvNow, bootWaitMs: opts.profileBootMs, current: () => profile,
     off: () => profile === Profiles.INTERNAL, toast: (m) => { player.toast(m); if (audio && audio.running) audio.player.toast(m); },
     clock12: () => (audio && audio.running ? !!audio.player.S.clock12 : !!cfg.get('audio.clock12')),
     // (tvTo: what the TV shows from now on — set before the parts change, so it does not show something else for a moment)
-    apply: async (p, tvTo) => { profile = p; if (tvTo) tv.timedSet(tvTo); await applyProfile(); },
+    // (a time in which only the scheduled songs play: the music fades out before, and goes on after it. quick: by hand)
+    apply: async (p, tvTo, quick = false) => {
+      profile = p; const quiet = times.songsNow() === 'scheduled', music = (on) => (audio && audio.running && audio.player ? audio.player.setQuiet(on, quick ? 0.4 : undefined) : null);
+      if (quiet) await music(true);
+      if (tvTo) tv.timedSet(tvTo);
+      await applyProfile();
+      if (!quiet) await music(false);
+    },
+    // the sound cards then: tv, the TV's while it shows that mode, with that choice of its card ('': as in the settings; null:
+    // it has no sound — note: why, when it should have) · usual: the one of the settings · list: to choose from · of(card): a schedule's own card
+    // ('main': the audio player's) → { card: its name, same: the TV's sound comes from it too }
+    cards: (mode, pick = '', pickName = '') => {
+      const on = audio && audio.running && audio.player, list = (on ? audio.player.devList : sound.list) || [], own = (on ? audio.player.outCard() : cfg.get('audio.outputDeviceId')) || 'default';
+      const name = (id) => (list.find(d => d.id === id) || {}).label || (id === 'default' || id === 'auto' ? 'System default' : (id === own && cfg.get('audio.outputDeviceName')) || 'another sound card');
+      const o = tv.opts(), ports = tv.ports() || [], port = tv.portFor(o, ports) || ports.find(p => p.id === o.port) || null, tvs = (x) => tv.soundDev({ ...o, mode: mode || o.mode, ...x }, port);
+      const s = tvs(pick ? { sound: pick, soundName: pickName } : {}), d = s.d, u = tvs({}).d;
+      return { tv: d ? d.label || name(d.id) : null, note: s.note || '', muted: o.mute || !o.volume, sound: o.sound, usual: o.sound === 'off' ? 'no sound' : u ? u.label || name(u.id) : o.sound === 'tv' ? tv.tvSoundLabel() : o.soundName || '', hdmi: tv.tvSoundLabel(), list: list.filter(x => x.id !== 'default' && x.id !== 'auto').map(x => ({ id: x.id, label: x.label })), of: (card) => { const id = !card || card === 'main' ? own : card; return { card: name(id), same: !!d && tv.cardKey(d.id) === tv.cardKey(id) }; } };
+    },
     fade: async () => { if (audio && audio.running && audio.player) await audio.player.fadeAway(); },
     // the video player's queue starts once the TV is ready for it (after the start screen); a video that plays by then stays
     play: (still) => {
@@ -199,6 +219,7 @@ async function createApp(opts = {}) {
       queueT = setInterval(go, opts.resumeTick || 1000); queueT.unref?.();
     } });
   tv.timedShow = () => times.showNow();
+  tv.timedSound = () => times.soundNow();
   async function setProfile(p) {
     if (!Profiles.valid(p)) return { ok: false, error: 'Choose one of: ' + Profiles.PROFILES.join(', ') };
     if (profile === Profiles.INTERNAL) { profile = p; cfg.set({ profile: p }); cfg.saveNow(); await applyProfile(); return { ok: true, ...pinfo() }; }

@@ -53,11 +53,12 @@ function picked(p, picks) {
   return list.length ? list : all.slice();
 }
 
-// picks: the saved "displayModes" (see DISPLAY)
-function describe(profile, picks) {
+// picks: the saved "displayModes" (see DISPLAY) · audioToo: the audio player runs beside it (a timed change in which the
+// scheduled songs play: profile-times.js) — its tile is there, as with Audio Player + Video player
+function describe(profile, picks, audioToo = false) {
   const p = known(profile) ? profile : DEFAULT_PROFILE, s = SPEC[p];
   const pk = picked(p, picks);
-  const tiles = pk ? [s.tiles[0], ...pk] : s.tiles;
+  const own = pk ? [s.tiles[0], ...pk] : s.tiles, extra = audioToo && !own.includes('audio'), tiles = extra ? ['audio', ...own] : own;
   const tvModes = tiles.map(t => (t === 'video' ? 'queue' : t)).filter(t => t !== 'audio');
   return {
     profile: p, label: LABELS[p],
@@ -65,8 +66,8 @@ function describe(profile, picks) {
     // audio: the audio player (with its own YouTube music) · video: the video player (queue on the TV) · display: the TV's
     // picture / video / slideshow modes · youtube: the video player's YouTube window and Settings › YouTube (the TV's
     // YouTube-link mode itself is the tile 'youtube', which can be unticked) — every profile with the video player has it
-    features: { audio: s.tiles.includes('audio'), video: s.tiles.includes('video'), display: s.display, youtube: s.tiles.includes('video') },
-    tvModes, direct: s.direct,
+    features: { audio: extra || s.tiles.includes('audio'), video: s.tiles.includes('video'), display: s.display, youtube: s.tiles.includes('video') },
+    tvModes, direct: extra ? null : s.direct,
     // the display modes this profile may use, ticked or not (the chips under its card)
     choices: (DISPLAY[p] || []).map(id => ({ id, label: TILE_LABELS[id], on: pk.includes(id) })),
     summary: tiles.map(t => TILE_LABELS[t]).join(' · '),

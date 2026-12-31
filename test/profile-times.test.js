@@ -202,3 +202,197 @@ test('a time of today that is over does not stand in the way of a new one at the
   assert.equal((await env.H.profileTimeSave({ ...EVENING, from: '09:28', until: '10:00' })).ok, false); await env.go(day(9, 30));
   await save(env, { from: '09:28', until: '10:00' }); assert.equal(env.is(), 'video+display'); assert.equal((await env.H.profile()).times.length, 2); await env.off();
 });
+
+// ---- every TV option in a time, ticked under its card or not (1.7.1) ----
+const LOOPS = { displayModes: { 'audio+display': ['videos'], 'video+display': ['youtube'] } };        // (as on the Pi it was asked for)
+const ticked = (env) => env.app.cfg.get('displayModes');
+
+test('a time may show a mode that is not ticked: tomorrow at 17:00 the slideshow in Video player + Display; the ticks stay as they were', async () => {
+  const env = await on(day(12, 0), { profile: 'audio+display', up: 9999, cfg: LOOPS }); assert.equal(env.tv(), 'videos');
+  assert.equal((await env.H.profileTimeDefault({ profile: 'audio+display', show: 'videos' })).ok, true);
+  await save(env, { from: '16:30', until: '21:30', repeat: 'today' }); await save(env, { from: '17:00', until: '18:00', show: 'slideshow', link: '', repeat: 'date', date: '2027-01-01' });
+  assert.equal(env.tv(), 'videos', 'saving changes nothing on the TV'); assert.equal(env.is(), 'audio+display'); assert.deepEqual(ticked(env), LOOPS.displayModes);
+  // today: YouTube, then the default
+  await env.go(day(16, 30)); assert.deepEqual([env.is(), env.tv(), env.app.tv.opts().ytLink], ['video+display', 'youtube', YT]);
+  await env.go(day(21, 30)); assert.deepEqual([env.is(), env.tv()], ['audio+display', 'videos']);
+  // tomorrow
+  await env.go(day(16, 59, 32)); assert.equal(env.is(), 'audio+display');
+  await env.go(day(17, 0, 32)); assert.deepEqual([env.is(), env.tv()], ['video+display', 'slideshow']);
+  let r = await env.H.profile(); assert.deepEqual(r.tvModes, ['queue', 'youtube', 'slideshow'], 'for its time it is there like the ticked ones'); assert.deepEqual(ticked(env), LOOPS.displayModes);
+  assert.equal(r.profiles.find(p => p.id === 'video+display').choices.find(c => c.id === 'slideshow').on, false, 'the chip is not ticked');
+  await env.app.applyProfile(); assert.equal(env.tv(), 'slideshow', 'it stays');
+  // …also when the Pi is switched on in the middle of it
+  const root = await env.off(), e = await on(day(17, 20, 32), { root }); assert.deepEqual([e.is(), e.tv()], ['video+display', 'slideshow']);
+  await e.go(day(18, 0, 32)); assert.deepEqual([e.is(), e.tv()], ['audio+display', 'videos']); assert.deepEqual(ticked(e), LOOPS.displayModes);
+  assert.equal((await e.H.profileSet({ profile: 'video+display' })).ok, true); r = await e.H.profile(); assert.deepEqual(r.tvModes, ['queue', 'youtube'], 'afterwards as ticked'); await e.off();
+});
+
+test('another choice of the ticks while such a time is on is saved as chosen — without the mode of the time', async () => {
+  const env = await on(day(16, 0), { profile: 'audio+display', up: 9999, cfg: LOOPS }); await save(env, { show: 'slideshow', link: '' }); await env.go(day(16, 30)); assert.equal(env.tv(), 'slideshow');
+  assert.equal((await env.H.profileModes({ profile: 'audio+display', tiles: ['videos', 'pictures'] })).ok, true); assert.deepEqual(ticked(env), { 'audio+display': ['pictures', 'videos'], 'video+display': ['youtube'] });
+  assert.equal((await env.H.profileModes({ profile: 'video+display', tiles: ['youtube', 'pictures'] })).ok, true); assert.deepEqual(ticked(env)['video+display'], ['pictures', 'youtube']); assert.equal(env.tv(), 'slideshow', 'the time goes on'); await env.off();
+});
+
+test('the default shows a mode that is not ticked: it is ticked when it is saved, and again when the Pi comes back to it', async () => {
+  const env = await on(day(16, 0), { profile: 'audio+display', up: 9999, cfg: LOOPS });
+  const r = await env.H.profileTimeDefault({ profile: 'audio+display', show: 'slideshow' }); assert.match(r.msg, /ticked under its card too/); assert.deepEqual(ticked(env)['audio+display'], ['videos', 'slideshow']); assert.equal(env.tv(), 'videos', 'the TV stays as it is');
+  await save(env, {}); await env.go(day(16, 30)); await env.H.profileModes({ profile: 'audio+display', tiles: ['videos'] });
+  await env.go(day(21, 30)); assert.deepEqual([env.is(), env.tv()], ['audio+display', 'slideshow']); assert.deepEqual(ticked(env)['audio+display'], ['videos', 'slideshow']); await env.off();
+});
+
+test('what a time needs is made ready before it: the TV and the music stay as they are, nothing starts', async () => {
+  const env = await on(day(12, 0), { profile: 'audio+display', up: 9999, cfg: LOOPS }), { app, H } = env, films = env.films;
+  await app.library.load([{ path: path.join(env.root, 'videos'), enabled: true }]); await until(() => app.library.folders.every(f => !f.scanning)); const seq = app.tv.cur && app.tv.cur.name;
+  // the video queue, while the video player is off: only its list
+  assert.match((await H.add({ paths: [films[0]] })).error, /switched off/); assert.match((await H.play({ id: 'x', prepare: true })).error, /switched off/); assert.match((await H.clear({ prepare: true })).error, /switched off/);
+  assert.deepEqual((await H.search({ q: 'v', prepare: true })).items.map(x => path.basename(x.path)).sort(), ['v1.mp4', 'v2.mp4']);
+  assert.equal((await H.add({ paths: films, how: 'now', prepare: true })).added, 2); assert.equal((await H.youtube({ text: YT, how: 'now', prepare: true })).added, 1);
+  let q = await H.queue({ prepare: true }); assert.equal(q.items.length, 3); assert.equal((await H.remove({ ids: [q.items[2].id], prepare: true })).ok, true); await settle();
+  assert.deepEqual([env.is(), env.tv(), app.player.playing], ['audio+display', 'videos', false]); assert.equal(app.tv.cur && app.tv.cur.name, seq);
+  // the slideshow's settings
+  assert.equal((await H.tvSet({ slideSecs: 20, slideOrder: 'shuffle' })).ok, true); assert.deepEqual([env.tv(), app.tv.opts().slideSecs], ['videos', 20]);
+  // kept over a restart, and played at the time
+  await save(env, { profile: 'video', show: 'play', link: '' }); const root = await env.off(), e = await on(day(16, 29), { root, up: 9999 }); assert.equal((await e.H.queue({ prepare: true })).items.length, 2);
+  await e.go(day(16, 30)); assert.equal(e.is(), 'video'); assert.ok(await until(() => e.app.player.playing), 'the queue plays'); assert.equal(e.app.player.cur().path, films[0]); await e.off();
+});
+
+test('a video for the queue is sent while the video player is off — only from the editor of the times', async () => {
+  const env = await on(day(12, 0), { profile: 'audio+display', up: 9999 }), k = env.app.cfg.get('remoteKey') || env.app.ctx.getKey(), dir = path.join(env.root, 'videos');
+  const send = (x) => fetch(`http://127.0.0.1:${env.app.port}/api/upload?dir=${encodeURIComponent(dir)}&name=new.mp4${x}`, { method: 'POST', headers: { 'X-Key': k, 'Sec-Fetch-Site': 'same-origin' }, body: 'film' }).then(r => r.json());
+  assert.match((await send('')).error, /switched off/); const r = await send('&prepare=1'); assert.equal(r.ok, true, r.error); assert.ok(fs.existsSync(path.join(dir, 'new.mp4')));
+  assert.equal((await env.H.add({ paths: [r.path], prepare: true })).added, 1); assert.equal(env.is(), 'audio+display'); await env.off();
+});
+
+// the editor itself (web/profile-times.js), in a page of a few lines: what it draws, and what it does with a choice
+function editor(P, answers = {}) {
+  const vm = require('vm'), on = {}, sent = [], some = () => ({ innerHTML: '', textContent: '', dataset: {}, contains: () => false, querySelector: () => null }), el = some(), parts = { '[data-pt-content]': el, '[data-pt-songs]': some(), '[data-pt-sound]': some(), '[data-pt-soundnote]': some(), '.pt-err': some() };
+  const box = { innerHTML: '', offsetParent: 1, classList: { add() {} }, addEventListener: (n, f) => { (on[n] = on[n] || []).push(f); }, querySelector: (s) => parts[s] || null };
+  const w = { document: { hidden: false, activeElement: null, body: {} }, setInterval: () => 0, clearInterval() {}, console, encodeURIComponent }; w.window = w;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../web/profile-times.js'), 'utf8'), w);
+  w.BkTimes.mount(box, { post: async (n, b) => { sent.push([n, JSON.parse(JSON.stringify(b))]); return answers[n] || { ok: true, ...P }; }, pin: async () => null, confirm: async () => true, say() {}, changed() {}, reload() {}, key: () => 'k', token: () => '' }); w.BkTimes.render(P);
+  const fire = (n, t) => (on[n] || []).forEach(f => f({ type: n, target: t, preventDefault() {} }));
+  return { box, el, songs: parts['[data-pt-songs]'], sound: parts['[data-pt-sound]'], note: parts['[data-pt-soundnote]'], sent, click: (d) => { const b = { dataset: d, closest: (s) => (/button/.test(s) ? b : null) }; fire('click', b); }, pick: (d, value) => fire('change', { dataset: d, value, matches: () => true }) };
+}
+test('the editor: every TV option is offered whichever card is chosen; one the card lacks changes the card, and says so', async () => {
+  const env = await on(day(12, 0), { profile: 'audio+display', up: 9999, cfg: LOOPS }), P = await env.H.profile(), tv = await env.H.tv(); await env.off();
+  const shows = (h) => [...h.slice(h.indexOf('data-f="show"')).split('</select>')[0].matchAll(/value="(\w*)"/g)].map(m => m[1]).filter(Boolean).sort(), chosen = (h, f) => (/value="([^"]*)" selected/.exec(h.slice(h.indexOf(`data-f="${f}"`)).split('</select>')[0]) || [])[1];
+  const all = ['pictures', 'play', 'queue', 'slideshow', 'videos', 'youtube'];
+  for (const p of ['audio', 'video', 'audio+display', 'video+display', 'audio+video']) { const e = editor(P, { tv }); e.click({ pt: 'add' }); e.pick({ f: 'profile' }, p); assert.deepEqual(shows(e.box.innerHTML), all, p); assert.equal(chosen(e.box.innerHTML, 'profile'), p); }
+  const goes = { 'video youtube': 'video+display', 'video slideshow': 'video+display', 'audio slideshow': 'audio+display', 'audio youtube': 'video+display', 'audio play': 'audio+video', 'audio+display videos': 'audio+display', 'audio+display youtube': 'video+display', 'audio+display play': 'audio+video', 'audio+video pictures': 'audio+display', 'audio+video queue': 'audio+video', 'video+display slideshow': 'video+display' };
+  for (const [k, to] of Object.entries(goes)) {
+    const [p, s] = k.split(' '), e = editor(P, { tv }); e.click({ pt: 'add' }); e.pick({ f: 'profile' }, p); e.pick({ f: 'show' }, s); const h = e.box.innerHTML;
+    assert.deepEqual([chosen(h, 'profile'), chosen(h, 'show')], [to, s], k); assert.equal(/class="pt-moved"/.test(h), p !== to, k); assert.equal(/data-f="link"/.test(h), s === 'youtube', k);
+  }
+  // example 2, as it is sent: tomorrow, the slideshow (not ticked: it says so)
+  const e = editor(P, { tv }); e.click({ pt: 'add' }); e.pick({ f: 'profile' }, 'video+display'); e.pick({ f: 'show' }, 'slideshow'); assert.match(e.box.innerHTML, /Slideshow is not ticked under Video player \+ Display/);
+  await wait(5); assert.match(e.el.innerHTML, /\+ Add pictures/); assert.match(e.el.innerHTML, /The TV stays as it is now/); assert.match(e.el.innerHTML, /data-ptf="slideSecs"/);
+  e.pick({ f: 'from' }, '17:00'); e.pick({ f: 'until' }, '18:00'); e.click({ ptr: 'tomorrow' }); e.click({ pt: 'save' }); await wait(5);
+  const s = e.sent.find(x => x[0] === 'profileTimeSave')[1]; assert.deepEqual([s.from, s.until, s.profile, s.show, s.repeat, s.date], ['17:00', '18:00', 'video+display', 'slideshow', 'date', '2027-01-01']);
+  assert.ok(!e.sent.some(x => x[1] && (x[1].mode || x[1].enabled === true && x[0] === 'tvSet')), 'the TV is not asked to change');
+});
+
+// ---- the scheduled songs in a time of the video player: do they play · the sound card of that time ----
+const USB = 'alsa/plughw:CARD=Device,DEV=0', HDMI = 'alsa/plughw:CARD=vc4hdmi0,DEV=0', CARDS = [{ id: USB, label: 'USB sound card' }, { id: HDMI, label: 'HDMI 0' }];
+const SCHED = (songs, more = {}) => ({ 'audio.schedules': [{ id: 'x', name: 'Evening', times: ['17:30', '19:30'], repeat: 'daily', songs: songs.map(p => ({ path: p, name: path.basename(p, '.mp3') })), after: 'resume', card: 'main', volume: 80, enabled: true, ...more }] });
+// (card: the audio player's · music: the first song plays, 40 seconds in)
+async function songsOn(at, { root, up = 9999, card = USB, music = true, times = [], cfg = {} } = {}) {
+  const engines = {}, dev = CARDS.map(c => ({ name: c.id, description: c.label }));
+  const env = await on(at, { root, up, ...(root ? {} : { profile: 'audio+display' }), cfg: { 'audio.outputDeviceId': card, ...cfg }, audio: { engine: (n) => (engines[n] = new MockEngine(n, { devices: dev })), schedFade: 0.05 } });
+  env.engines = engines; env.app.tv.devices = () => CARDS; env.P = () => env.app.audio.player; env.sound = () => { const s = env.app.tv.screen.sound; return s && s.device; };
+  env.playing = () => { const p = env.music(); return p && p.playing ? p.S.queue[p.S.current].name.replace('__300s', '') : ''; }; env.quick = () => { const p = env.music(); if (p) p.fadeNow = () => 0.1; }; env.quick();
+  if (!root) { await env.app.tv.set({ enabled: true, mode: 'videos', sound: 'tv' }); env.app.cfg.set(SCHED([env.songs[1]])); }
+  for (const x of times) await save(env, x);
+  if (music && !root) { await env.app.audio.handlers.add({ paths: [env.songs[0]] }); await env.app.audio.handlers.playAt({ i: 0, id: env.P().entryId(env.P().S.queue[0]) }); await until(() => env.P().playing); env.engines.main.advance(40); }
+  // the scheduled song of that time plays, and ends
+  env.song = async (t) => { env.app.tv.lent = {}; env.now = t; const ok = await until(() => env.playing() === 'b'); await env.app.tv.apply(); return ok; };
+  env.ends = async () => { env.engines.main.advance(1e6); await until(() => env.playing() !== 'b'); await wait(30); env.app.tv.lent = {}; await env.app.tv.apply(); };
+  return env;
+}
+
+test('“only the scheduled songs”: the music pauses and lets go of its card, each song plays at its time, then the music goes on from its place', async () => {
+  const env = await songsOn(day(16, 0), { times: [{ songs: 'scheduled' }] }), { app } = env; assert.equal(env.playing(), 'a');
+  await env.go(day(16, 30)); assert.equal(env.is(), 'video+display'); assert.equal(env.tv(), 'youtube'); assert.ok(app.audio.running, 'the audio player stays'); assert.equal(env.playing(), ''); assert.deepEqual(app.audio.soundInUse(), []); assert.match(env.toasts.at(-1), /until 21:30 · only the scheduled songs play$/);
+  const r = await env.H.profile(); assert.deepEqual([r.features.audio, r.features.video, r.tiles[0].id, r.direct], [true, true, 'audio', null]); assert.deepEqual([r.times[0].plays.map(m => m.at), r.times[0].missed, r.times[0].asked], [['17:30', '19:30'], [], true]);
+  await env.go(day(17, 0)); await wait(60); assert.equal(env.playing(), '', 'nothing by itself');
+  assert.ok(await env.song(day(17, 30))); assert.equal(env.tv(), 'youtube'); await env.ends(); assert.equal(env.playing(), '', 'quiet again'); assert.deepEqual(app.audio.soundInUse(), []);
+  assert.ok(await env.song(day(19, 30))); await env.ends();
+  await env.go(day(21, 30)); assert.equal(env.is(), 'audio+display'); assert.ok(await until(() => env.playing() === 'a')); assert.ok(Math.abs(env.P().pos - 40) < 3, String(env.P().pos)); assert.equal(env.tv(), 'videos'); assert.equal((await env.H.profile()).timeNow, null); await env.off();
+});
+
+test('“they do not play” (also a time saved before this choice was there): the audio player is off; “the music goes on too”: nothing of it changes', async () => {
+  for (const songs of ['off', undefined]) { const e = await songsOn(day(16, 0), { times: [{ songs }] }); await e.go(day(16, 30)); assert.equal(e.app.audio.running, false); const t = (await e.H.profile()).times[0]; assert.deepEqual([t.missed.map(m => m.at), t.plays, t.asked], [['17:30', '19:30'], [], songs === 'off']); await e.go(day(17, 30)); await wait(60); await e.go(day(21, 30)); e.quick(); assert.ok(await until(() => e.playing() === 'a')); await e.off(); }
+  const env = await songsOn(day(16, 0), { times: [{ songs: 'all' }] }), vols = []; env.engines.main.setVolume = (v) => vols.push(v);
+  await env.go(day(16, 30)); assert.equal(env.is(), 'video+display'); assert.equal(env.playing(), 'a'); assert.deepEqual(vols, [], 'no fade'); assert.match(env.toasts.at(-1), / · the music goes on$/);
+  assert.ok(await env.song(day(17, 30))); await env.ends(); assert.ok(await until(() => env.playing() === 'a'), 'back to the music'); await env.go(day(21, 30)); assert.equal(env.playing(), 'a'); await env.off();
+});
+
+test('the sound cards: on the same one the video is silent only while a song plays; on two, both are heard', async () => {
+  const same = await songsOn(day(16, 0), { card: HDMI, times: [{ songs: 'scheduled' }] }); await same.app.tv.apply(); assert.equal(same.sound(), null, 'the music has it');
+  await same.go(day(16, 30)); same.app.tv.lent = {}; await same.app.tv.apply(); assert.equal(same.sound(), HDMI, 'the music let go of it'); assert.ok(await same.song(day(17, 30))); assert.equal(same.sound(), null); assert.match(same.app.tv.brief().soundNote, /^Muted while the music plays on “HDMI 0”/); await same.ends(); assert.equal(same.sound(), HDMI); await same.off();
+  const two = await songsOn(day(16, 0), { times: [{ songs: 'scheduled' }] }); await two.go(day(16, 30)); await two.app.tv.apply(); assert.equal(two.sound(), HDMI); assert.ok(await two.song(day(17, 30))); assert.equal(two.sound(), HDMI, 'both are heard'); await two.off();
+});
+
+test('switched on in the middle of the time: it is quiet, the scheduled songs play, and music starts by itself afterwards only with “carry on playing”', async () => {
+  for (const [boot, up, after] of [[false, 30, ''], [true, 30, 'a'], [false, 9999, 'a']]) {
+    const env = await songsOn(day(16, 0), { times: [{ songs: 'scheduled' }], cfg: { 'audio.resumeOnBoot': boot } }); await env.go(day(17, 0)); const root = await env.off();
+    const e = await songsOn(day(18, 0), { root, up }); assert.equal(e.is(), 'video+display'); assert.equal(e.tv(), 'youtube'); assert.ok(e.app.audio.running); await wait(40); assert.equal(e.playing(), '');
+    assert.ok(await e.song(day(19, 30))); await e.ends(); assert.equal(e.playing(), ''); e.up = 9999; await e.go(day(21, 30)); if (after) assert.ok(await until(() => e.playing() === after)); else { await wait(80); assert.equal(e.playing(), '', 'a power-on does not start the music'); } await e.off();
+  }
+  // the audio player off in that time: the same after a power-on
+  const env = await songsOn(day(16, 0), { times: [{ songs: 'off' }] }); await env.go(day(17, 0)); const root = await env.off(), e = await songsOn(day(18, 0), { root, up: 30 }); e.up = 9999; await e.go(day(21, 30)); await wait(80); assert.equal(e.is(), 'audio+display'); assert.equal(e.playing(), ''); await e.off();
+});
+
+test('the choice is changed while the time is on: at once, and the music still goes on afterwards; stopped or started by hand: that counts', async () => {
+  const env = await songsOn(day(16, 0), { times: [{ songs: 'scheduled' }] }), set = async (songs) => { const t = (await env.H.profile()).times[0]; await save(env, { id: t.id, songs }); env.quick(); }; await env.go(day(17, 0));
+  await set('off'); assert.equal(env.app.audio.running, false); assert.equal(env.is(), 'video+display'); await set('scheduled'); assert.ok(env.app.audio.running); await wait(40); assert.equal(env.playing(), ''); assert.ok(await env.song(day(17, 30)));
+  await set('off'); assert.equal(env.app.audio.running, false); await set('all'); assert.ok(await until(() => env.playing() === 'a'), 'the music, from its place'); assert.ok(Math.abs(env.P().pos - 40) < 3, String(env.P().pos)); await set('scheduled'); assert.equal(env.playing(), '');
+  assert.equal(env.app.tv.opts().ytLink, YT); await env.go(day(21, 30)); assert.ok(await until(() => env.playing() === 'a'));
+  // by hand: Stop — it stays silent afterwards; Play — it plays on, and through the end
+  await env.go(day(16, 30, 32)); assert.equal(env.playing(), ''); env.app.audio.handlers.cmd({ name: 'stop' }); await env.go(day(21, 30, 32)); await wait(60); assert.equal(env.playing(), '');
+  await env.go(day(16, 30, 33)); env.app.audio.handlers.cmd({ name: 'play' }); assert.ok(await until(() => env.playing() === 'a')); await env.go(day(21, 30, 33)); assert.equal(env.playing(), 'a'); await env.off();
+});
+
+test('a schedule that ends with “stop”: the music does not come back after the time; a queue song with its own set time does not play in it', async () => {
+  const env = await songsOn(day(16, 0), { times: [{ songs: 'scheduled' }] }); env.app.cfg.set(SCHED([env.songs[1]], { after: 'stop' })); await env.go(day(16, 30)); assert.ok(await env.song(day(17, 30))); await env.ends(); await env.go(day(21, 30)); await wait(80); assert.equal(env.playing(), ''); await env.off();
+  const q = await songsOn(day(16, 0), { music: false }), at = day(18, 5).getTime(); await q.app.audio.handlers.add({ paths: [q.songs[0]] }); q.app.cfg.set({ 'audio.queueTiming': [{ k: 0, p: q.songs[0], at }] });
+  let t = (await save(q, { songs: 'scheduled' })).times[0]; assert.deepEqual([t.plays.map(m => m.at), t.missed.map(m => `${m.at} ${m.what}`)], [['17:30', '19:30'], ['18:05 queue']]); t = (await save(q, { id: t.id, songs: 'all' })).times[0]; assert.deepEqual([t.plays.length, t.missed.length], [3, 0]);
+  await q.app.audio.player.setQuiet(true); const e = q.app.audio.player.S.queue[0]; e.playAt = Date.now() - 1000; q.app.audio.player.clockOk = () => true; q.app.audio.player.atTick(); await wait(40); assert.equal(q.playing(), ''); assert.ok(e.playAt); await q.off();
+});
+
+test('the TV’s sound card of a time: for its time only — afterwards, and after a power-on, the card of the settings again', async () => {
+  const env = await songsOn(day(16, 0), { music: false, times: [{ songs: 'off', sound: USB }] }), { app } = env; await app.tv.apply(); assert.equal(env.sound(), HDMI); let t = (await env.H.profile()).times[0]; assert.deepEqual([t.sound, t.soundName, t.soundLabel], [USB, 'USB sound card', 'Sound from USB sound card']);
+  await env.go(day(16, 30)); await app.tv.apply(); assert.equal(env.sound(), USB); assert.equal(app.tv.opts().sound, 'tv', 'the setting itself is not touched'); assert.deepEqual((await env.H.tv()).soundTimed, { sound: USB, soundName: 'USB sound card', until: '21:30' });
+  assert.match((await env.H.tvSet({ sound: 'default' })).msg, /from 21:30 on: the timed change that is on uses “USB sound card”/); assert.equal(env.sound(), USB); await env.H.tvSet({ sound: 'tv' });
+  const root = await env.off(), e = await songsOn(day(18, 0), { root, up: 30 }); await e.app.tv.apply(); assert.equal(e.sound(), USB, 'switched on in it'); await e.go(day(21, 30)); await e.app.tv.apply(); assert.equal(e.sound(), HDMI, 'its end'); assert.equal((await e.H.tv()).soundTimed, null); assert.equal(e.app.tv.opts().sound, 'tv');
+  // off in the middle of the next one, on after its end; changed while it is on; none at all; not connected; pictures have no sound
+  await e.go(day(17, 0, 32)); await e.app.tv.apply(); assert.equal(e.sound(), USB); const root2 = await e.off(), n = await songsOn(day(22, 0, 32), { root: root2, up: 30 }); await n.app.tv.apply(); assert.equal(n.sound(), HDMI, 'off when it ended');
+  await n.go(day(17, 0, 33)); t = (await n.H.profile()).times[0]; await save(n, { id: t.id, sound: 'off' }); await n.app.tv.apply(); assert.equal(n.sound(), null); assert.equal(n.app.tv.brief().sound, false); await save(n, { id: t.id, sound: '' }); await n.app.tv.apply(); assert.equal(n.sound(), HDMI); assert.equal((await n.H.profile()).times[0].sound, undefined);
+  assert.equal((await n.H.profileTimeSave({ ...EVENING, id: t.id, sound: 'alsa/plughw:CARD=Nope' })).ok, false); await save(n, { id: t.id, sound: USB }); n.app.tv.devices = () => CARDS.slice(1); assert.equal((await save(n, { id: t.id, sound: USB })).times[0].soundName, 'USB sound card', 'unplugged for now: kept'); assert.equal((await save(n, { id: t.id, show: 'pictures', link: '', sound: USB })).times[0].sound, undefined); await n.off();
+});
+
+test('the TV’s sound on the card of the songs, for that time: silent while a song plays, then heard again', async () => {
+  const env = await songsOn(day(16, 0), { times: [{ songs: 'scheduled', sound: USB }] }); await env.go(day(16, 30)); env.app.tv.lent = {}; await env.app.tv.apply(); assert.equal(env.sound(), USB); assert.ok(await env.song(day(17, 30))); assert.equal(env.sound(), null); await env.ends(); assert.equal(env.sound(), USB); await env.go(day(21, 30)); env.app.tv.lent = {}; await env.app.tv.apply(); assert.equal(env.sound(), HDMI); assert.ok(await until(() => env.playing() === 'a')); await env.off();
+});
+
+test('for the editor: what is scheduled in a time that is not saved yet, and the sound cards; without an answer it is not saved', async () => {
+  const env = await songsOn(day(16, 0), { music: false }), look = (x) => env.H.profileTimeLook({ ...EVENING, ...x }), list = (r) => r.songs.map(s => `${s.at} ${s.name} ${s.card} ${s.same}`);
+  let r = await look(); assert.deepEqual([r.off, list(r), r.tv], [true, ['17:30 Evening USB sound card false', '19:30 Evening USB sound card false'], 'HDMI 0']); assert.equal(r.sound.usual, 'HDMI 0'); assert.deepEqual(r.sound.list, CARDS);
+  assert.deepEqual((await look({ sound: USB })).songs.map(s => s.same), [true, true]); assert.equal((await look({ until: '18:00' })).songs.length, 1); assert.equal((await look({ from: '20:00' })).songs.length, 0); assert.equal((await look({ profile: 'audio+video' })).off, false); assert.equal((await look({ from: '', days: 'x', repeat: 'date' })).songs.length, 0); assert.equal((await look({ show: 'pictures' })).sound, undefined);
+  env.app.cfg.set(SCHED([env.songs[1]], { card: HDMI })); r = await look(); assert.deepEqual(list(r).slice(0, 1), ['17:30 Evening HDMI 0 true'], 'a schedule with its own card');
+  assert.equal(env.app.times.items().length, 0); r = await env.H.profileTimeSave({ ...EVENING, ask: true }); assert.deepEqual([r.ok, r.ask, env.app.times.items().length], [false, true, 0]); assert.equal((await env.H.profileTimeSave({ ...EVENING, ask: true, songs: 'scheduled' })).ok, true); await env.off();
+});
+
+test('the editor asks: do the scheduled songs play — and offers the sound card; Save waits for the answer', async () => {
+  const env = await songsOn(day(16, 0), { music: false }), P = await env.H.profile(), tv = await env.H.tv(), A = await env.H.profileTimeLook(EVENING), S = await env.H.profileTimeLook({ ...EVENING, sound: USB }); await env.off();
+  const open = async (a = A) => { const e = editor(P, { tv, profileTimeLook: a }); e.click({ pt: 'add' }); e.pick({ f: 'link' }, YT); await wait(5); return e; }, saved = (e) => e.sent.filter(x => x[0] === 'profileTimeSave').map(x => x[1]);
+  let e = await open(); assert.match(e.songs.innerHTML, /Should the scheduled songs play in this time\?/); assert.match(e.songs.innerHTML, /Scheduled then: 17:30 Evening, 19:30 Evening/); assert.match(e.songs.innerHTML, /Both are heard at the same time/); assert.equal(/ checked/.test(e.songs.innerHTML), false); assert.equal((e.songs.innerHTML.match(/type="radio"/g) || []).length, 3);
+  assert.match(e.sound.innerHTML, /Sound from <select data-f="sound"><option value="" selected>The default sound card — HDMI 0<\/option>.*USB sound card.*No sound/);
+  e.click({ pt: 'save' }); await wait(5); assert.deepEqual(saved(e), []); assert.match(e.box.innerHTML, /Choose whether the scheduled songs play in this time/);
+  e.pick({ f: 'songs' }, 'scheduled'); e.pick({ f: 'sound' }, USB); await wait(5); assert.equal(e.sent.filter(x => x[0] === 'profileTimeLook').at(-1)[1].sound, USB); assert.match(e.note.innerHTML, /For this time only\. Afterwards the sound comes from the default sound card again \(HDMI 0\)/); e.click({ pt: 'save' }); await wait(5); const s = saved(e)[0]; assert.deepEqual([s.songs, s.sound, s.ask, s.show], ['scheduled', USB, true, 'youtube']);
+  assert.match((await open(S)).songs.innerHTML, /Same sound card as the TV \(USB sound card\): while a song plays, the video goes on without its sound/);
+  // nothing scheduled in it: no answer is needed; the audio player is part of it: no question
+  e = await open({ ...A, songs: [] }); assert.match(e.songs.innerHTML, /Nothing is scheduled in it right now/); e.click({ pt: 'save' }); await wait(5); assert.equal(saved(e)[0].songs, undefined); assert.equal((await open({ ...A, off: false, songs: [] })).songs.innerHTML, '');
+  // the list: what plays, what does not, and that it can be chosen
+  const row = (t) => { const b = editor({ ...P, times: [{ id: 'i', span: '16:30 – 21:30', label: 'V', when: 'every day', next: 'x', plays: [], missed: [], ...t }] }).box.innerHTML; return b.slice(b.indexOf('pt-row')); }, m = [{ at: '17:30', name: 'Evening', what: 'song' }];
+  assert.match(row({ missed: m, asked: false }), /will not play: 17:30 Evening\. Tap Edit to choose/); assert.equal(/Tap Edit/.test(row({ missed: m, asked: true })), false); assert.match(row({ plays: m, songs: 'scheduled', soundLabel: 'Sound from X' }), /Sound from X.*These play in this time: 17:30 Evening/s);
+});

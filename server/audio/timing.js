@@ -791,6 +791,7 @@ const M = {
   // every second: a set time that has come, and the places of the entries that are passed over until theirs
   atTick() {
     const S = this.S;
+    if (this.quiet) return;                                  // (a timed change: only the scheduled songs play — player.js setQuiet)
     // a wait kept over a restart ends at its time of the clock (the Pi's clock may have been set since)
     if (this.gapKept && this.gapUntil && Date.now() >= this.gapUntil && this.clockRight()) this.endGap();
     this.atWaitSync();

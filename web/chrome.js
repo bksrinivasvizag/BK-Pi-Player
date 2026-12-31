@@ -180,7 +180,8 @@
     });
     // Timed changes (profile-times.js, the same on the video player's page)
     if (window.BkTimes) window.BkTimes.mount(sec.querySelector('.bkc-ptimes'), {
-      post: post, reload: loadProfile, pin: pinBox,
+      post: post, reload: loadProfile, pin: pinBox, key: function () { return KEY; }, token: unlockToken,
+      tvChanged: function () { if (typeof window.loadTv === 'function') window.loadTv(); },
       say: function (t, bad) { if (typeof window.toast === 'function') window.toast(t, bad); else if (bad) failed(t); },
       confirm: function (title, text, ok) { return dialog(title, text, '', [['ok', ok, 1], ['cancel', 'Cancel']], 'cancel').then(function (a) { return a === 'ok'; }); },
       changed: function (r) {
